@@ -44,6 +44,7 @@ Obsidian-Plugin **Vault Crews** (`vault-crews`): autonome lokale LLM-Agenten-Tea
 - Bevor du eine Altentscheidung übernimmst (Vendoring, Statusklassen-Naht, `json_schema`): `docs/internal/decisions.md`.
 - Bevor du `note.move`, das Rückgängig mit Verschieben, `per_note`, `notes.create`/`note.file` oder die Vorabprüfung `alwaysUpdateLinks` (Obsidians Standard ist AUS, `getConfig` nur im Adapter) änderst: `docs/internal/decisions.md` § Schreibfähigkeiten.
 - Vor einem GUI-Smoke oder dem manuellen Release-Smoke: `docs/SMOKE.md`; Obsidian-Instanz, Lock, Treiber und Staging-Vaults stehen als Pfadregeln im Dach unter `../.claude/rules/`.
+- Bevor du an `scripts/messrahmen/` arbeitest oder misst: `docs/internal/messrahmen.md`.
 
 ## Memory
 

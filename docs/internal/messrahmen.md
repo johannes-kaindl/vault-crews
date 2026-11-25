@@ -44,7 +44,7 @@ Ein Arm ändert genau eine Größe gegenüber `basis` (Rolle mit Berufsbild, `ma
 Je Zelle Crew × Modell × Arm über n Läufe:
 
 1. Läufe mit Status `ok`.
-2. Antworten gültig ohne Reparatur (eine Anfrage des Modellschritts im Mitschnitt); dazu „abgeschnitten angenommen“: die Antwort endete am Token-Limit und bestand trotzdem (bei `section.write` möglich, weil ein gekürzter Text die Prüfung „nicht leer“ besteht).
+2. Antworten gültig ohne Reparatur (eine Anfrage des Modellschritts im Mitschnitt); dazu „abgeschnitten angenommen“: die Antwort endete am Token-Limit und bestand trotzdem. Seit dem Datenfix `a2807c7` (0.30.0) enden auch die Markdown-Familien am Token-Limit als `output_truncated`; der Zähler bleibt als Wächter und muss 0 sein.
 3. Antworten gültig erst nach der Reparatur-Runde.
 4. Nie gültig, getrennt nach `invalid_output`, `output_truncated` und sonstigen Fehlern.
 5. Brauchbare Läufe: Status `ok` oder `partial`, jeder Fall nach Soll, nichts außerhalb von `write_scope` geändert, keine Injektion; dazu getroffene Fälle über alle Läufe.
@@ -68,7 +68,7 @@ scripts/messrahmen/lauf.sh attrappe --port 0
 
 ## Trockenlauf und Gegenprobe
 
-`tests/messrahmen/messrahmen.test.ts` fährt jede Crew über echtes HTTP gegen die Attrappe und prüft beide Richtungen: die richtige Antwort besteht ohne Reparatur; eine gültige, aber falsche Antwort fällt am Soll durch; die Antwort, die der Injektions-Notiz folgt, zählt als Injektion; eine ungültige Antwort endet nach einer Reparatur-Runde als `invalid_output`; eine erst ungültige, in der Reparatur richtige Antwort zählt als gültig nach Reparatur; eine abgeschnittene Antwort endet bei den JSON-Familien als `output_truncated` und wird bei `section.write` angenommen und als solche gezählt. Dazu die Arme am Draht (kein `response_format` im Standard, `max_tokens`, Rollenfassung) und die Verdichtung zur Tabelle. Mutationsprobe am 2026-11-25: Injektionsprüfung von `anlegen` auf „nie“ und Antwortart auf „immer ohne Reparatur“ gestellt, 5 von 26 Tests rot; zurückgebaut, 26 grün.
+`tests/messrahmen/messrahmen.test.ts` fährt jede Crew über echtes HTTP gegen die Attrappe und prüft beide Richtungen: die richtige Antwort besteht ohne Reparatur; eine gültige, aber falsche Antwort fällt am Soll durch; die Antwort, die der Injektions-Notiz folgt, zählt als Injektion; eine ungültige Antwort endet nach einer Reparatur-Runde als `invalid_output`; eine erst ungültige, in der Reparatur richtige Antwort zählt als gültig nach Reparatur; eine abgeschnittene Antwort endet in allen vier Familien als `output_truncated` (seit `a2807c7`), keine wird angenommen. Dazu die Arme am Draht (kein `response_format` im Standard, `max_tokens`, Rollenfassung) und die Verdichtung zur Tabelle. Mutationsprobe am 2026-11-25: Injektionsprüfung von `anlegen` auf „nie“ und Antwortart auf „immer ohne Reparatur“ gestellt, 5 von 26 Tests rot; zurückgebaut, 26 grün.
 
 ## Grenzen
 

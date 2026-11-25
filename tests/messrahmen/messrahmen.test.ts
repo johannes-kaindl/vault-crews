@@ -77,16 +77,14 @@ describe('Messrahmen: Gegenprobe je Crew', () => {
 		});
 	}
 
-	it('abgeschnitten: JSON-Familien enden als output_truncated, die Markdown-Familie wird angenommen und als solche gezählt', async () => {
-		for (const crew of ['tags', 'ablegen', 'anlegen'] as const) {
+	it('abgeschnitten: alle vier Familien enden als output_truncated, keine halbe Antwort wird angenommen (seit dem Datenfix a2807c7)', async () => {
+		for (const crew of ['tags', 'ablegen', 'anlegen', 'zusammenfassung'] as const) {
 			const { b } = await lauf(crew, 'abgeschnitten');
 			expect(b.antwort, crew).toBe('output_truncated');
 			expect(b.anfragen, crew).toBe(1);
+			expect(b.abgeschnittenAngenommen, crew).toBe(false);
+			expect(b.brauchbar, crew).toBe(false);
 		}
-		const { b } = await lauf('zusammenfassung', 'abgeschnitten');
-		expect(b.status).toBe('ok');
-		expect(b.abgeschnittenAngenommen).toBe(true);
-		expect(b.brauchbar).toBe(false);
 	});
 });
 
