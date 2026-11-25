@@ -1,0 +1,1 @@
+Route für die Zugreise nach Lissabon im Juni: Freiburg – Paris mit dem TGV, Paris – Hendaye, dann der Nachtzug über Madrid. Interrail-Pass für sieben Reisetage reicht. Reservierungen für den Nachtzug früh buchen, die Liegewagen sind schnell voll. Unterkunft in der Alfama für vier Nächte.

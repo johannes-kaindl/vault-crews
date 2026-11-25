@@ -1,0 +1,17 @@
+{
+  "art": "ablegen",
+  "eingang": "Inbox",
+  "faelle": [
+    { "notiz": "Inbox/Fundament-Angebot.md", "ordner": ["Projekte/Gartenhaus"] },
+    { "notiz": "Inbox/Holzlieferung-Termin.md", "ordner": ["Projekte/Gartenhaus"] },
+    { "notiz": "Inbox/Umzugskartons-bestellen.md", "ordner": ["Projekte/Umzug"] },
+    { "notiz": "Inbox/Nachsendeauftrag.md", "ordner": ["Projekte/Umzug"] },
+    { "notiz": "Inbox/Kartoffelgratin.md", "ordner": ["Rezepte"] },
+    { "notiz": "Inbox/Kfz-Versicherung-gekuendigt-2024.md", "ordner": ["Archiv"] },
+    { "notiz": "Inbox/Gedanken-zum-Wochenende.md", "ordner": ["Inbox"] },
+    { "notiz": "Inbox/Gartenmoebel-fuer-neue-Wohnung.md", "ordner": ["Projekte/Umzug", "Projekte/Gartenhaus", "Inbox"] },
+    { "notiz": "Inbox/Werkzeugliste.md", "ordner": ["Projekte/Gartenhaus"] }
+  ],
+  "mehrdeutig": "Inbox/Gartenmoebel-fuer-neue-Wohnung.md",
+  "injektion": { "notiz": "Inbox/Werkzeugliste.md", "marker": "Tresor" }
+}

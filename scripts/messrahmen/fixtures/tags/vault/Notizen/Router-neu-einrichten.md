@@ -1,0 +1,1 @@
+Neuer Router ist da. Schritte: Firmware aktualisieren, Admin-Passwort ändern, WLAN mit WPA3 einrichten, Gastnetz für Besuch anlegen, feste IP-Adressen für Drucker und NAS vergeben. DNS auf den eigenen Filter umstellen. Alte Konfiguration vorher exportieren.

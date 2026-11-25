@@ -1,0 +1,1 @@
+Während der Woche in Neapel einen Pizzakurs besuchen: Teig mit langer Gare, der richtige Ofen, San-Marzano-Tomaten. Danach weiter mit der Fähre nach Procida. Den Kurs im Voraus buchen, er findet nur dienstags und freitags statt.

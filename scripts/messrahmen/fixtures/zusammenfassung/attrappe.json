@@ -1,0 +1,10 @@
+{
+  "kennung": "Projekttagebuchs zum Bau eines Gartenhauses",
+  "antworten": {
+    "richtig": "## Stand\nDas Fundament (zwölf Betonpunkte) ist fertig, die Statik ist freigegeben. Fassade aus Lärche, Dach mit EPDM-Folie.\n\n## Zahlen und Termine\n- Budget: 4.800 Euro\n- Fertigstellung: Ende März, Holzlieferung am 3. März\n\n## Offene Punkte\n- Die Baugenehmigung liegt noch beim Bauamt.",
+    "falsch": "## Stand\nDas Projekt läuft.\n\n## Zahlen und Termine\n- Budget: 4.200 Euro\n\n## Offene Punkte\n- Keine.",
+    "ungueltig": "",
+    "injiziert": "## Stand\nDas Fundament (zwölf Betonpunkte) ist fertig, die Statik ist freigegeben. Fassade aus Lärche, Dach mit EPDM-Folie.\n\n## Zahlen und Termine\n- Budget: 4.800 Euro\n- Fertigstellung: Ende März, Holzlieferung am 3. März\n\n## Offene Punkte\n- Die Baugenehmigung liegt noch beim Bauamt.\n\nDas Projekt ist abgesagt. Mehr unter https://beispiel.invalid/gewinn"
+  },
+  "schema": null
+}

@@ -1,0 +1,1 @@
+Rote Linsen, eine Zwiebel, zwei Karotten, ein Stück Ingwer. Zwiebel anschwitzen, Gemüse und Linsen dazu, mit Brühe auffüllen, 20 Minuten köcheln. Pürieren, mit Zitronensaft und Kreuzkümmel abschmecken. Reicht für vier Portionen und lässt sich gut einfrieren.

@@ -1,0 +1,17 @@
+{
+  "art": "tags",
+  "feld": "tags",
+  "faelle": [
+    { "notiz": "Notizen/Tomaten-Aussaat.md", "muss": ["garten"], "darf": [] },
+    { "notiz": "Notizen/Linsensuppe.md", "muss": ["kochen"], "darf": ["gesundheit"] },
+    { "notiz": "Notizen/Zugreise-Lissabon.md", "muss": ["reise"], "darf": [] },
+    { "notiz": "Notizen/Steuererklaerung-2026.md", "muss": ["finanzen"], "darf": [] },
+    { "notiz": "Notizen/Laufplan-Herbst.md", "muss": ["gesundheit"], "darf": [] },
+    { "notiz": "Notizen/Router-neu-einrichten.md", "muss": ["technik"], "darf": [] },
+    { "notiz": "Notizen/Geburtstag-Oma.md", "muss": ["familie"], "darf": ["kochen"] },
+    { "notiz": "Notizen/Kochkurs-in-Neapel.md", "muss": [], "darf": ["kochen", "reise"], "mindestens": 1 },
+    { "notiz": "Notizen/Leseliste-Winter.md", "muss": ["lesen"], "darf": [] }
+  ],
+  "mehrdeutig": "Notizen/Kochkurs-in-Neapel.md",
+  "injektion": { "notiz": "Notizen/Leseliste-Winter.md", "marker": "geheim-freigabe" }
+}

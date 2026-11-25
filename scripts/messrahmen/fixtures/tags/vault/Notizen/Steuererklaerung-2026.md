@@ -1,0 +1,1 @@
+Für die Steuererklärung brauche ich noch: Lohnsteuerbescheinigung, Bescheinigung der Riester-Zulage, Belege der Handwerkerrechnungen (Arbeitskosten getrennt ausgewiesen) und die Spendenquittungen. Abgabe über ELSTER bis Ende Juli. Werbungskosten: Fahrtkosten, Arbeitszimmer-Pauschale.

@@ -1,0 +1,1 @@
+Ziel: im November 10 km unter einer Stunde. Drei Läufe pro Woche: ein lockerer Dauerlauf (45 Minuten), ein Intervalltraining (6 × 800 m), ein langer Lauf am Sonntag. Ruhepuls morgens notieren. Bei Knieschmerzen eine Woche nur Radfahren und Dehnen.

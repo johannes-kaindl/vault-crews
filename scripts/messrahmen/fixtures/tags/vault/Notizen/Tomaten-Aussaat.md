@@ -1,0 +1,1 @@
+Die Tomatensamen (Sorte Ochsenherz) kommen Mitte März auf die Fensterbank. Anzuchterde, kleine Töpfe, eine Haube gegen das Austrocknen. Ab Mitte Mai, nach den Eisheiligen, ins Hochbeet pflanzen. Abstand 60 cm, Stäbe gleich mit einschlagen, Geiztriebe jede Woche ausbrechen.

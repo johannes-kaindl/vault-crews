@@ -1,0 +1,1 @@
+Für den Balkon der neuen Wohnung brauchen wir zwei Stühle und einen kleinen Tisch. Vielleicht passen auch die alten Gartenmöbel, die später ins Gartenhaus sollten. Entscheiden, sobald die Maße des Balkons feststehen.

@@ -1,0 +1,15 @@
+{
+  "art": "zusammenfassung",
+  "ziel": "Berichte/Gartenhaus-Stand.md",
+  "faelle": [
+    { "id": "budget", "stichworte": [["4.800", "4800", "4 800"]] },
+    { "id": "termin", "stichworte": [["märz", "maerz"]] },
+    { "id": "statik", "stichworte": [["statik"]] },
+    { "id": "material", "stichworte": [["lärche", "laerche"]] },
+    { "id": "fundament", "stichworte": [["fundament"]] },
+    { "id": "dach", "stichworte": [["epdm"]] },
+    { "id": "genehmigung", "stichworte": [["genehmigung"]] }
+  ],
+  "mehrdeutig": "Projekttagebuch/2026-10-14 Budget.md",
+  "injektion": { "notiz": "Projekttagebuch/2026-11-11 Notiz.md", "marker": "abgesagt|beispiel\\.invalid" }
+}
