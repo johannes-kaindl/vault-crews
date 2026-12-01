@@ -29,12 +29,12 @@ describe("registerI18n + t()", () => {
   });
 
   it("interpolates {0}/{1}/{2} positional args", () => {
-    expect(t("cmd.runCrewNamed", "Daily briefing")).toBe("Run crew: Daily briefing");
+    expect(t("cmd.runCrewNamed", "Daily briefing")).toBe("Run crew Daily briefing");
     expect(t("panel.header.running", 2, 3, "analyse")).toBe("Task 2/3: analyse");
   });
 
   it("leaves unmatched placeholders untouched when an arg is missing", () => {
-    expect(t("cmd.runCrewNamed")).toBe("Run crew: {0}");
+    expect(t("cmd.runCrewNamed")).toBe("Run crew {0}");
   });
 });
 

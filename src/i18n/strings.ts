@@ -13,7 +13,7 @@ import { defineStrings } from "../vendor/kit/i18n";
 export const EN: Record<string, string> = {
   // --- Commands (Spec §6.1, sentence-case, keine Default-Hotkeys) -----------
   "cmd.runCrew": "Run crew…",
-  "cmd.runCrewNamed": "Run crew: {0}",
+  "cmd.runCrewNamed": "Run crew {0}",
   "cmd.abortRun": "Abort current run",
   "cmd.undoLastRun": "Undo last run",
   "cmd.openPanel": "Open crews panel",
@@ -319,7 +319,7 @@ export const EN: Record<string, string> = {
 export const DE: Record<string, string> = {
   // --- Commands --------------------------------------------------------------
   "cmd.runCrew": "Crew ausführen…",
-  "cmd.runCrewNamed": "Crew ausführen: {0}",
+  "cmd.runCrewNamed": "Crew {0} ausführen",
   "cmd.abortRun": "Aktuellen Lauf abbrechen",
   "cmd.undoLastRun": "Letzten Lauf rückgängig machen",
   "cmd.openPanel": "Crews-Panel öffnen",
