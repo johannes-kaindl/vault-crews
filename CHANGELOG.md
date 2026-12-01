@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.31.0] — 2026-12-01
+
 ### Fixed
 - **A note that a crew creates no longer overwrites a note that another plugin creates at the same path in the same moment.** Obsidian's `vault.create` lets the second of two simultaneous calls replace the first without an error. `note.create` and the first write of `section.replace` now reserve the path in the same table as the kit's `createNote` (obsidian-kit `path-reservation`), so a path that another writer is creating counts as taken and the action fails instead of writing.
 
