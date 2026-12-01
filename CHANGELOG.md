@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- Kit pins move to obsidian-kit 0.115.0 and code-kit 0.96.0 (no visible change; the settings schema now takes `is-record` from code-kit).
+
 ## [0.30.0] — 2026-11-25
 
 ### Fixed
