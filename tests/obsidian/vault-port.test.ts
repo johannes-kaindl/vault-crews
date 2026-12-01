@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeFakeApp, TFile, TFolder } from "../__mocks__/obsidian";
 import { ObsidianMetadataPort, ObsidianVaultPort } from "../../src/obsidian/vault-port";
+import { pathReserved, reservePath } from "../../src/vendor/kit-obsidian/path-reservation";
 
 let app: ReturnType<typeof makeFakeApp>;
 beforeEach(() => { app = makeFakeApp(); });
@@ -32,6 +33,31 @@ describe("ObsidianVaultPort", () => {
     app.vault.create = vi.fn().mockResolvedValue(undefined);
     await new ObsidianVaultPort(app).create("sub//a.md", "x");
     expect(app.vault.create).toHaveBeenCalledWith("sub/a.md", "x");
+  });
+
+  it("create sieht die Pfad-Reservierung des Kits: ein Pfad, den ein anderer Schreiber gerade anlegt, wird nicht überschrieben", async () => {
+    // Obsidians vault.create überschreibt bei zwei gleichzeitigen Aufrufen mit demselben Pfad still (obsidian-kit path-reservation).
+    app.vault.adapter.exists = vi.fn().mockResolvedValue(false);
+    app.vault.create = vi.fn().mockResolvedValue(undefined);
+    const release = reservePath(app, "Inbox/Neu.md");
+    expect(release).not.toBeNull();
+    await expect(new ObsidianVaultPort(app).create("inbox/neu.md", "x")).rejects.toThrow(/existiert/);
+    expect(app.vault.create).not.toHaveBeenCalled();
+    release?.();
+    await new ObsidianVaultPort(app).create("inbox/neu.md", "x");
+    expect(app.vault.create).toHaveBeenCalledWith("inbox/neu.md", "x");
+  });
+
+  it("create reserviert den Pfad, bis vault.create fertig ist, und gibt ihn danach frei", async () => {
+    app.vault.adapter.exists = vi.fn().mockResolvedValue(false);
+    let seen: Promise<void> | null = null;
+    app.vault.create = vi.fn().mockImplementation(async () => { seen = pathReserved(app, "a.md"); });
+    await new ObsidianVaultPort(app).create("a.md", "x");
+    expect(seen).not.toBeNull();
+    expect(pathReserved(app, "a.md")).toBeNull();
+    app.vault.create = vi.fn().mockRejectedValue(new Error("platte voll"));
+    await expect(new ObsidianVaultPort(app).create("b.md", "x")).rejects.toThrow(/platte voll/);
+    expect(pathReserved(app, "b.md")).toBeNull();
   });
 
   it("modify ersetzt den Inhalt über vault.modify", async () => {

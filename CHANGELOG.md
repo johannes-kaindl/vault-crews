@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- **A note that a crew creates no longer overwrites a note that another plugin creates at the same path in the same moment.** Obsidian's `vault.create` lets the second of two simultaneous calls replace the first without an error. `note.create` and the first write of `section.replace` now reserve the path in the same table as the kit's `createNote` (obsidian-kit `path-reservation`), so a path that another writer is creating counts as taken and the action fails instead of writing.
+
 ### Changed
+- The per-crew command is now called **Run crew <name>** (German **Crew <name> ausführen**), without a colon after the verb; Obsidian already puts the plugin name with a colon in front. The command id stays, hotkeys keep working.
 - Kit pins move to obsidian-kit 0.115.0 and code-kit 0.96.0 (no visible change; the settings schema now takes `is-record` from code-kit).
 
 ## [0.30.0] — 2026-11-25

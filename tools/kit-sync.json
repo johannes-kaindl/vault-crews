@@ -133,7 +133,8 @@
         "status-bar-item",
         "setting-body-host",
         "copy-button",
-        "plugin-settings"
+        "plugin-settings",
+        "path-reservation"
       ],
       "rewrite": [
         [

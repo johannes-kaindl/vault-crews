@@ -3,6 +3,7 @@ import { pathsInFolder } from "../vendor/kit/folder-scope";
 import type { MetadataPort, VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
 import { ensureDir } from "../vendor/kit/ensure-dir";
+import { reservePath } from "../vendor/kit-obsidian/path-reservation";
 
 /**
  * Dünner VaultPort-Adapter über app.vault / app.fileManager.
@@ -23,10 +24,19 @@ export class ObsidianVaultPort implements VaultPort {
     return this.app.vault.read(this.file(path));
   }
 
+  /** Legt genau den geprüften Pfad an (write_scope, Denylist und Undo-Vorabbild hängen an ihm), deshalb nicht über `createNote`, das den Namen
+   *  ein zweites Mal durch `safeFileName` schickt. Gegen gleichzeitiges Anlegen reserviert er den Pfad über dieselbe Tabelle wie `createNote`
+   *  (obsidian-kit `path-reservation`): Obsidians `vault.create` überschreibt bei zwei gleichzeitigen Aufrufen mit demselben Pfad still. */
   async create(path: string, content: string): Promise<void> {
     const np = normalizePath(path);
-    if (await this.exists(np)) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
-    await this.app.vault.create(np, content);
+    const release = reservePath(this.app, np);
+    if (release === null) throw new Error(`vault-crews: Datei existiert bereits (wird gerade angelegt): ${np}`);
+    try {
+      if (await this.exists(np)) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
+      await this.app.vault.create(np, content);
+    } finally {
+      release();
+    }
   }
 
   async modify(path: string, content: string): Promise<void> {
