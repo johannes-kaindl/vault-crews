@@ -1,6 +1,7 @@
 /** Deterministische Kontext-Beschaffung (Spec §3.2/§4.2): Collectors laufen im Plugin,
  *  nie im LLM. Sie normalisieren YAML-Pathologien ([null]-Listen, fehlende Keys) und
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
+import { fnv1a32Hex } from '../vendor/kit/fnv1a';
 import { summarizeList } from '../vendor/kit/list-summary';
 import { isDenied, normalizeVaultPath } from './paths';
 import { buildSlugTable, isEnumField } from './slug-mapper';
@@ -14,13 +15,10 @@ const TRUNCATION_MARKER = '\n[gekürzt]';
 
 export interface CollectorDeps { vault: VaultPort; meta: MetadataPort; denylist: string[]; }
 
+/** FNV-1a über UTF-16-Einheiten, 8 Hexstellen (code-kit `fnv1a32Hex`, bitgleich mit der früheren eigenen Schleife: die Werte stehen in
+ *  Undo-Manifesten und Lauf-Zuständen auf der Platte). */
 export function fnv1a(s: string): string {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < s.length; i++) {
-		h ^= s.charCodeAt(i);
-		h = Math.imul(h, 0x01000193);
-	}
-	return (h >>> 0).toString(16).padStart(8, '0');
+	return fnv1a32Hex(s);
 }
 
 /** Kürzt Notiz-Inhalt auf die Per-File- und Total-Caps. Geteilt von vault.read und

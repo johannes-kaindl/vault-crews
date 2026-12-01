@@ -12,12 +12,15 @@ import {
   FuzzySuggestModal,
   Notice,
   Plugin,
-  getLanguage,
   normalizePath,
   type App,
   type WorkspaceLeaf,
 } from "obsidian";
-import { pickLang, setLang, getLang, t } from "./vendor/kit/i18n";
+import { getLang, t } from "./vendor/kit/i18n";
+import { initPluginLanguage } from "./vendor/kit-obsidian/plugin-language";
+import { openNote } from "./vendor/kit-obsidian/open-note";
+import { openPluginSettings } from "./vendor/kit-obsidian/plugin-settings";
+import { watchFolder } from "./vendor/kit-obsidian/watch-folder";
 import { normalizeEndpoint } from "./vendor/kit/endpoint";
 import type { ModelContext } from "./vendor/kit/model-context";
 import {
@@ -78,7 +81,6 @@ import { parseAgentDef, parseTeamDef } from "./core/crew-parser";
 import { describeCrewModels } from "./core/model-resolution";
 import { dueTeams } from "./core/heartbeat";
 import { isPlainObject } from "./vendor/kit/settings_schema";
-import { isInFolder } from "./vendor/kit/folder-scope";
 import { buildDenylist } from "./core/paths";
 import { buildUndoPlan, type UndoPlan } from "./core/undo-plan";
 import type { LlmClient, MetadataPort, RunEvent, RunReporter, SnapshotStore, VaultPort } from "./core/ports";
@@ -141,7 +143,6 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   private strayCount = 0;
   // Sammelt Vault-Events: "modify" feuert bei jedem Speichern, und refreshTeams liest
   // Frontmatter aller Team-Dateien. Ohne Zusammenfassung liefe das bei jedem Tastendruck.
-  private crewWatchTimer: number | null = null;
 
   private vault!: VaultPort;
   private meta!: MetadataPort;
@@ -169,7 +170,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
 
   async onload(): Promise<void> {
     registerI18n();
-    setLang(pickLang(readObsidianLocale()));
+    initPluginLanguage(); // Kit: Obsidian-Sprache lesen (wirft sie, bleibt die bisherige), dann setLang auf dieselbe i18n.ts wie t()
 
     await this.loadSettings();
     this.initPorts();
@@ -660,9 +661,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   }
 
   openSettings(): void {
-    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
-    setting?.open();
-    setting?.openTabById(this.manifest.id);
+    if (!openPluginSettings(this.app, this.manifest.id)) new Notice(t("notice.settingsUnavailable"));
   }
 
   getStrayCrewCount(): number {
@@ -713,12 +712,8 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       return;
     }
     const path = normalizePath(`${this.settings.crewRoot}/runs/${info.runId}/run.md`);
-    const file = this.app.vault.getFileByPath(path);
-    if (file) {
-      await this.app.workspace.getLeaf(false).openFile(file);
-    } else {
-      new Notice(t("notice.run.noLastRun"));
-    }
+    const opened = await openNote(this.app, path);
+    if (!opened.ok) new Notice(t("notice.run.noLastRun"));
   }
 
   /** Ein Einstieg für „Log öffnen" (ok) UND „Fehlerstelle ansehen" (Fehler): öffnet
@@ -763,28 +758,11 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
 
   /** Haelt das Panel aktuell, wenn eine Crew-Datei dazukommt, umbenannt oder geloescht wird.
    *  Vorher baute das Panel seine Liste nur beim Oeffnen: wer eine Crew anlegte und
-   *  hinsah, musste es schliessen und wieder oeffnen, um sie zu sehen. */
+   *  hinsah, musste es schliessen und wieder oeffnen, um sie zu sehen. Kit `watchFolder`: der Ordner wird je Ereignis
+   *  aus der Einstellung gelesen, ein leerer Crew-Ordner enthält nichts (kein Wurzel-Watcher aus einem Tippfehler), eine
+   *  Salve (`modify` feuert bei jedem Speichern) gibt einen Neuaufbau, und beim Entladen fällt ein wartender weg. */
   private registerCrewWatcher(): void {
-    const touched = (path: string): boolean => {
-      // Kit `folder-scope`, Standard: ein leerer Crew-Ordner enthält nichts (kein Wurzel-Watcher aus einem Tippfehler).
-      return isInFolder(path, this.settings.crewRoot.trim());
-    };
-    const onChange = (file: { path: string }, oldPath?: string): void => {
-      if (!touched(file.path) && !(oldPath !== undefined && touched(oldPath))) return;
-      this.scheduleCrewRefresh();
-    };
-    this.registerEvent(this.app.vault.on("create", onChange));
-    this.registerEvent(this.app.vault.on("delete", onChange));
-    this.registerEvent(this.app.vault.on("rename", onChange));
-    this.registerEvent(this.app.vault.on("modify", onChange));
-  }
-
-  /** Fasst eine Ereignis-Salve zu einem Neuaufbau zusammen. `modify` feuert bei jedem
-   *  Speichern, und ein Neuaufbau liest das Frontmatter jeder Team-Datei. */
-  private scheduleCrewRefresh(): void {
-    if (this.crewWatchTimer !== null) window.clearTimeout(this.crewWatchTimer);
-    this.crewWatchTimer = window.setTimeout(() => {
-      this.crewWatchTimer = null;
+    watchFolder(this.app, this, { folder: () => this.settings.crewRoot.trim(), delayMs: CREW_REFRESH_DELAY_MS }, () => {
       void this.refreshTeams().then(() => {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CREWS)) {
           if (leaf.view instanceof RunPanelView) leaf.view.refreshFromVault();
@@ -792,7 +770,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       }).catch(() => {
         // Best-effort wie initDeferred: die Liste bleibt stehen, kein UI-Laerm.
       });
-    }, CREW_REFRESH_DELAY_MS);
+    });
   }
 
   private async loadTeamList(): Promise<TeamListEntry[]> {
@@ -925,12 +903,8 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       return;
     }
     const path = normalizePath(`${this.settings.crewRoot}/runs/${recent.info.runId}/run.md`);
-    const file = this.app.vault.getFileByPath(path);
-    if (file) {
-      await this.app.workspace.getLeaf(false).openFile(file);
-    } else {
-      new Notice(t("notice.run.noLastRun"));
-    }
+    const opened = await openNote(this.app, path);
+    if (!opened.ok) new Notice(t("notice.run.noLastRun"));
   }
 
   private async startUndo(): Promise<void> {
@@ -1089,17 +1063,6 @@ class TeamSuggestModal extends FuzzySuggestModal<PanelTeam> {
 
 
 // ── freie Helfer ─────────────────────────────────────────────────────────────
-
-/** Obsidian-UI-Sprache über die native `getLanguage()`-API (verfügbar ab App 1.8.7,
- *  siehe minAppVersion). In einer App-/window-losen Umgebung (Tests) wirft der Aufruf
- *  → null, pickLang fällt auf 'en'. */
-function readObsidianLocale(): string | null {
-  try {
-    return getLanguage();
-  } catch {
-    return null;
-  }
-}
 
 function slugFromPath(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.md$/, "");

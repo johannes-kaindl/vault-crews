@@ -56,7 +56,10 @@
         "num",
         "ensure-dir",
         "is-record",
-        "regexp-escape"
+        "regexp-escape",
+        "jsonl",
+        "fnv1a",
+        "debounce"
       ]
     },
     {
@@ -68,7 +71,8 @@
         "endpoint-secret-hook",
         "folder-hide",
         "frontmatter",
-        "filename-sanitizer-source"
+        "filename-sanitizer-source",
+        "link-target"
       ],
       "rewrite": [
         [
@@ -134,7 +138,11 @@
         "setting-body-host",
         "copy-button",
         "plugin-settings",
-        "path-reservation"
+        "path-reservation",
+        "open-note",
+        "resolve-link",
+        "plugin-language",
+        "watch-folder"
       ],
       "rewrite": [
         [

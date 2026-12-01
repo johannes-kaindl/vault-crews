@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 - The per-crew command is now called **Run crew <name>** (German **Crew <name> ausführen**), without a colon after the verb; Obsidian already puts the plugin name with a colon in front. The command id stays, hotkeys keep working.
+- Opening the run log, the settings, reading Obsidian's language, watching the crew folder, the text hash and the call log lines now use the shared kit building blocks (`openNote`, `openPluginSettings`, `initPluginLanguage`, `watchFolder`, `fnv1a32Hex`, `serializeJsonlLine`). Visible differences: if the settings cannot be opened from the panel, a notice says where to find them; a pending panel refresh is dropped when the plugin unloads; a call log line escapes U+2028 and U+2029. Stored hashes stay the same (bit-identical).
 - Kit pins move to obsidian-kit 0.115.0 and code-kit 0.96.0 (no visible change; the settings schema now takes `is-record` from code-kit).
 
 ## [0.30.0] — 2026-11-25

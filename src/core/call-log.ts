@@ -9,6 +9,7 @@
 import type { TransportExchange } from '../vendor/kit/recording-transport';
 import { redactKeysInValue, redactText } from '../vendor/kit/redact';
 import { isPlainObject } from '../vendor/kit/settings_schema';
+import { serializeJsonlLine } from '../vendor/kit/jsonl';
 
 /** Die Felder einer Zeile in ihrer Reihenfolge (das gemeinsame Format mit focus-crew). Einzige Stelle; `CallLogEntry` und `buildCallEntries` folgen ihr,
  *  ein Test hält sie gleich. */
@@ -170,5 +171,5 @@ export function redactCallEntry(entry: CallLogEntry, keys: readonly (string | un
 
 /** Eine Zeile der Datei (mit Zeilenumbruch). `JSON.stringify` lässt U+2011, U+202F und Emoji unverändert. */
 export function serializeCallEntry(entry: CallLogEntry): string {
-	return `${JSON.stringify(entry)}\n`;
+	return serializeJsonlLine(entry); // code-kit `jsonl`: maskiert U+2028/U+2029 zusätzlich, damit ein Zeilenleser die Zeile nie teilt
 }

@@ -132,6 +132,7 @@ export const EN: Record<string, string> = {
   "notice.run.noActiveRun": "No run is currently active.",
   "notice.run.noTeams": "No crews found — install the example crews first.",
   "notice.run.noLastRun": "No previous run yet — run a crew first.",
+  "notice.settingsUnavailable": "Could not open the settings here. Open them from Settings → Community plugins → Vault Crews.",
 
   // --- Notices — error-kind reason text (matches core ErrorKind 1:1, Spec §7) —
   // used to fill the "{1}" of notice.run.failed/refused with one actionable line.
@@ -438,6 +439,7 @@ export const DE: Record<string, string> = {
   "notice.run.noActiveRun": "Derzeit läuft kein Lauf.",
   "notice.run.noTeams": "Keine Crews gefunden — zuerst die Beispiel-Crews installieren.",
   "notice.run.noLastRun": "Noch kein vorheriger Lauf — zuerst eine Crew ausführen.",
+  "notice.settingsUnavailable": "Die Einstellungen ließen sich hier nicht öffnen. Bitte über Einstellungen → Community-Plugins → Vault Crews öffnen.",
 
   // --- Notices — Fehlerklassen-Text (1:1 zu core-ErrorKind, Spec §7) ------
   "notice.errorKind.endpoint_unreachable": "LM Studio starten, dann erneut ausführen.",
