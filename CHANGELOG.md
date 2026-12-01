@@ -430,35 +430,25 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- `create_if_missing` flag for `section.replace` tasks in crews: creates the target file
-  (marker block, no template) including missing parent folders instead of failing in a
-  controlled way. The Daily Briefing example crew uses it and no longer needs today's daily
-  note beforehand. Undo removes the created note (trash).
+- `create_if_missing` flag for `section.replace` tasks in crews: creates the target file (marker block, no template) including missing parent folders instead of failing in a controlled way. The Daily Briefing example crew uses it and no longer needs today's daily note beforehand. Undo removes the created note (trash).
 
 ## [0.4.0] — 2026-07-10
 
 ### Added
 
-- Endpoint management UI in the settings: row editor for endpoints (add/remove,
-  per-row connection status with error classes, active marker, non-blocking input
-  warnings, one-click presets for LM Studio and Ollama) and for blocked endpoints.
-- Default model as a dropdown, loaded from the active endpoint (`Load models`), with
-  free-text fallback offline; a saved model choice that is currently not listed stays
-  available as an option.
+- Endpoint management UI in the settings: row editor for endpoints (add/remove, per-row connection status with error classes, active marker, non-blocking input warnings, one-click presets for LM Studio and Ollama) and for blocked endpoints.
+- Default model as a dropdown, loaded from the active endpoint (`Load models`), with free-text fallback offline; a saved model choice that is currently not listed stays available as an option.
 
 ### Changed
 
 - The connection test now runs per endpoint row (live status) instead of via a global button.
-- `endpoint_diagnostics` (status classification, presets, input check) vendored from
-  `obsidian-kit`; `endpoint.ts` raised to the kit state (`parseEndpointList`).
+- `endpoint_diagnostics` (status classification, presets, input check) vendored from `obsidian-kit`; `endpoint.ts` raised to the kit state (`parseEndpointList`).
 
 ## [0.3.0] — 2026-07-08
 
 ### Added
 
-- Ollama support without a provider setting: context-length probe (`/api/show`),
-  cross-provider thinking suppression, CORS non-stream fallback,
-  always-on-thinker detection (gpt-oss/harmony) with a run.md note + notice.
+- Ollama support without a provider setting: context-length probe (`/api/show`), cross-provider thinking suppression, CORS non-stream fallback, always-on-thinker detection (gpt-oss/harmony) with a run.md note + notice.
 
 ### Changed
 
@@ -468,47 +458,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- **Git-free snapshot undo.** "Undo last run" no longer relies on the vault being a git
-  repository. Before a run writes a note, the plugin snapshots that note's pre-run state
-  (copy-on-write, write-ahead) into a hidden store under
-  `.obsidian/plugins/vault-crews/undo/<runId>/`, via the Obsidian vault/adapter API only.
-  Undo restores changed notes from the snapshot and moves run-created notes to the
-  Obsidian trash (never a hard delete). This works in **every** vault, not just git repos.
-- **Honest conflict warning.** If a note was edited after the run but before undo (detected
-  via content hash), the confirmation dialog warns before rolling it back — never a silent
-  overwrite.
-- **New setting "Undo history depth"** (default 15) controls how many recent runs keep an
-  undo snapshot; older snapshots are pruned automatically.
+- **Git-free snapshot undo.** "Undo last run" no longer relies on the vault being a git repository. Before a run writes a note, the plugin snapshots that note's pre-run state (copy-on-write, write-ahead) into a hidden store under `.obsidian/plugins/vault-crews/undo/<runId>/`, via the Obsidian vault/adapter API only. Undo restores changed notes from the snapshot and moves run-created notes to the Obsidian trash (never a hard delete). This works in **every** vault, not just git repos.
+- **Honest conflict warning.** If a note was edited after the run but before undo (detected via content hash), the confirmation dialog warns before rolling it back — never a silent overwrite.
+- **New setting "Undo history depth"** (default 15) controls how many recent runs keep an undo snapshot; older snapshots are pruned automatically.
 
 ### Removed
 
-- **All `child_process` and `node:fs` usage.** The git-backed undo (system `git commit` /
-  `git revert`) is gone, so the plugin no longer performs shell execution or direct
-  filesystem access — removing both Community-store review "Behavior" warnings. Vaults that
-  want a permanent versioned history can still run git themselves; the run logs
-  (`run.md`) remain the durable human-readable record.
+- **All `child_process` and `node:fs` usage.** The git-backed undo (system `git commit` / `git revert`) is gone, so the plugin no longer performs shell execution or direct filesystem access — removing both Community-store review "Behavior" warnings. Vaults that want a permanent versioned history can still run git themselves; the run logs (`run.md`) remain the durable human-readable record.
 
 ## [0.1.0] — 2026-07-06
 
 ### Added
 
-- **Deterministic crew pipeline.** A crew ("team") runs as a fixed sequence of three
-  task kinds — `collector` (deterministic context gathering), `llm` (one schema-bound
-  chat completion), `actions` (deterministic application of a validated action list).
-  The model decides *content* only, inside narrow contracts; the orchestrator decides
-  flow, paths and writes.
-- **Constrain-then-verify before every write.** Every LLM output is extracted,
-  validated against a built-in versioned schema, and source-bound (no invented paths or
-  enum values), with a one-shot repair pass for malformed JSON.
-- **One git commit per run with one-click undo.** Every run — ok, partial, failed or
-  aborted — ends in exactly one commit covering only the files it touched plus its run
-  log. Undo survives a dirty working tree (stash-wrapped `git revert`).
-- **Run panel with hub navigation.** A single view with internal tabs (Crews · History),
-  a persistent status line carrying the one cancel button, and honest cooperative-abort
-  feedback (a run that finished before the abort landed says so rather than freezing).
-- **Two shipped example crews**, installable via a command: Task-Triage and
-  Daily-Briefing.
-- **Full in-vault observability.** Each run writes a human-readable `run.md` (Bases-
-  compatible) and a machine-readable state file.
-- **Local-model-aware LM Studio client** — context length probing, thinking suppression,
-  JIT stall timeout, ordered endpoint fallback.
+- **Deterministic crew pipeline.** A crew ("team") runs as a fixed sequence of three task kinds — `collector` (deterministic context gathering), `llm` (one schema-bound chat completion), `actions` (deterministic application of a validated action list). The model decides *content* only, inside narrow contracts; the orchestrator decides flow, paths and writes.
+- **Constrain-then-verify before every write.** Every LLM output is extracted, validated against a built-in versioned schema, and source-bound (no invented paths or enum values), with a one-shot repair pass for malformed JSON.
+- **One git commit per run with one-click undo.** Every run — ok, partial, failed or aborted — ends in exactly one commit covering only the files it touched plus its run log. Undo survives a dirty working tree (stash-wrapped `git revert`).
+- **Run panel with hub navigation.** A single view with internal tabs (Crews · History), a persistent status line carrying the one cancel button, and honest cooperative-abort feedback (a run that finished before the abort landed says so rather than freezing).
+- **Two shipped example crews**, installable via a command: Task-Triage and Daily-Briefing.
+- **Full in-vault observability.** Each run writes a human-readable `run.md` (Bases- compatible) and a machine-readable state file.
+- **Local-model-aware LM Studio client** — context length probing, thinking suppression, JIT stall timeout, ordered endpoint fallback.

@@ -89,8 +89,7 @@ The setting is off by default: run folders are never cleaned up, so every run ke
 
 ## The call took too long or the model went silent
 
-> The call took too long and was stopped.
-> The model stopped producing tokens.
+> The call took too long and was stopped. The model stopped producing tokens.
 
 **Cause:** the call ran into the **Call timeout** (300 s), or no new token arrived for the **Stall timeout** (60 s; only checked after the first data chunk, so model loading is never mistaken for a stall).
 
@@ -98,8 +97,7 @@ The setting is off by default: run folders are never cleaned up, so every run ke
 
 ## Too many proposed changes were rejected
 
-> Too many proposed changes did not match the source material.
-> The write limit for this run was reached.
+> Too many proposed changes did not match the source material. The write limit for this run was reached.
 
 **Cause:** the safety checks dropped more than half of a task's actions (the model invented paths or values that were not in the collected material), or the run hit **Max writes per run**. Nothing half-consistent is applied.
 
