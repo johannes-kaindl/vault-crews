@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.32.0] — 2026-12-02
+
 ### Changed
 - **Vault Crews now needs Obsidian 1.15.1 or newer** (was 1.11.4). The settings page is drawn by Obsidian from its definitions; the fallback drawing for older versions is gone. A number field that you empty now keeps its default instead of saving 0. Kit pins move to obsidian-kit 0.116.0 and code-kit 0.97.0.
 
