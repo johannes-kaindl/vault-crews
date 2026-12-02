@@ -40,6 +40,7 @@ Obsidian-Plugin **Vault Crews** (`vault-crews`): autonome lokale LLM-Agenten-Tea
 - Bevor du den Modellaufruf, die Anfrage, den Chat-Client, das Streaming oder `finishReason` änderst: `.claude/rules/anfrage-und-chat-client.md`.
 - Bevor du Endpunkt-Einträge, die Modellwahl oder den Zeilen-Editor änderst: `.claude/rules/endpunkte-und-schluessel.md`.
 - Bevor du den Settings-Tab (`getSettingDefinitions`) änderst: `.claude/rules/settings-tab.md`.
+- Bevor du die Plugin-API (`plugin.api`), die Lauf-Schlange oder `input.notes` änderst: `docs/API.md`; der Vertrag `src/vendor/kit/vault-crews-source.ts` gewinnt.
 - Vor Änderungen an Schichten, Laufstart, Abbruch oder Crash-Recovery und für die eingefrorene V1-Spezifikation: `docs/internal/architecture.md`.
 - Bevor du eine Altentscheidung übernimmst (Vendoring, Statusklassen-Naht, `json_schema`): `docs/internal/decisions.md`.
 - Bevor du `note.move`, das Rückgängig mit Verschieben, `per_note`, `notes.create`/`note.file` oder die Vorabprüfung `alwaysUpdateLinks` (Obsidians Standard ist AUS, `getConfig` nur im Adapter) änderst: `docs/internal/decisions.md` § Schreibfähigkeiten.
