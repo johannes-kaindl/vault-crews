@@ -76,11 +76,10 @@ export const PER_NOTE_MAX = 20;
 const TOTAL_CAP_CHARS = 262_144;
 /** Name der Einstellung, die `limits.wallClockMs` setzt (EN-Name in Klammern), für die Meldung bei Ablauf der Wanduhr. */
 const WALL_CLOCK_SETTING = 'Zeitlimit (Minuten)';
-/** Anteil des Kontexts, den das Budget des Prompts freihält (`Kontext - max_tokens - 15 %`). Der Kit-Vergleich vom 2026-11-14 (code-kit MIGRATION 0.69.0) fand im Code keinen Grund;
- *  der benannte Grund, der bleibt: (1) die Schätzung ist Zeichen / 3,5 über den Text der Nachrichten und kennt weder den Tokenizer des Modells noch die Rollenmarken der Chat-Vorlage,
- *  und der Eingang ist JSON mit Pfaden, Umlauten und Emoji, dichter als Prosa; (2) die Reparatur-Runde schickt denselben Prompt plus die ungültige Antwort und die Aufforderung noch
- *  einmal, der reaktive Overflow-Retry fängt nur den ersten Aufruf. Der Prozentsatz selbst ist nicht an einem echten Tokenizer kalibriert (offen: Messung gegen die Token-Zählung des Servers). */
-const BUDGET_RESERVE = 0.15;
+/** Anteil des Kontexts, den das Budget des Prompts freihält (`Kontext - max_tokens - 22 %`). Gemessen am 2026-12-02 (Welle 40) an LM Studio gegen `usage.prompt_tokens`, je 24 Proben aus Markdown, JSON
+ *  und Code: die Schätzung (Zeichen / 3,5) liegt unter der echten Zählung, Verhältnis echt/geschätzt Median 1,09 (qwen3.8-27b) und 1,11 (gemma-4-e4b), 95-Prozent-Wert 1,23 und 1,28, Maximum 1,31.
+ *  Reserve = 1 - 1/1,28 = 22 %. Vorher 15 %: bei `max_tokens` unter rund einem Drittel des Kontexts konnte der Prompt den Kontext übersteigen. Die Reparatur-Runde (Prompt plus ungültige Antwort) fängt der Overflow-Retry nur beim ersten Aufruf. */
+const BUDGET_RESERVE = 0.22;
 const CONTEXT_FALLBACK = 8192;
 /** Namen der Mitschnitt-Dateien im Lauf-Ordner: die lesbare Zwischendatei während des Laufs, die gepackte danach. */
 const CALL_LOG_JSONL = 'calls.jsonl';

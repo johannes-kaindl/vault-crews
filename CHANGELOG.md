@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- **The prompt budget keeps 22 % of the context free (was 15 %).** Measured on LM Studio against the server's own token count, the character estimate was up to 1.28 times too low at the 95th percentile (qwen3.8-27b and gemma-4-e4b, 24 samples each), so a prompt cut to the old budget could still exceed the context when `max_tokens` was small. Long notes are cut slightly earlier.
+
 ## [0.31.0] — 2026-12-01
 
 ### Fixed
