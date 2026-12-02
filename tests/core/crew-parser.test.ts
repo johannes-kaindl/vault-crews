@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { parseFrontmatter, serializeFrontmatter } from '../../src/vendor/kit/frontmatter';
-import { parseAgentDef, parseTeamDef } from '../../src/core/crew-parser';
+import { acceptsNotes, parseAgentDef, parseTeamDef } from '../../src/core/crew-parser';
 import { buildDenylist } from '../../src/core/paths';
 import type { RunLimits } from '../../src/core/types';
 
@@ -968,5 +968,33 @@ describe('Feld review (Schritt 1: nur false)', () => {
 		const r = parseTeamDef(TEAM_PATH, withActions(['frontmatter.patch', 'section.replace']), OPTS);
 		expect(r.ok, JSON.stringify(!r.ok && r.errors)).toBe(true);
 		if (r.ok) expect(r.value.review).toBe(false);
+	});
+});
+
+describe('collector input.notes', () => {
+	const team = (tasks: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+		'crew-kind': 'team', name: 'T', version: 1, trigger: 'manual', write_scope: ['T/**/*.md'], tasks, ...extra,
+	});
+	const collect = (id: string): unknown => ({ id, kind: 'collector', collector: 'input.notes' });
+	const opts = { knownAgents: [], maxima: { maxWrites: 10, maxLlmCalls: 4, wallClockMs: 1, maxNoteBytes: 1, callTimeoutMs: 1, stallTimeoutMs: 1 }, denylist: [] };
+
+	it('wird angenommen, und acceptsNotes erkennt ihn', () => {
+		const r = parseTeamDef('_crews/teams/t.md', team([collect('c')]), opts);
+		expect(r.ok, JSON.stringify(!r.ok && r.errors)).toBe(true);
+		if (r.ok) expect(acceptsNotes(r.value)).toBe(true);
+		const ohne = parseTeamDef('_crews/teams/t.md', team([{ id: 'c', kind: 'collector', collector: 'vault.list' }]), opts);
+		if (ohne.ok) expect(acceptsNotes(ohne.value)).toBe(false);
+	});
+
+	it('höchstens einer je Crew', () => {
+		const r = parseTeamDef('_crews/teams/t.md', team([collect('c1'), collect('c2')]), opts);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.errors.join('\n')).toMatch(/tasks\[1\]\.collector: höchstens ein input\.notes-Collector je Crew \('c1'/);
+	});
+
+	it('nicht mit trigger: interval', () => {
+		const r = parseTeamDef('_crews/teams/t.md', team([collect('c')], { trigger: 'interval', interval: '10m' }), opts);
+		expect(r.ok).toBe(false);
+		if (!r.ok) expect(r.errors.join('\n')).toMatch(/tasks\[0\]\.collector: input\.notes ist mit trigger: interval nicht erlaubt/);
 	});
 });

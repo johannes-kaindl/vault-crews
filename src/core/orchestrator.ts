@@ -3,7 +3,7 @@
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
  *  nur Inhalte innerhalb enger Verträge; hier lebt Ablauf, Pfade, Schreibgrenzen.
  *  Pure: ausschließlich über injizierte Ports (ports.ts) — kein obsidian-Import. */
-import { buildDenylist, expandTarget } from './paths';
+import { buildDenylist, expandTarget, globMatch, normalizeVaultPath } from './paths';
 import { parseAgentDef, parseTeamDef } from './crew-parser';
 import { collectorSource, emptyInputSource, runCollector } from './collectors';
 import { buildPrompt } from './prompt-builder';
@@ -33,7 +33,7 @@ import type {
 } from './ports';
 import type {
 	Action, ActionsTaskDef, AgentDef, Artifact, CollectedFile, CollectorTaskDef, Destination, ErrorKind, LlmTaskDef, NoteRecord,
-	RunLimits, RunResult, RunState, RunStatus, SlugTableData, TaskDef, TaskRecord, TeamDef,
+	RunInput, RunLimits, RunResult, RunState, RunStatus, SlugTableData, TaskDef, TaskRecord, TeamDef,
 } from './types';
 import { isPlainObject } from '../vendor/kit/settings_schema';
 
@@ -61,6 +61,8 @@ export interface RunDeps {
 		request: RequestSettings;
 	};
 	abort: AbortSignal;
+	/** Aufrufer und übergebene Notizen dieses Laufs (`input.notes`). Steht in run.md und state.json (über `persist()`), nie in einem Prompt. */
+	input?: RunInput;
 	/** Mitschnitt je Modellaufruf: der Puffer, den der `recordingTransport` am Draht füllt. Fehlt er, ist der Mitschnitt aus und der Orchestrator ruft nichts. */
 	callLog?: CallRecorder;
 	/** Namensrichtlinie für den Dateinamen einer vom Modell vorgeschlagenen neuen Notiz (`note.create`), siehe `ExecutorContext.safeName`. */
@@ -164,6 +166,7 @@ class RunFsm {
 			status: 'running', startedAt: now, endedAt: null,
 			model: '', contextLength: null, alwaysOnThinker: false,
 			writeRegister: [], llmCalls: 0, tasks: [], errorTask: null, errorKind: null,
+			...(deps.input !== undefined ? { input: { caller: deps.input.caller, notes: [...deps.input.notes] } } : {}),
 		};
 	}
 
@@ -377,10 +380,11 @@ class RunFsm {
 
 	private async runCollectorTask(task: CollectorTaskDef, rec: TaskRecord): Promise<TaskStatus> {
 		try {
-			const artifact = await runCollector(task, { vault: this.deps.vault, meta: this.deps.meta, denylist: this.denylist });
+			const input = this.deps.input?.notes ?? [];
+			const artifact = await runCollector(task, { vault: this.deps.vault, meta: this.deps.meta, denylist: this.denylist, input });
 			this.artifacts.set(task.id, artifact);
 			rec.artifactJson = artifact.json;
-			rec.collected = { count: artifact.files.length, source: collectorSource(task) };
+			rec.collected = { count: artifact.files.length, source: collectorSource(task, input) };
 			if (artifact.files.length === 0) this.emptyCollectors.set(task.id, rec.collected.source);
 			return 'ok';
 		} catch (e) {
@@ -780,6 +784,7 @@ class RunFsm {
 		await this.releaseLock();
 		console.error(`vault-crews: ${e.message}`);
 		const result = this.result();
+		delete result.inputOutsideScope;   // der Zustand ist ungeschwärzt: kein Pfad daraus verlässt den Lauf
 		this.deps.reporter.emit({ type: 'runFinished', result });
 		return result;
 	}
@@ -793,9 +798,24 @@ class RunFsm {
 		return degraded ? 'partial' : 'ok';
 	}
 
+	/** Die einzige übergebene Notiz, wenn sie außerhalb des `write_scope` liegt und ein Schreibversuch auf sie abgelehnt wurde; sonst null.
+	 *  Gelesen aus dem Zustand (nach `persist()` geschwärzt), damit nichts Ungeschwärztes in Notice oder data.json gerät. */
+	private inputOutsideScope(): string | null {
+		const notes = this.state.input?.notes ?? [];
+		const only = notes.length === 1 ? notes[0] : undefined;
+		const scope = this.team?.writeScope;
+		if (only === undefined || scope === undefined || scope.some((g) => globMatch(g, only))) return null;
+		const same = (p: string): boolean => {
+			try { return normalizeVaultPath(p) === only; } catch { return false; }
+		};
+		return this.state.tasks.some((r) => r.outcomes.some((o) => o.result === 'rejected' && same(o.action.path))) ? only : null;
+	}
+
 	private result(): RunResult {
 		const status = this.state.status === 'running' ? 'failed' : this.state.status;
+		const outside = this.inputOutsideScope();
 		return {
+			...(outside !== null ? { inputOutsideScope: outside } : {}),
 			runId: this.state.runId,
 			status,
 			undoable: this.uniqueWrites().length > 0,
@@ -1066,10 +1086,13 @@ function artifactActions(a: Artifact): Action[] {
 	return [];
 }
 
-function actionsErrorKind(outcomes: { reason: string | null }[]): ErrorKind {
+function actionsErrorKind(outcomes: { result: string; reason: string | null }[]): ErrorKind {
 	const reasons = outcomes.map((o) => o.reason ?? '');
 	if (reasons.some((r) => r.includes('write_limit'))) return 'write_limit';
 	if (reasons.some((r) => r.includes('consistency'))) return 'consistency';
+	// Sind ALLE Aktionen abgelehnt oder veraltet, trägt keine den Vermerk der Schwelle (es bleibt keine, die sie umschreiben könnte). Ein
+	// gescheiterter Aufgabenschritt ohne `failed` und ohne Schreiblimit ist dann immer die Konsistenz-Schwelle, kein Dateifehler.
+	if (!outcomes.some((o) => o.result === 'failed') && outcomes.some((o) => o.result === 'rejected' || o.result === 'stale')) return 'consistency';
 	return 'io';
 }
 

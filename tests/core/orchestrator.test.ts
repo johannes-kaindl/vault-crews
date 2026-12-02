@@ -2089,3 +2089,87 @@ async function runMd(h: Harness, runId: string): Promise<string> {
   return p;
 }
 
+
+describe('executeRun — übergebene Notizen (input.notes)', () => {
+  const inputTeamFm = (): TeamFm => ({
+    'crew-kind': 'team', name: 'Einordnen', version: 1, trigger: 'manual', description: '',
+    limits: { max_writes: 10 }, write_scope: ['10_Aufgaben/**/*.md'],
+    tasks: [
+      { id: 'collect', kind: 'collector', collector: 'input.notes' },
+      { id: 'tag', kind: 'llm', agent: 'triage-analyst', inputs: ['collect'], instruction: 'Ordne ein.', per_note: true, output: { family: 'frontmatter.set', allowed_keys: ['type'] } },
+      { id: 'apply', kind: 'actions', inputs: ['tag'], allowed_actions: ['frontmatter.patch'], allowed_keys: ['type'] },
+    ],
+  });
+  const answer = (path: string): ScriptedCall => ({ content: JSON.stringify({ items: [{ path, set: { type: 'brief' } }] }) });
+  const CALLER = 'image-to-markdown-NURPROTOKOLL';
+  const run = async (files: Record<string, string>, notes: string[], answers: ScriptedCall[], settings: Partial<Settings> = {}, caller = CALLER) => {
+    const llm = new ScriptLlmClient(answers);
+    const h = await harness({ teamFm: inputTeamFm(), files, llm, settings });
+    const result = await executeRun(h.teamPath, { ...h.deps, input: { notes, caller } });
+    const dir = `_crews/runs/${result.runId}`;
+    return { h, llm, result, runMd: await h.vault.read(`${dir}/run.md`), state: await h.vault.read(`${dir}/state.json`) };
+  };
+
+  it('liest die übergebene Notiz, schreibt im write_scope und nennt Aufrufer und Pfade in run.md und state.json', async () => {
+    const r = await run({ '10_Aufgaben/neu.md': '---\ntitle: x\n---\nText\n' }, ['10_Aufgaben/neu.md'], [answer('10_Aufgaben/neu.md')]);
+    expect(r.result.status).toBe('ok');
+    expect(r.result.writes).toBe(1);
+    expect(r.result.inputOutsideScope).toBeUndefined();
+    expect(await r.h.vault.read('10_Aufgaben/neu.md')).toContain('type: brief');
+    expect(r.runMd).toContain(`- Aufrufer: ${CALLER}`);
+    expect(r.runMd).toContain('- Übergeben: 10_Aufgaben/neu.md');
+    expect(JSON.parse(r.state).input).toEqual({ caller: CALLER, notes: ['10_Aufgaben/neu.md'] });
+  });
+
+  it('der Name des Aufrufers geht in keinen Prompt', async () => {
+    const r = await run({ '10_Aufgaben/neu.md': 'Text\n' }, ['10_Aufgaben/neu.md'], [answer('10_Aufgaben/neu.md')]);
+    expect(r.llm.calls.length).toBeGreaterThan(0);
+    expect(JSON.stringify(r.llm.calls)).not.toContain(CALLER);
+  });
+
+  it('Aufrufer und Pfade laufen durch die Schwärzung von persist()', async () => {
+    const KEY = 'sk-geheimer-schluessel-123456';
+    const path = `10_Aufgaben/${KEY}.md`;
+    const r = await run({ [path]: 'Text\n' }, [path], [answer(path)], { endpoints: [{ url: 'http://localhost:1234', model: 'test-model', apiKey: KEY }] }, `plugin-${KEY}`);
+    expect(r.runMd).not.toContain(KEY);
+    expect(r.state).not.toContain(KEY);
+    expect(r.runMd).toContain('- Aufrufer: plugin-');
+    expect(JSON.stringify(r.result)).not.toContain(KEY);
+  });
+
+  it('ohne Übergabe (RunDeps ohne input) bleibt run.md ohne Aufrufer-Zeile', async () => {
+    const h = await harness();
+    const result = await executeRun(h.teamPath, h.deps);
+    expect(await h.vault.read(`_crews/runs/${result.runId}/run.md`)).not.toContain('Aufrufer');
+  });
+
+  it('die einzige übergebene Notiz außerhalb des write_scope: gelesen, nicht beschrieben, Fehlerklasse consistency, und das Ergebnis nennt sie', async () => {
+    const r = await run({ 'Fremd/n.md': 'Text\n' }, ['Fremd/n.md'], [answer('Fremd/n.md')]);
+    expect(r.result.status).toBe('failed');
+    expect(r.result.errorKind).toBe('consistency');
+    expect(r.result.writes).toBe(0);
+    expect(r.result.inputOutsideScope).toBe('Fremd/n.md');
+    expect(await r.h.vault.read('Fremd/n.md')).toBe('Text\n');
+    expect(JSON.stringify(r.llm.calls)).toContain('Fremd/n.md');
+  });
+
+  it('mehrere übergebene Notizen: kein Hinweis auf eine einzelne außerhalb', async () => {
+    const r = await run({ 'Fremd/n.md': 'a\n', 'Fremd/m.md': 'b\n' }, ['Fremd/n.md', 'Fremd/m.md'], [answer('Fremd/n.md'), answer('Fremd/m.md')]);
+    expect(r.result.errorKind).toBe('consistency');
+    expect(r.result.inputOutsideScope).toBeUndefined();
+  });
+
+  it('außerhalb, aber ohne Schreibversuch: kein Hinweis', async () => {
+    const r = await run({ 'Fremd/n.md': 'a\n' }, ['Fremd/n.md'], [{ content: '{"items":[]}' }]);
+    expect(r.result.status).toBe('ok');
+    expect(r.result.inputOutsideScope).toBeUndefined();
+  });
+
+  it('sind alle übergebenen Pfade weggefallen, wird der Modellschritt übersprungen und die Quelle genannt', async () => {
+    const r = await run({}, ['10_Aufgaben/weg.md'], []);
+    expect(r.llm.calls).toHaveLength(0);
+    expect(r.result.status).toBe('partial');
+    expect(r.result.emptyCollector).toBe('10_Aufgaben/weg.md');
+    expect(r.runMd).toContain('Collector fand 0 passende Notizen in 10_Aufgaben/weg.md');
+  });
+});

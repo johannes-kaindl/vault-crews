@@ -193,3 +193,62 @@ describe('emptyInputSource', () => {
 		expect(emptyInputSource([], empty)).toBeNull();
 	});
 });
+
+describe('input.notes (übergebene Notizen)', () => {
+	const input = (notes: string[]) => ({ ...deps, input: notes });
+
+	it('liest die übergebenen Notizen mit Inhalt, in der Reihenfolge der Übergabe', async () => {
+		await vault.create('T/b.md', '---\ntype: brief\n---\nzwei\n');
+		await vault.create('T/a.md', 'eins\n');
+		const a = await runCollector(def('input.notes', {}), input(['T/b.md', 'T/a.md']));
+		expect(a.files.map((f) => f.path)).toEqual(['T/b.md', 'T/a.md']);
+		expect(a.files[0]?.content).toBe('---\ntype: brief\n---\nzwei\n');
+		expect(a.files[0]?.contentHash).toBe(fnv1a('---\ntype: brief\n---\nzwei\n'));
+		expect(a.json).toEqual({ files: a.files });
+	});
+
+	it('bestimmt das Frontmatter einer eben angelegten Notiz aus dem Inhalt, nicht aus dem Metadaten-Cache', async () => {
+		await vault.create('T/neu.md', '---\ntype: brief\ntags: [a, b]\n---\nText\n');
+		meta.getFrontmatter = () => Promise.resolve(null); // der Cache weiß noch nichts
+		const a = await runCollector(def('input.notes', {}), input(['T/neu.md']));
+		expect(a.files[0]?.frontmatter).toEqual({ type: 'brief', tags: ['a', 'b'] });
+	});
+
+	it('gibt null als Frontmatter, wenn die Notiz keinen Block (oder einen leeren) hat', async () => {
+		await vault.create('T/ohne.md', 'Nur Text\n');
+		await vault.create('T/leer.md', '---\n---\nText\n');
+		meta.getFrontmatter = () => Promise.resolve({ stale: true });
+		const a = await runCollector(def('input.notes', {}), input(['T/ohne.md', 'T/leer.md']));
+		expect(a.files.map((f) => f.frontmatter)).toEqual([null, null]);
+	});
+
+	it('überspringt gesperrte, fehlende und nicht-Markdown-Pfade still und normalisiert wie vault.read', async () => {
+		await vault.create('T/a.md', 'a');
+		await vault.create('T/bild.png', 'png');
+		await vault.create('T/c.canvas', '{}');
+		await vault.create('T/gross.MD', 'g');
+		const a = await runCollector(def('input.notes', {}), input(['_crews/teams/x.md', 'T/fehlt.md', 'T/bild.png', 'T/c.canvas', './T//a.md', 'T/gross.MD']));
+		expect(a.files.map((f) => f.path)).toEqual(['T/a.md', 'T/gross.MD']);
+	});
+
+	it('kappt wie vault.read (je Datei und gesamt) und nennt die Kürzung', async () => {
+		const wanted: string[] = [];
+		for (let i = 0; i < 9; i++) { await vault.create(`T/g${i}.md`, 'y'.repeat(40_000)); wanted.push(`T/g${i}.md`); }
+		const viaInput = await runCollector(def('input.notes', {}), input(wanted));
+		const viaRead = await runCollector(def('vault.read', { paths: wanted }), deps);
+		expect(viaInput.files.map((f) => f.content)).toEqual(viaRead.files.map((f) => f.content));
+		expect(viaInput.truncated).toEqual(viaRead.truncated);
+		expect(viaInput.truncated?.['T/g8.md']).toEqual({ shown: 0, total: 40_000 });
+	});
+
+	it('ohne übergebene Notizen liefert er nichts', async () => {
+		const a = await runCollector(def('input.notes', {}), deps);
+		expect(a.files).toEqual([]);
+	});
+
+	it('nennt als Quelle die übergebenen Pfade, höchstens drei', () => {
+		expect(collectorSource(def('input.notes', {}), ['a.md', 'b.md'])).toBe('a.md, b.md');
+		expect(collectorSource(def('input.notes', {}), ['a.md', 'b.md', 'c.md', 'd.md'])).toBe('a.md, b.md, c.md, …');
+		expect(collectorSource(def('input.notes', {}), [])).toBe('input.notes');
+	});
+});

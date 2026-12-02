@@ -3,6 +3,7 @@
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
 import { fnv1a32Hex } from '../vendor/kit/fnv1a';
 import { summarizeList } from '../vendor/kit/list-summary';
+import { parseFrontmatter } from '../vendor/kit/frontmatter';
 import { isDenied, normalizeVaultPath } from './paths';
 import { buildSlugTable, isEnumField } from './slug-mapper';
 import type { MetadataPort, VaultPort } from './ports';
@@ -13,7 +14,11 @@ const PER_FILE_CAP = 32_768;
 const TOTAL_CAP = 262_144;
 const TRUNCATION_MARKER = '\n[gekürzt]';
 
-export interface CollectorDeps { vault: VaultPort; meta: MetadataPort; denylist: string[]; }
+export interface CollectorDeps {
+	vault: VaultPort; meta: MetadataPort; denylist: string[];
+	/** Die übergebenen Notizen des Laufs (`input.notes`); fehlt ohne Übergabe. */
+	input?: readonly string[];
+}
 
 /** FNV-1a über UTF-16-Einheiten, 8 Hexstellen (code-kit `fnv1a32Hex`, bitgleich mit der früheren eigenen Schleife: die Werte stehen in
  *  Undo-Manifesten und Lauf-Zuständen auf der Platte). */
@@ -42,10 +47,15 @@ function capContent(full: string, runningTotal: number): { content: string; tota
 	};
 }
 
-/** Woher ein Collector liest — fuer die Meldung „0 Treffer in <Quelle>“. */
-export function collectorSource(def: CollectorTaskDef): string {
-	if (def.collector === 'vault.read') {
-		const paths = Array.isArray(def.params.paths) ? def.params.paths.filter((p): p is string => typeof p === 'string') : [];
+function readPaths(def: CollectorTaskDef): string[] {
+	return Array.isArray(def.params.paths) ? def.params.paths.filter((p): p is string => typeof p === 'string') : [];
+}
+
+/** Woher ein Collector liest — fuer die Meldung „0 Treffer in <Quelle>“. `input`: die übergebenen Notizen (`input.notes`). */
+export function collectorSource(def: CollectorTaskDef, input: readonly string[] = []): string {
+	if (def.collector === 'vault.read' || def.collector === 'input.notes') {
+		const paths = def.collector === 'input.notes' ? [...input] : readPaths(def);
+		if (def.collector === 'input.notes' && paths.length === 0) return def.collector;
 		const { shown, rest } = summarizeList(paths, 3);
 		return rest > 0 ? `${shown.join(', ')}, …` : shown.join(', ');
 	}
@@ -72,6 +82,7 @@ export async function runCollector(def: CollectorTaskDef, deps: CollectorDeps): 
 		case 'vault.list': return vaultList(def, deps);
 		case 'vault.read': return vaultRead(def, deps);
 		case 'tasknotes.query': return tasknotesQuery(def, deps);
+		case 'input.notes': return inputNotes(def, deps);
 	}
 }
 
@@ -99,8 +110,25 @@ async function vaultList(def: CollectorTaskDef, deps: CollectorDeps): Promise<Ar
 	return artifact(def.id, files);
 }
 
-async function vaultRead(def: CollectorTaskDef, deps: CollectorDeps): Promise<Artifact> {
-	const wanted = Array.isArray(def.params.paths) ? def.params.paths.filter((p): p is string => typeof p === 'string') : [];
+function vaultRead(def: CollectorTaskDef, deps: CollectorDeps): Promise<Artifact> {
+	return readNotes(def.id, readPaths(def), deps, (path) => deps.meta.getFrontmatter(path));
+}
+
+/** Die übergebenen Notizen eines Laufs: Pfade, Sperrliste und Kappung wie `vault.read`, aber nur Markdown. Das Frontmatter kommt aus dem
+ *  gelesenen Inhalt (Kit `frontmatter`), nicht aus dem Metadaten-Cache: die Notiz ist im Hauptfall Sekundenbruchteile alt, und ein leerer
+ *  Cache zeigte dem Modell kein Frontmatter. Das Kit liest flache Felder und Listen; Zahlen und Wahrheitswerte kommen als Text. */
+function inputNotes(def: CollectorTaskDef, deps: CollectorDeps): Promise<Artifact> {
+	const markdown = (deps.input ?? []).filter((p) => p.toLowerCase().endsWith('.md'));
+	return readNotes(def.id, markdown, deps, (_path, full) => {
+		const parsed = parseFrontmatter(full);
+		return Promise.resolve(parsed.order.length === 0 ? null : parsed.data);
+	});
+}
+
+async function readNotes(
+	taskId: string, wanted: readonly string[], deps: CollectorDeps,
+	frontmatterOf: (path: string, full: string) => Promise<Record<string, unknown> | null>,
+): Promise<Artifact> {
 	const files: CollectedFile[] = [];
 	const truncated: Record<string, { shown: number; total: number }> = {};
 	let total = 0;
@@ -114,12 +142,12 @@ async function vaultRead(def: CollectorTaskDef, deps: CollectorDeps): Promise<Ar
 		files.push({
 			path,
 			contentHash: fnv1a(full),
-			frontmatter: await deps.meta.getFrontmatter(path),
+			frontmatter: await frontmatterOf(path, full),
 			content: capped.content,
 		});
 		// Nach erreichter Gesamtkappung bleiben die übrigen Notizen als Dateien ohne Inhalt (`shown: 0`) im Artefakt, statt still zu fehlen.
 	}
-	return artifact(def.id, files, {}, truncated);
+	return artifact(taskId, files, {}, truncated);
 }
 
 async function tasknotesQuery(def: CollectorTaskDef, deps: CollectorDeps): Promise<Artifact> {

@@ -81,6 +81,9 @@ function taskSection(rec: TaskRecord): string[] {
 
 export function buildRunMd(state: RunState): string {
   const parts: string[] = ['---', ...frontmatterLines(state), '---', '', `# Run ${state.runId}`];
+  if (state.input !== undefined) {
+    parts.push('', `- Aufrufer: ${firstLine(state.input.caller)}`, ...state.input.notes.map((p) => `- Übergeben: ${firstLine(p)}`));
+  }
   if (state.callLog !== undefined) {
     parts.push('', 'failed' in state.callLog
       ? `- Mitschnitt: nicht gepackt (${firstLine(state.callLog.failed)}); \`calls.jsonl\` bleibt lesbar im Lauf-Ordner`

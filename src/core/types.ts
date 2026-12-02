@@ -20,7 +20,9 @@ export interface AgentDef {
 	systemPrompt: string;
 }
 
-export type CollectorId = 'vault.list' | 'vault.read' | 'tasknotes.query';
+export type CollectorId = 'vault.list' | 'vault.read' | 'tasknotes.query'
+	/** Die beim Start übergebenen Notizen (`RunDeps.input`): Plugin-API, oder die aktive Notiz beim Start aus Seitenleiste und Befehl. */
+	| 'input.notes';
 export type SchemaId = 'triage-v1' | 'briefing-v1';
 export type ActionType = 'frontmatter.patch' | 'note.create' | 'note.append' | 'section.replace' | 'note.move';
 
@@ -176,6 +178,9 @@ export interface TaskRecord {
 	/** Nur Schritte mit `values`: Klartextzeilen zu den Wertemengen (Kürzung, Werte ohne Kurzform oder mit gleicher Kurzform, leere Menge). */
 	valueNotes?: string[];
 }
+/** Eingabe eines Laufs: Herkunft (`vault-crews:panel`, …, oder der Name eines Nachbar-Plugins) und die übergebenen Notizpfade (leer ohne Übergabe). */
+export interface RunInput { notes: string[]; caller: string; }
+
 export interface RunState {
 	runId: string;
 	teamId: string;
@@ -191,6 +196,8 @@ export interface RunState {
 	tasks: TaskRecord[];
 	errorTask: string | null;
 	errorKind: ErrorKind | null;
+	/** Wer den Lauf gestartet hat und welche Notizen er übergeben hat. Der Aufrufer steht nur im Protokoll, nie in einem Prompt. */
+	input?: RunInput;
 	/** Mitschnitt (nur wenn eingeschaltet und mindestens ein Aufruf): die gepackte Datei und die Zahl der Zeilen, oder warum das Packen scheiterte. */
 	callLog?: { file: string; calls: number } | { failed: string };
 }
@@ -205,6 +212,9 @@ export interface RunResult {
 	alwaysOnThinker: boolean;
 	/** Quelle des ersten Collectors, der 0 Notizen fand — sonst null. */
 	emptyCollector?: string | null;
+	/** Gesetzt, wenn die einzige übergebene Notiz außerhalb des `write_scope` liegt und ein Schreibversuch auf sie abgelehnt wurde: ihr Pfad.
+	 *  Notice und Ergebnis-Karte sagen das dann, ohne dass der Nutzer in run.md sehen muss. */
+	inputOutsideScope?: string;
 	/** Das Modell, das jeder gelaufene `llm`-Task aufgelöst hat (Reihenfolge der Crew); übersprungene und modelllose Tasks fehlen. */
 	models?: ReadonlyArray<TaskModel>;
 }

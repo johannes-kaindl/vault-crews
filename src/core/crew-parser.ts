@@ -16,7 +16,7 @@ import { isPlainObject } from '../vendor/kit/settings_schema';
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
-const COLLECTORS: CollectorId[] = ['vault.list', 'vault.read', 'tasknotes.query'];
+const COLLECTORS: CollectorId[] = ['vault.list', 'vault.read', 'tasknotes.query', 'input.notes'];
 /** Obergrenze von `max_chars` bei `text.append` (wie der Standard von `section.write`); Standard 4000. */
 const MAX_OUTPUT_CHARS = 16_000;
 const TEXT_APPEND_DEFAULT_CHARS = 4000;
@@ -394,6 +394,11 @@ export function parseAgentDef(path: string, fm: Record<string, unknown> | null, 
 	};
 }
 
+/** Nimmt die Crew übergebene Notizen an (Collector `input.notes`)? */
+export function acceptsNotes(team: Pick<TeamDef, 'tasks'>): boolean {
+	return team.tasks.some((t) => t.kind === 'collector' && t.collector === 'input.notes');
+}
+
 export interface TeamParseOpts { knownAgents: string[]; maxima: RunLimits; denylist: string[]; }
 
 export function parseTeamDef(path: string, fm: Record<string, unknown> | null, opts: TeamParseOpts): ParseResult<TeamDef> {
@@ -490,6 +495,11 @@ export function parseTeamDef(path: string, fm: Record<string, unknown> | null, o
 				case 'collector': {
 					const collector = COLLECTORS.includes(raw.collector as CollectorId) ? (raw.collector as CollectorId) : null;
 					if (collector === null) { err(`${label}.collector`, `'${show(raw.collector)}' (erwartet ${COLLECTORS.join('|')})`); break; }
+					if (collector === 'input.notes') {
+						const prior = tasks.find((t) => t.kind === 'collector' && t.collector === 'input.notes');
+						if (prior !== undefined) err(`${label}.collector`, `höchstens ein input.notes-Collector je Crew ('${prior.id}' nimmt die Notizen schon an)`);
+						if (fm.trigger === 'interval') err(`${label}.collector`, 'input.notes ist mit trigger: interval nicht erlaubt (ein Takt bringt keine Notizen mit)');
+					}
 					tasks.push({ id, kind: 'collector', collector, params: isPlainObject(raw.params) ? raw.params : {} });
 					break;
 				}
