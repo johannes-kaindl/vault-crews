@@ -1,4 +1,4 @@
-// vendored from code-kit@0.96.0, src/ts/pure/jsonl.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.97.0, src/ts/pure/jsonl.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Append-only JSONL: one JSON value per line, appended, read back with a named tolerance.
  *
  *  New in code-kit (Welle 38, divergence run 2026-11-25), shaped by five plugins that each wrote and read their own JSONL:

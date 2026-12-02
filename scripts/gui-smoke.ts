@@ -145,7 +145,7 @@ const PUNKTE = [
   "keine versteckten und keine stummen Zeilen",
   "Hilfe-Zeile ist das erste Element und die erste Zeile im Tab",
   "Einstellungen erscheinen in Obsidians Einstellungs-Suche",
-  "Fallback-Pfad (< 1.13) zeichnet dieselbe Struktur",
+  "Einstellungsseite zeichnet ihre Zeilen aus den Definitionen",
   "Panel — Abschnitt lief bis zum Ende",
   "Panel — crewRoot ist bespielbar",
   "Panel — öffnet auf den eigenen Befehl",
@@ -777,8 +777,7 @@ async function abschnittDrittanbieter(cdp: Cdp): Promise<void> {
  * vitest-Fall mehr zeigen — und die Fallstricke der Umstellung sind allesamt **stille**:
  * eine Zeile, die per `visible: false` versteckt statt weggelassen wird (der native
  * Renderer wertet das an Gruppen-Items nicht aus, sie bleibt stehen), eine Zeile ohne
- * eigenen Renderer (die überspringt er stillschweigend), und ein Fallback-Pfad, der
- * niemandem auffällt, weil der Host ihn ab 1.13 nie mehr aufruft.
+ * eigenen Renderer (die überspringt er stillschweigend).
  *
  * Beides zusammen ist der Grund, aus dem der Umbau überhaupt lohnt: ohne die Methode
  * erscheint KEINE Einstellung dieses Plugins in Obsidians Einstellungs-Suche.
@@ -840,8 +839,8 @@ async function abschnittDeklarativ(cdp: Cdp): Promise<void> {
       "keine versteckten und keine stummen Zeilen",
       "Hilfe-Zeile ist das erste Element und die erste Zeile im Tab",
       "Einstellungen erscheinen in Obsidians Einstellungs-Suche",
-      "Fallback-Pfad (< 1.13) zeichnet dieselbe Struktur",
-    ], "Obsidian ohne native 1.13-Settings-API (nur Fallback-Pfad)");
+      "Einstellungsseite zeichnet ihre Zeilen aus den Definitionen",
+    ], "Obsidian ohne native Settings-API (unter dem Floor)");
     await schliesseEinstellungen(cdp);
     return;
   }
@@ -902,23 +901,9 @@ async function abschnittDeklarativ(cdp: Cdp): Promise<void> {
     );
   }
 
-  // Der andere Pfad. Unter 1.13 ruft der Host `display()` nie — der Fallback fuer aeltere
-  // Obsidian-Versionen liefe also ungeprueft mit. Ein direkter Aufruf zeichnet ihn in
-  // denselben Container: dieselben Zeilen, mit der klassischen Setting-API gebaut. Das
-  // ersetzt keine Messung auf einem echten 1.12, deckt aber den teuren Fehler ab (der
-  // Walker zeichnet die Struktur gar nicht oder nur halb).
+  // Die Seite ist nur deklarativ (Floor 1.15.1): Beim Öffnen zeichnet der Host die Definitionen; Zeilen müssen sichtbar sein.
   const nativZeilen = await zeilenZahl(ui);
-  await cdp.evaluate(`
-    app.setting.activeTab.display();
-    await new Promise((r) => setTimeout(r, 700));
-    return true;
-  `);
-  const fallbackZeilen = await zeilenZahl(ui);
-  record(
-    "Fallback-Pfad (< 1.13) zeichnet dieselbe Struktur",
-    fallbackZeilen === nativZeilen && nativZeilen > 0,
-    `nativ ${nativZeilen} Zeilen, display()-Fallback ${fallbackZeilen}`,
-  );
+  record("Einstellungsseite zeichnet ihre Zeilen aus den Definitionen", nativZeilen > 0, `${nativZeilen} Zeilen`);
 
   await schliesseEinstellungen(cdp);
 }

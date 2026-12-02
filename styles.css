@@ -49,6 +49,9 @@
   white-space: nowrap;
 }
 .okit-hub-tab-icon { display: inline-flex; flex: 0 0 auto; }
+/* Option iconOnlyBelow (seit Welle 40): unter der Breite zeigt jeder Tab nur das Icon; das Label-Element ist weg, der Name steht im aria-label am Tab. */
+.okit-hub-tabs.is-icon-only .okit-hub-tab-label { display: none; }
+.okit-hub-tabs.is-icon-only .okit-hub-tab { min-width: calc(var(--size-4-10) + var(--size-4-1)); padding-inline: var(--size-4-2); }   /* 44 px Tippfläche */
 .okit-hub-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 .okit-hub-tab.is-active { color: var(--text-normal); border-bottom-color: var(--interactive-accent); }
 /* Menü-Modus (Option overflow "menu", seit 0.107.0): die Leiste bleibt einzeilig, was nicht passt, liegt hinter dem Knopf.

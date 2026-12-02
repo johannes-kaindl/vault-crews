@@ -182,7 +182,9 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
     });
     this.statusItem = createStatusBarItem({ plugin: this, visible: statusBarEnabled(this.settings.showStatusBar), text: null });
 
-    this.addSettingTab(new SettingsTab(this, this));
+    const settingsTab = new SettingsTab(this, this);
+    this.addSettingTab(settingsTab);
+    this.register(settingsTab.detachUpdateOnShow);
     this.registerStaticCommands();
 
     // Team-Liste (dynamische Commands + Panel-Liste) und Crash-Recovery erst nach

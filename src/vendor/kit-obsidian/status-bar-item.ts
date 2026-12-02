@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.115.0, src/obsidian/status-bar-item.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.116.0, src/obsidian/status-bar-item.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { Setting } from "obsidian";
 import type { SettingDefinitionRender } from "obsidian";
 
@@ -8,8 +8,8 @@ import type { SettingDefinitionRender } from "obsidian";
  *  - `createStatusBarItem(opts)` legt den Eintrag über `plugin.addStatusBarItem()` an, solange der Schalter an ist, hängt ihn beim Ausschalten ab (`remove()`) und legt ihn
  *    beim Einschalten neu an. Der Handle merkt sich Text und Zustand: jeder Aufruf ist gefahrlos, auch wenn der Eintrag gerade aus ist, und der Text steht nach dem
  *    Wiedereinschalten wieder da. Ein wieder angelegter Eintrag steht am Ende der Leiste (Obsidian hängt ihn hinten an), nicht an seiner alten Stelle.
- *  - `buildStatusBarSetting` und `statusBarSettingDefinition` sind die Einstellungszeile „Statusleiste“ mit dem Schalter (Tabs mit `display()` und Tabs mit
- *    `getSettingDefinitions()`). Der Schlüsselname in den Einstellungen vergibt das Plugin (Empfehlung `showStatusBar`); die Zeile kennt nur den Wert und `onChange`.
+ *  - `buildStatusBarSetting` und `statusBarSettingDefinition` sind die Einstellungszeile „Statusleiste“ mit dem Schalter (`statusBarSettingDefinition` für Einstellungs-Tabs,
+ *    `buildStatusBarSetting` für Orte ohne Definitionen). Der Schlüsselname in den Einstellungen vergibt das Plugin (Empfehlung `showStatusBar`); die Zeile kennt nur den Wert und `onChange`.
  *
  *  Verdrahtung: `DEFAULT_SETTINGS.showStatusBar = STATUS_BAR_DEFAULT`, beim Laden `statusBarEnabled(raw.showStatusBar)`, die Zeile ruft in `onChange` den Handle
  *  (`item.setVisible(v)`) und speichert. Was der Eintrag zeigt, bestimmt das Plugin: `item.set(text)` für einen Text, oder `render(el)` für Eigenbau im Element
@@ -161,7 +161,7 @@ function applyToggle(setting: Setting, s: StatusBarSettingStrings, opts: StatusB
   return setting.setName(s.name).setDesc(s.desc).addToggle((t) => t.setValue(opts.value).onChange((v) => { void opts.onChange(v); }));
 }
 
-/** Für Tabs mit `display()`: die Zeile mit dem Schalter. */
+/** Für Orte ohne deklarative Definitionen (Modal, Panel, alter Floor): die Zeile mit dem Schalter. */
 export function buildStatusBarSetting(containerEl: HTMLElement, opts: StatusBarSettingOptions): Setting {
   return applyToggle(new Setting(containerEl), resolveStatusBarSettingStrings(opts.strings), opts);
 }

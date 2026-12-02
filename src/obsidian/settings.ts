@@ -16,7 +16,7 @@ import { buildEndpointSourceSection } from "../vendor/kit-obsidian/endpoint-sour
 import { buildEndpointList, type EndpointListStrings } from "../vendor/kit-obsidian/endpoint-list";
 import { statusBarEnabled, statusBarSettingDefinition } from "../vendor/kit-obsidian/status-bar-item";
 import { githubHelpUrls, helpSettingDefinition } from "../vendor/kit-obsidian/help-setting";
-import { installTabRefreshOnOpen, renderSettingDefinitions, settingBodyHost, refreshSettingsTab } from "../vendor/kit-obsidian/settings_walker";
+import { installUpdateOnShow, settingBodyHost } from "../vendor/kit-obsidian/settings_walker";
 import { LLM_CONNECTION_STRINGS_DE, LLM_CONNECTION_STRINGS_EN } from "../vendor/kit-obsidian/llm-connection-strings";
 
 /**
@@ -88,9 +88,11 @@ export const NUMBER_SETTING_MAX: Partial<Record<NumberSettingKey, number>> = {
 };
 
 /** Das `number`-Control eines Feldes mit seinen Grenzen: der Walker (Fallback) und der native Renderer zeigen sie im Feld und klemmen danach. */
-function numberControl(key: NumberSettingKey): { type: "number"; key: NumberSettingKey; min: number; max?: number } {
+function numberControl(key: NumberSettingKey): { type: "number"; key: NumberSettingKey; min: number; max?: number; defaultValue: number } {
   const max = NUMBER_SETTING_MAX[key];
-  return max === undefined ? { type: "number", key, min: NUMBER_SETTING_MIN[key] } : { type: "number", key, min: NUMBER_SETTING_MIN[key], max };
+  // `defaultValue`: ein geleertes Feld speichert der Host sonst als 0 (Zeitlimit 0 bricht jeden Lauf ab).
+  const base = { type: "number" as const, key, min: NUMBER_SETTING_MIN[key], defaultValue: DEFAULT_SETTINGS[key] };
+  return max === undefined ? base : { ...base, max };
 }
 
 /** Ganzzahl für ein Zahlenfeld: Kommazahlen werden abgeschnitten, zu kleine Werte auf die Untergrenze gehoben, zu große (nur die Fristen) auf die Obergrenze gesenkt; NaN, Text ohne Zahl und
@@ -201,13 +203,9 @@ type GroupDef = { type: "group"; heading: string; items: ItemDef[] };
 /**
  * Vier Gruppen (Spec §6.4): Connection · Crews · Safety · Advanced.
  *
- * **Zweigleisig, eine Wahrheit.** `getSettingDefinitions()` IST die Struktur; ab Obsidian
- * 1.13 fragt der Host sie selbst ab und ruft `display()` nie. Darunter zeichnet der
- * Kit-Walker (`renderSettingDefinitions`) dieselbe Struktur mit der klassischen
- * `Setting`-API nach. Beides ist nötig, weil `manifest.json` auf minAppVersion 1.8.7 steht.
- * Ohne die Methode erscheint **keine** Einstellung dieses Plugins in Obsidians
- * Einstellungs-Suche — gemessen an yijing-oracle (0 → 7 registrierte Zeilen), und der
- * Store-Scan mahnt sie als `prefer-setting-definitions` an.
+ * **Nur deklarativ.** `getSettingDefinitions()` ist die ganze Seite; der Host (Floor 1.15.1) zeichnet sie
+ * und ruft `display()` nie, deshalb gibt es keine `display()`-Methode. Ohne die Definitionen erschiene **keine**
+ * Einstellung dieses Plugins in Obsidians Einstellungs-Suche (gemessen an yijing-oracle, 0 → 7 Zeilen).
  *
  * Was nicht deklarativ geht, läuft über `render`-Hatches: der Kit-Endpunkt-Editor bringt
  * sein eigenes DOM mit, die Sperrliste committet erst beim Verlassen des Feldes, und der
@@ -223,8 +221,8 @@ export class SettingsTab extends PluginSettingTab {
   private resolving = false;
   /** Einmal je Öffnen des Tabs die Quelle für den Abschnitt „Anfrage" auflösen (in hide() zurückgesetzt). */
   private requestSourceAsked = false;
-  /** Cleanups der Hatches des vorigen Fallback-Durchlaufs. */
-  private cleanupPrevious: () => void = () => {};
+  /** Nimmt den Haken aus dem Konstruktor zurück; gehört in `onunload`, nicht in `hide()`. */
+  readonly detachUpdateOnShow: () => void;
 
   constructor(
     plugin: Plugin,
@@ -233,21 +231,17 @@ export class SettingsTab extends PluginSettingTab {
     // Echtes Plugin-Objekt statt Cast — main.ts ruft `new SettingsTab(this, this)`.
     // Alle Settings-Zugriffe laufen ausschließlich über `host`, nie über `this.plugin`.
     super(plugin.app, plugin);
-    // „Letzte Anfrage" und die Abweichungen leben in der Sitzung des Plugins, nicht im Tab: das erneute
-    // Öffnen muss sie neu zeichnen. Einmal für die Lebensdauer des Tabs installiert und in hide() NICHT
-    // zurückgenommen — Obsidian hält eine Tab-Instanz je Plugin und öffnet dieselbe wieder.
-    installTabRefreshOnOpen(this, () => this.renderImperative());
+    // Die Zeilenliste hängt an Zustand außerhalb des Tabs (aktiver Endpunkt und damit die Fähigkeiten-Zeile,
+    // nach hide() verworfen): beim erneuten Zeigen laufen nur die Hatches neu, nicht die Definitionen.
+    this.detachUpdateOnShow = installUpdateOnShow(this);
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
-    // Beide Pfade kommen hier vorbei — der native ≥1.13 direkt, der Fallback über
-    // renderImperative(). Deshalb hängt die Auflösung des aktiven Endpunkts hier und
-    // nicht mehr in display(): unter 1.13 wird display() nie gerufen, und die Rollen-
-    // und Fähigkeiten-Anzeige bliebe für immer leer.
+    // Die Auflösung des aktiven Endpunkts hängt hier: der Host ruft nur diese Methode, ohne sie bliebe die
+    // Rollen- und Fähigkeiten-Anzeige für immer leer.
     this.ensureActiveResolved();
 
-    // Hilfe-Zeile (UI-STANDARD §8): ERSTES Element — unter 1.13 ruft der Host display() nie,
-    // der Walker-Fallback zeichnet sie darunter von selbst.
+    // Hilfe-Zeile (UI-STANDARD §8): ERSTES Element.
     const help = helpSettingDefinition({
       ...githubHelpUrls("vault-crews"),
       texts: {
@@ -269,9 +263,8 @@ export class SettingsTab extends PluginSettingTab {
             render: (setting) => this.renderEndpoints(setting),
           },
           // Bedingte Zeile: WEGGELASSEN statt per `visible` versteckt. Der native
-          // 1.13-Renderer wertet `visible: false` nicht aus, die Zeile bliebe stehen
-          // (Fund obsidian-paperize, REGISTRY). Weglassen wirkt in beiden Pfaden, weil
-          // diese Methode bei jedem Rebuild neu ausgewertet wird.
+          // Renderer wertet `visible: false` nicht aus, die Zeile bliebe stehen
+          // (Fund obsidian-paperize, REGISTRY); die Liste wird bei jedem `update()` neu gelesen.
           ...this.capabilityItems(),
           {
             name: t("request.title"),
@@ -357,11 +350,6 @@ export class SettingsTab extends PluginSettingTab {
     return defs as unknown as SettingDefinitionItem[];
   }
 
-  /** Ab 1.13 rendert der Host aus den Definitionen und ruft das hier nie. */
-  display(): void {
-    this.renderImperative();
-  }
-
   /** Beim Schließen des Tabs die gecachten Modell-Listen verwerfen — Pflicht des
    *  Consumers, das Kit-Modul kennt keinen Tab. Ohne das bliebe ein einmal als „nicht
    *  erreichbar" gemessener Endpunkt für die restliche Sitzung so stehen: wer seinen
@@ -403,8 +391,7 @@ export class SettingsTab extends PluginSettingTab {
 
   setControlValue(key: string, value: unknown): void {
     const s = this.host.settings;
-    // Der Walker reicht bei `number` ein rohes `Number(v)` durch — bei leerem oder
-    // unfertigem Feld ist das `NaN`. Auf den bisherigen Wert zurückfallen, sonst
+    // Ein Zahlenfeld kann `NaN` melden (leer oder unfertig). Auf den bisherigen Wert zurückfallen, sonst
     // überschreibt jeder Zwischenzustand beim Tippen die Einstellung.
     const asInt = (key: NumberSettingKey): number => clampNumberSetting(key, typeof value === "number" ? value : String(value), s[key]);
     switch (key) {
@@ -442,24 +429,9 @@ export class SettingsTab extends PluginSettingTab {
     void this.host.saveSettings();
   }
 
-  /** Den vollen Fallback-Baum neu zeichnen. Bewusst NICHT `display()` aufrufen: ein
-   *  interner Aufruf löst ab 1.13 die Deprecation-Warnung aus (Fund obsidian-paperize). */
-  private renderImperative(): void {
-    this.cleanupPrevious();
-    const { containerEl } = this;
-    containerEl.empty();
-    this.cleanupPrevious = renderSettingDefinitions(
-      containerEl,
-      this.getSettingDefinitions(),
-      this,
-      this.app,
-    );
-  }
-
-  /** Nach einer Zustandsänderung die Oberfläche nachziehen — ab 1.13 über die native
-   *  `update()`-API, darunter über den vollen Rebuild. */
+  /** Nach einer Zustandsänderung die Zeilenliste neu lesen und zeichnen lassen. */
   private refreshUi(): void {
-    refreshSettingsTab(this, () => this.renderImperative());
+    this.update();
   }
 
   /** Der Kit-Abschnitt „Anfrage" (Modus structured): was ein Lauf sendet, je Modellfamilie

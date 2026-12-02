@@ -2,7 +2,7 @@
   "id": "vault-crews",
   "name": "Vault Crews",
   "version": "0.31.0",
-  "minAppVersion": "1.11.4",
+  "minAppVersion": "1.15.1",
   "description": "Run autonomous local LLM agent teams (crews) on your vault via LM Studio.",
   "author": "Johannes Kaindl",
   "authorUrl": "https://github.com/johannes-kaindl",

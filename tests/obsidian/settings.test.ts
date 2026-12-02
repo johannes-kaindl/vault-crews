@@ -35,8 +35,17 @@ import {
 } from "../../src/obsidian/settings";
 import type { EndpointStatus } from "../../src/vendor/kit/endpoint_diagnostics";
 import { sanitizeChoice } from "../../src/vendor/kit/endpoint-source";
+import { renderSettingDefinitions } from "../../src/vendor/kit-obsidian/settings_walker";
 import { createRequestSession } from "../../src/vendor/kit-obsidian/request-session";
 import { LLM_CONNECTION_STRINGS_DE, LLM_CONNECTION_STRINGS_EN } from "../../src/vendor/kit-obsidian/llm-connection-strings";
+
+/** Zeichnet die Seite wie der Host aus `getSettingDefinitions()` (Kit-Zeichner); ein `display()` gibt es nicht mehr. */
+const cleanups = new WeakMap<SettingsTab, () => void>();
+function draw(tab: SettingsTab): void {
+  cleanups.get(tab)?.();
+  tab.containerEl.empty();
+  cleanups.set(tab, renderSettingDefinitions(tab.containerEl, tab.getSettingDefinitions(), tab, tab.app));
+}
 
 const OK_STATUS: EndpointStatus = { reachable: true, kind: "ok", klartext: "Connected" };
 
@@ -188,13 +197,13 @@ describe("DEFAULT_SETTINGS", () => {
   });
 });
 
-describe("SettingsTab.display()", () => {
+describe("SettingsTab — Zeichnen aus den Definitionen", () => {
   it("renders all four groups without throwing and creates Setting elements", () => {
     const plugin = makeFakePlugin();
     const host = makeFakeHost();
     const tab = new SettingsTab(plugin, host);
 
-    expect(() => tab.display()).not.toThrow();
+    expect(() => draw(tab)).not.toThrow();
 
     // Jede `new Setting(containerEl)` legt über containerEl.createDiv(...) ein Kind an.
     // Connection: 1 Heading + 1 Endpunkt-Block + 1 Sperrliste = 3 · Crews 4 · Safety 4 ·
@@ -217,7 +226,7 @@ describe("SettingsTab.display()", () => {
     // leere Wirtszeile zählt mit.
     const tab = new SettingsTab(makeFakePlugin(), makeFakeHost());
 
-    tab.display();
+    draw(tab);
 
     // `settingBodyHost` leert die Zeile und nimmt ihr die Zwei-Spalten-Klasse; der Editor
     // füllt sie danach mit mehreren eigenen Zeilen. Eine gewöhnliche Setting-Zeile trägt
@@ -231,14 +240,14 @@ describe("SettingsTab.display()", () => {
     expect(gefuellteBloecke).toHaveLength(2);
   });
 
-  it("re-rendering (repeated display() calls) clears the previous content first", () => {
+  it("re-rendering clears the previous content first", () => {
     const plugin = makeFakePlugin();
     const host = makeFakeHost();
     const tab = new SettingsTab(plugin, host);
 
-    tab.display();
+    draw(tab);
     const firstCount = tab.containerEl.children.length;
-    tab.display();
+    draw(tab);
 
     expect(tab.containerEl.children.length).toBe(firstCount);
   });
@@ -251,7 +260,7 @@ describe("SettingsTab — Verdrahtung des Kit-Editors", () => {
     host.settings.endpoints = [{ url: "http://a:1", apiKey: "k", model: "m" }];
     const tab = new SettingsTab(plugin, host);
 
-    expect(() => tab.display()).not.toThrow();
+    expect(() => draw(tab)).not.toThrow();
     // Der Editor fragt seine Liste ueber get() ab — sie muss unveraendert ankommen,
     // insbesondere MIT Schluessel und Modell (das war vor dem Umbau nicht speicherbar).
     expect(host.settings.endpoints).toEqual([{ url: "http://a:1", apiKey: "k", model: "m" }]);
@@ -263,7 +272,7 @@ describe("SettingsTab — Verdrahtung des Kit-Editors", () => {
     host.settings.endpoints = [{ url: "http://a:1", apiKey: "geheim" }];
     const tab = new SettingsTab(plugin, host);
 
-    tab.display();
+    draw(tab);
     await Promise.resolve();
 
     // Der Schluessel MUSS mitgehen: ein Gateway, das unauthentifiziert 401 antwortet,
@@ -305,7 +314,7 @@ describe("SettingsTab — Sperrliste", () => {
     const areas = captureTextAreas();
     const tab = new SettingsTab(plugin, host);
 
-    tab.display();
+    draw(tab);
     const area = areas[areas.length - 1];
     expect(area).toBeTruthy();
     (area as unknown as { _value: string })._value = "http://x:1\nhttp://y:2\n\n  http://z:3  ";
@@ -323,7 +332,7 @@ describe("SettingsTab — Sperrliste", () => {
     const areas = captureTextAreas();
     const tab = new SettingsTab(plugin, host);
 
-    tab.display();
+    draw(tab);
     const area = areas[areas.length - 1];
     (area as unknown as { _value: string })._value = "http://alt:1";
     area!.inputEl.dispatchEvent(new Event("blur"));
@@ -340,7 +349,7 @@ describe("SettingsTab — Faehigkeiten des aktiven Modells", () => {
     const texts = captureSettingTexts();
     const tab = new SettingsTab(plugin, host);
 
-    tab.display();
+    draw(tab);
 
     expect(texts.join(" | ")).not.toContain("Reasoning");
   });
@@ -351,8 +360,10 @@ describe("SettingsTab — Faehigkeiten des aktiven Modells", () => {
     host.settings.endpoints = [{ url: "http://a:1", model: "qwen3-8b" }];
     const texts = captureSettingTexts();
     const tab = new SettingsTab(plugin, host);
+    // Der Host zeichnet nach `update()` neu; der Mock liest nur die Definitionen, deshalb hier nachgestellt.
+    vi.spyOn(tab, "update").mockImplementation(() => draw(tab));
 
-    tab.display();
+    draw(tab);
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -377,12 +388,12 @@ describe("SettingsTab.hide()", () => {
     host.settings.endpoints = [{ url: "http://a:1" }];
     const tab = new SettingsTab(plugin, host);
 
-    tab.display();
+    draw(tab);
     await Promise.resolve();
     const ersteAbfragen = (host.listModels as ReturnType<typeof vi.fn>).mock.calls.length;
 
     tab.hide();
-    tab.display();
+    draw(tab);
     await Promise.resolve();
 
     expect((host.listModels as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(ersteAbfragen);
@@ -402,7 +413,7 @@ describe("Beispiel-Crews installieren (Settings-Knopf)", () => {
       klicks.set(this.textValue, cb);
       return this;
     });
-    new SettingsTab(makeFakePlugin(), host).display();
+    draw(new SettingsTab(makeFakePlugin(), host));
 
     const klick = klicks.get("Install example crews");
     expect(klick, "Knopf „Install example crews“ fehlt").toBeDefined();
@@ -516,7 +527,7 @@ describe("Endpunkte vom LLM Endpoint Manager (Settings)", () => {
       names.push(String(n));
       return this;
     });
-    new SettingsTab(plugin, makeFakeHost()).display();
+    draw(new SettingsTab(plugin, makeFakeHost()));
     expect(names).toContain("Endpoints come from the LLM Endpoint Manager");
   });
 });
@@ -539,7 +550,7 @@ describe("SettingsTab — Abschnitt „Request“ (Modus structured)", () => {
     const texts = captureSettingTexts();
     const tab = new SettingsTab(makeFakePlugin(), host);
 
-    tab.display();
+    draw(tab);
 
     const joined = texts.join(" | ");
     expect(joined).toContain("Structured");
@@ -550,11 +561,11 @@ describe("SettingsTab — Abschnitt „Request“ (Modus structured)", () => {
 
   it("zeigt die Zeile „Zufallsstartwert (seed)“ des Kits (obsidian-kit 0.97.0), in Englisch und Deutsch", () => {
     const texts = captureSettingTexts();
-    new SettingsTab(makeFakePlugin(), makeFakeHost()).display();
+    draw(new SettingsTab(makeFakePlugin(), makeFakeHost()));
     expect(texts.join(" | ")).toContain("Random seed (seed)");
     setLang("de");
     const de = captureSettingTexts();
-    new SettingsTab(makeFakePlugin(), makeFakeHost()).display();
+    draw(new SettingsTab(makeFakePlugin(), makeFakeHost()));
     expect(de.join(" | ")).toContain("Zufallsstartwert (seed)");
   });
 
@@ -571,7 +582,7 @@ describe("SettingsTab — Abschnitt „Request“ (Modus structured)", () => {
       if (!dropdowns.includes(this)) dropdowns.push(this);
       return this;
     });
-    new SettingsTab(makeFakePlugin(), host).display();
+    draw(new SettingsTab(makeFakePlugin(), host));
 
     expect(texts.join(" | ")).toContain("Thinking level");
     const stufen = dropdowns.find((d) => "medium" in d.options && "off" in d.options);
@@ -583,12 +594,12 @@ describe("SettingsTab — Abschnitt „Request“ (Modus structured)", () => {
     const host = makeFakeHost();
     const tab = new SettingsTab(makeFakePlugin(), host);
 
-    tab.display();
-    tab.display(); // ein Rebuild im selben Öffnen — keine zweite Auflösung
+    draw(tab);
+    draw(tab); // ein Rebuild im selben Öffnen — keine zweite Auflösung
     expect(host.refreshRequestSource).toHaveBeenCalledTimes(1);
 
     tab.hide();
-    tab.display(); // neues Öffnen
+    draw(tab); // neues Öffnen
     expect(host.refreshRequestSource).toHaveBeenCalledTimes(2);
   });
 
@@ -601,7 +612,7 @@ describe("SettingsTab — Abschnitt „Request“ (Modus structured)", () => {
     const texts = captureSettingTexts();
     const tab = new SettingsTab(makeFakePlugin(), host);
 
-    tab.display();
+    draw(tab);
 
     expect(host.requestSectionState).toHaveBeenCalled();
     expect(texts.join(" | ")).toContain("Family: Qwen 3.8 (estimated from the name) · Backend: LM Studio (detected)");

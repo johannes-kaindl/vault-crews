@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.115.0, src/obsidian/hub.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.116.0, src/obsidian/hub.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { Menu, setIcon, setTooltip } from "obsidian";
 
 /**
@@ -74,6 +74,11 @@ import { Menu, setIcon, setTooltip } from "obsidian";
  * darf nicht im `tablist` stehen). Ohne die Option bleibt alles wie in 0.106.0. Die Träger vault-rag und finance-ledger stellt der Consumer selbst um: Option
  * setzen, `HUB_CSS` neu kopieren, eigene Regeln für `.okit-hub-tabs` mit `flex-wrap` prüfen.
  *
+ * ## Nur Icon unter einer Breite (Option `iconOnlyBelow`, seit Welle 40; Entscheidung Johannes 2026-11-25)
+ * `iconOnlyBelow: 400` setzt unter 400 px Leistenbreite die Klasse `is-icon-only` an die Tab-Leiste: das Label-Element verschwindet (`display: none` in `HUB_CSS`), das Label steht als `aria-label` am Tab (Obsidians
+ * `setTooltip` schreibt dasselbe Attribut, der Tooltip ist also der Name), die Tabs haben mindestens 44 px Breite. Vorgabe: aus. Gemessen in Obsidian 1.15.1 (`pilot/hub-icon-only.ts`): bei 366 px (Handy) 7 statt 3 sichtbare
+ * Tabs bei neun, Name der Tabs im Accessibility-Baum ist das Label, beim Zurückschalten bleibt kein Attribut stehen. Der Träger schaltet die Option selbst ein (vault-rag, finance-ledger) und kopiert `HUB_CSS` neu.
+ *
  * ## Was hier über alle Quellen hinausgeht: das ARIA-Tabs-Muster
  * Zwei der sechs Leisten im Bestand deklarieren es halb (vim-dojo: `role="tablist"` +
  * `aria-selected`, keine Pfeiltasten; apple-health: `role="tab"` ohne `tablist`-Elter,
@@ -132,6 +137,12 @@ export interface HubOptions {
    *  `"menu"` (seit 0.107.0): die Leiste bleibt **einzeilig**, was nicht passt, wandert hinter einen Knopf mit nativem Obsidian-`Menu`;
    *  der aktive Tab bleibt immer sichtbar. Der Consumer braucht dafür `HUB_CSS` in der aktuellen Fassung (Regeln für `.okit-hub-bar`). */
   overflow?: "wrap" | "menu";
+  /** Breite der Leiste in Pixeln, **unter** der die Tabs nur das Icon zeigen (seit Welle 40; Entscheidung Johannes 2026-11-25). Das Label bleibt als `aria-label` und Tooltip am Tab,
+   *  das Label-Element wird per CSS ausgeblendet (Klasse `is-icon-only` an der Tab-Leiste, Regeln in `HUB_CSS`). Vorgabe: aus, die Leiste zeigt Icon und Label wie bisher.
+   *  Gemessen wird die Breite der Leiste (mit `overflow: "menu"` der Wrapper `.okit-hub-bar`, sonst `.okit-hub-tabs`), nicht die des Fensters; sie folgt dem `ResizeObserver`.
+   *  Ein Träger schaltet sie selbst ein, am Handy etwa `iconOnlyBelow: 400`; wo sie greift, ist UI-STANDARD § 4 („Icon und Label“) bewusst unterschritten. Ohne Breite
+   *  (Hub noch nicht im Dokument) bleibt der Zustand unverändert. */
+  iconOnlyBelow?: number;
   /** Beschriftung (`aria-label` und Tooltip) des Überlauf-Knopfs. Vorgabe je `lang`: `HUB_MORE_LABEL_EN` / `HUB_MORE_LABEL_DE`. */
   moreLabel?: string;
   /** Sprache der Vorgabe-Beschriftung (EN ohne Angabe). */
@@ -214,6 +225,7 @@ export function buildHubInto<Id extends string>(
 
   const uid = `okit-hub-${++hubInstanceSeq}`;
   const menuMode = opts?.overflow === "menu";
+  const iconOnlyBelow = opts?.iconOnlyBelow;
   // Im Menü-Modus sitzt der Überlauf-Knopf neben der Leiste, nicht in ihr: ein `tablist` darf nur Tabs besitzen (ARIA). Der Wrapper ist das erste von zwei Kindern des Roots,
   // `root.children[1]` bleibt der Content. Ohne Menü-Modus bleibt der Aufbau byte-gleich zu 0.106.0.
   const barEl = menuMode ? root.createDiv({ cls: "okit-hub-bar" }) : null;
@@ -285,10 +297,35 @@ export function buildHubInto<Id extends string>(
   };
   // Die Leiste ändert ihre Breite mit dem Fenster oder der Seitenleiste; `barEl` selbst hängt nicht vom Inhalt ab (Breite des Roots), die Neuverteilung löst also keine neue Meldung aus.
   let resizeObserver: ResizeObserver | null = null;
-  if (barEl && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => { relayout(); });
-    resizeObserver.observe(barEl);
+  const observed = barEl ?? (iconOnlyBelow !== undefined ? tabsEl : null);
+  if (observed && typeof ResizeObserver !== "undefined") {
+    // Erst die Beschriftung (ändert die Tab-Breiten), dann die Verteilung auf Leiste und Menü; die Leistenbreite hängt von keinem von beiden ab, es entsteht keine Schleife.
+    resizeObserver = new ResizeObserver(() => { applyIconOnly(); relayout(); });
+    resizeObserver.observe(observed);
   }
+
+  // --- Nur Icon unter einer Breite (Option iconOnlyBelow) ---
+  let iconOnly = false;
+  /** Setzt oder nimmt `is-icon-only` und die Beschriftung (`aria-label`, Tooltip) an den Tabs, wenn die Leiste die Schwelle über- oder unterschreitet. Ohne Breite: nichts. */
+  const applyIconOnly = (): void => {
+    if (iconOnlyBelow === undefined || hubDestroyed) return;
+    const width = (barEl ?? tabsEl).clientWidth;
+    if (!width) return;
+    const next = width < iconOnlyBelow;
+    if (next === iconOnly) return;
+    iconOnly = next;
+    tabsEl.toggleClass("is-icon-only", next);
+    for (const { id, btn } of order) {
+      if (next) {
+        const label = panels.find((p) => p.id === id)?.label ?? "";
+        btn.setAttribute("aria-label", label);
+        setTooltip(btn, label);
+      } else {
+        btn.removeAttribute("aria-label");
+        btn.removeAttribute("data-tooltip");
+      }
+    }
+  };
 
   const applyVisibility = (): void => {
     for (const [id, div] of panelDivs) div.toggleClass("is-hidden", id !== navState);
@@ -371,6 +408,7 @@ export function buildHubInto<Id extends string>(
   };
 
   applyVisibility();
+  applyIconOnly();
   relayout();
   void panels.find((p) => p.id === navState)?.onShow?.();   // Default-Panel initial onShow
   return ctrl;
@@ -423,6 +461,9 @@ export const HUB_CSS = `
   white-space: nowrap;
 }
 .okit-hub-tab-icon { display: inline-flex; flex: 0 0 auto; }
+/* Option iconOnlyBelow (seit Welle 40): unter der Breite zeigt jeder Tab nur das Icon; das Label-Element ist weg, der Name steht im aria-label am Tab. */
+.okit-hub-tabs.is-icon-only .okit-hub-tab-label { display: none; }
+.okit-hub-tabs.is-icon-only .okit-hub-tab { min-width: calc(var(--size-4-10) + var(--size-4-1)); padding-inline: var(--size-4-2); }   /* 44 px Tippfläche */
 .okit-hub-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
 .okit-hub-tab.is-active { color: var(--text-normal); border-bottom-color: var(--interactive-accent); }
 /* Menü-Modus (Option overflow "menu", seit 0.107.0): die Leiste bleibt einzeilig, was nicht passt, liegt hinter dem Knopf.
