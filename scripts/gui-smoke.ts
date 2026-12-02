@@ -21,7 +21,7 @@
  * und räumt auf; das Rezept steht nur dort. Für diesen Treiber (gemessen 2026-11-19, Port 9782):
  *   export REPO=vault-crews PORT=<port> UD=/tmp/obs-test-vault-crews SETUP_BEFEHL='npm run shots -- --setup' SMOKE_ARGS="--vault vault-crews [--keep] [--ohne-modell]"
  * Das Setup liegt in einem anderen Skript (`npm run shots -- --setup` baut den Staging-Vault aus docs/images/fixture/). Ohne `SMOKE_SHOT_DIR` nimmt
- * der Lauf keine Bilder auf und kommt mit `--exclusive all` aus; mit `SMOKE_SHOT_DIR=<ordner>` (Bilder der Einstellungen) `--exclusive focus`.
+ * der Lauf keine Bilder auf und kommt mit `--exclusive all` aus; mit `SMOKE_SHOT_DIR=<ordner>` (Bilder der Einstellungen, Dialoge und wartender Übergaben) `--exclusive focus`.
  *
  * `--folge-gegenprobe` hängt einen Beobachter an den Strombereich, der nach jeder Änderung ans Ende scrollt (ein Plugin, das das
  * Hochscrollen überschreibt): erwartet ist genau der Punkt „Hochscrollen wird respektiert“ rot, alle anderen unverändert.
@@ -3550,6 +3550,14 @@ async function apiSchlange(cdp: Cdp, stub: LlmStub): Promise<void> {
     const c = await apiStart(cdp, "zz-api-ohne", null);
     const zwei = (await wartetAuf(cdp, `${PANEL}?.querySelector(".vault-crews-queue")?.textContent?.includes("2 handovers waiting")`, 5000), await anzeige());
     if (!a.ticket || !b.ticket || !c.ticket) { record(P_API_SCHLANGE, false, `Annahmen ${JSON.stringify([a, b, c])}`); return; }
+    const bilder = process.env.SMOKE_SHOT_DIR;
+    if (bilder) {
+      for (const [name, theme] of [["hell", "moonstone"], ["dunkel", "obsidian"]] as const) {
+        await cdp.evaluate(`app.changeTheme(${JSON.stringify(theme)}); await new Promise((r) => setTimeout(r, 500)); return true;`);
+        writeFileSync(`${bilder}/panel-warteschlange-${name}.png`, await capture(cdp));
+      }
+      await cdp.evaluate(`app.changeTheme("moonstone"); return true;`);
+    }
     tickets.push(a.ticket, b.ticket, c.ticket);
     const wartend = await apiAbbruch(cdp, b.ticket);
     const bEnde = await apiWarte(cdp, b.ticket);
