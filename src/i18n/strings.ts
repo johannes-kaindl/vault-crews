@@ -129,6 +129,13 @@ export const EN: Record<string, string> = {
 
   // --- Notices — run-command guard states (main.ts wiring, Task 16b) -------
   "notice.run.inProgress": "A run is already in progress.",
+  "notice.run.needsActiveNote": "{0} works on the note you have open — open a Markdown note, then start it again.",
+  "notice.run.inputOutsideScope": "The handed-over note {0} is outside the crew's write_scope: it was read but not changed.",
+  "notice.queue.closed": "{0} waiting handover(s) were not run: {1}",
+  "notice.queue.lock": "the run lock is held (another run is active, or a crashed run left it behind).",
+  "panel.queue.one": "{0} handover waiting",
+  "panel.queue.many": "{0} handovers waiting",
+  "panel.nextAction.inputOutsideScope": "{0} is outside the crew's write_scope: move the note there or widen write_scope in the crew file, then run again.",
   "notice.run.noActiveRun": "No run is currently active.",
   "notice.run.noTeams": "No crews found — install the example crews first.",
   "notice.run.noLastRun": "No previous run yet — run a crew first.",
@@ -436,6 +443,13 @@ export const DE: Record<string, string> = {
 
   // --- Notices — Wächter-Zustände der Lauf-Commands (main.ts, Task 16b) ----
   "notice.run.inProgress": "Es läuft bereits ein Lauf.",
+  "notice.run.needsActiveNote": "{0} arbeitet mit der geöffneten Notiz — eine Markdown-Notiz öffnen und erneut starten.",
+  "notice.run.inputOutsideScope": "Die übergebene Notiz {0} liegt außerhalb des write_scope der Crew: sie wurde gelesen, aber nicht geändert.",
+  "notice.queue.closed": "{0} wartende Übergabe(n) wurden nicht ausgeführt: {1}",
+  "notice.queue.lock": "die Lauf-Sperre ist belegt (ein anderer Lauf ist aktiv, oder ein abgebrochener hat sie hinterlassen).",
+  "panel.queue.one": "{0} Übergabe wartet",
+  "panel.queue.many": "{0} Übergaben warten",
+  "panel.nextAction.inputOutsideScope": "{0} liegt außerhalb des write_scope der Crew: die Notiz dorthin verschieben oder write_scope in der Crew-Datei erweitern, dann erneut ausführen.",
   "notice.run.noActiveRun": "Derzeit läuft kein Lauf.",
   "notice.run.noTeams": "Keine Crews gefunden — zuerst die Beispiel-Crews installieren.",
   "notice.run.noLastRun": "Noch kein vorheriger Lauf — zuerst eine Crew ausführen.",

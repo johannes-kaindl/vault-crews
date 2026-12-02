@@ -512,3 +512,36 @@ describe("buildPanelViewModel — Modelle je Crew", () => {
     expect(Object.keys(DE).filter((k) => k.startsWith("panel.models.") && !(k in EN))).toEqual([]);
   });
 });
+
+describe("die einzige übergebene Notiz außerhalb des write_scope", () => {
+  const outside = { inputOutsideScope: "Fremd/n.md" };
+
+  it("Notice: bei consistency ersetzt der Satz die allgemeine Zeile", () => {
+    const text = runNoticeText("T", okResult({ status: "failed", writes: 0, errorKind: "consistency", ...outside }));
+    expect(text).toBe("T: run failed — The handed-over note Fremd/n.md is outside the crew's write_scope: it was read but not changed.");
+  });
+
+  it("Notice: in jedem anderen Ausgang hängt der Satz an", () => {
+    for (const status of ["ok", "partial", "aborted"] as const) {
+      const text = runNoticeText("T", okResult({ status, writes: 1, ...outside }));
+      expect(text).toContain("T: run");
+      expect(text).toContain("Fremd/n.md is outside the crew's write_scope");
+    }
+    const other = runNoticeText("T", okResult({ status: "failed", writes: 0, errorKind: "io", ...outside }));
+    expect(other).toContain("A file operation failed");
+    expect(other).toContain("Fremd/n.md");
+  });
+
+  it("ohne Angabe bleibt die Notice wie sie war", () => {
+    expect(runNoticeText("T", okResult({ status: "failed", writes: 0, errorKind: "consistency" }))).toBe("T: run failed — Too many proposed changes did not match the source material.");
+  });
+
+  it("Ergebnis-Karte (frisch und aus dem Verlauf) sagt es im nächsten Schritt", () => {
+    const done: RunState = { kind: "done", result: okResult({ status: "failed", writes: 0, errorKind: "consistency", ...outside }), writes: [], abortRequested: false };
+    const vm = buildPanelViewModel(inputsWith(done));
+    expect(vm.body.kind === "crewsDone" && vm.body.summary.nextActionText).toContain("Fremd/n.md is outside the crew's write_scope");
+    const latest: RunSummary = { teamName: "T", status: "failed", runId: "r", undoable: false, when: 0, writes: 0, durationS: 1, errorKind: "consistency", ...outside };
+    const history = buildPanelViewModel({ navState: "history", runState: { kind: "idle" }, teams: [], latest, nowMs: 0, strayCount: 0 });
+    expect(history.body.kind === "history" && history.body.latest?.nextActionText).toContain("Fremd/n.md is outside the crew's write_scope");
+  });
+});

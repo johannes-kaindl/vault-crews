@@ -88,6 +88,8 @@ export interface RunSummary {
   errorKind: ErrorKind | null;
   /** Quelle eines Collectors ohne Treffer (Alt-Eintraege ohne Feld: undefined). */
   emptyCollector?: string | null;
+  /** Die einzige übergebene Notiz lag außerhalb des `write_scope` und wurde nicht beschrieben. */
+  inputOutsideScope?: string;
 }
 
 // ── Reducer: RunState × RunEvent → RunState (pure, kein Seiteneffekt) ──────────
@@ -391,7 +393,7 @@ function summaryFromResult(result: RunResult, writes: string[], abortRequested: 
     undoable: result.undoable,
     undoLabel: t("panel.undo"),
     nextActionLabel: t("panel.nextAction"),
-    nextActionText: nextActionText(result.status, result.errorKind, result.writes === 0 ? result.emptyCollector : null),
+    nextActionText: nextActionText(result.status, result.errorKind, result.writes === 0 ? result.emptyCollector : null, result.inputOutsideScope),
   };
 }
 
@@ -407,7 +409,7 @@ function summaryFromLastRun(s: RunSummary): SummaryVM {
     undoable: s.undoable,
     undoLabel: t("panel.undo"),
     nextActionLabel: t("panel.nextAction"),
-    nextActionText: nextActionText(s.status, s.errorKind, s.writes === 0 ? s.emptyCollector : null),
+    nextActionText: nextActionText(s.status, s.errorKind, s.writes === 0 ? s.emptyCollector : null, s.inputOutsideScope),
   };
 }
 
@@ -435,7 +437,16 @@ export function runNoticeText(teamName: string, result: RunResult, endpointReaso
   // `endpointReason`: der Grund, den der LLM Endpoint Manager für „kein Endpunkt“ nennt (Text je Fehlercode, Kit
   // `managerErrorText`). Er ersetzt nur die allgemeine Zeile „Start LM Studio …“, nie die Ursache eines anderen Fehlers.
   const generic = result.errorKind !== null ? t(`notice.errorKind.${result.errorKind}`) : t("notice.errorKind.io");
-  const reason = result.errorKind === "endpoint_unreachable" && endpointReason ? endpointReason : generic;
+  // Die übergebene Notiz außerhalb des `write_scope` ist die Ursache der Konsistenz-Verweigerung und ersetzt deren allgemeine Zeile; in jedem
+  // anderen Ausgang steht der Satz dahinter.
+  const outside = result.inputOutsideScope !== undefined ? t("notice.run.inputOutsideScope", result.inputOutsideScope) : null;
+  const explains = outside !== null && result.status === "failed" && result.errorKind === "consistency";
+  const reason = explains ? outside : result.errorKind === "endpoint_unreachable" && endpointReason ? endpointReason : generic;
+  const text = statusText(teamName, result, reason);
+  return outside === null || explains ? text : `${text} ${outside}`;
+}
+
+function statusText(teamName: string, result: RunResult, reason: string): string {
   switch (result.status) {
     case "ok":
     case "partial":
@@ -449,7 +460,8 @@ export function runNoticeText(teamName: string, result: RunResult, endpointReaso
   }
 }
 
-function nextActionText(status: RunStatus, errorKind: ErrorKind | null, emptyCollector?: string | null): string {
+function nextActionText(status: RunStatus, errorKind: ErrorKind | null, emptyCollector?: string | null, inputOutsideScope?: string): string {
+  if (inputOutsideScope !== undefined) return t("panel.nextAction.inputOutsideScope", inputOutsideScope);
   if (errorKind !== null) return t(`notice.errorKind.${errorKind}`);
   if ((status === "ok" || status === "partial") && emptyCollector != null) return t("panel.nextAction.emptyCollector", emptyCollector);
   return status === "ok" ? t("panel.nextAction.ok") : t("panel.nextAction.partial");
