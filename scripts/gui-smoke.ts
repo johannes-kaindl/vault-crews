@@ -1155,6 +1155,7 @@ const PLUGIN = `app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]`;
 const BEISPIEL_PFADE = [
   "agents/triage-analyst.md", "agents/briefing-author.md", "teams/task-triage.md", "teams/daily-briefing.md",
   "runs/runs.base", "agents/note-tagger.md", "agents/maturity-tagger.md", "teams/note-tagger.md", "teams/maturity-tagger.md",
+  "agents/inbox-sorter.md", "teams/sort-inbox.md", "agents/transcript-curator.md", "teams/classify-transcript.md",
 ];
 
 /** Text des Einstellungs-Fensters (zwei Sprachen, deshalb Muster statt Literal). */
@@ -1215,10 +1216,11 @@ async function w8Beispielknopf(cdp: Cdp): Promise<void> {
       const privat = /\d\d_[A-Za-zÄÖÜäöü]|Chronos|Zettel|Pallas|periodic-notes|daily-notes\.json/;
       const treffer = inhalt.filter((i) => privat.test(i.text)).map((i) => i.pfad);
       const teams = inhalt.filter((i) => i.pfad.startsWith("teams/"));
-      const ordnerOk = teams.every((i) => /^  - "(Tasks|Daily|Notes)\//m.test(i.text));
+      const neutralerOrdner = /^  - "(Tasks|Daily|Notes|Inbox|Transcripts)\//m;
+      const ordnerOk = teams.every((i) => neutralerOrdner.test(i.text));
       const deutsch = inhalt.filter((i) => /\b(Aufgaben|Notizen|Tagesnotizen|Du bist|Schreibe)\b/.test(i.text)).map((i) => i.pfad);
-      record(P_BEISPIEL_NEUTRAL, treffer.length === 0 && ordnerOk && deutsch.length === 0 && teams.length === 4,
-        `${inhalt.length} Dateien gelesen · private Namen in: ${JSON.stringify(treffer)} · Teams mit neutralem write_scope: ${teams.filter((i) => /^  - "(Tasks|Daily|Notes)\//m.test(i.text)).length}/${teams.length} · deutsche Texte in: ${JSON.stringify(deutsch)}`);
+      record(P_BEISPIEL_NEUTRAL, treffer.length === 0 && ordnerOk && deutsch.length === 0 && teams.length === BEISPIEL_PFADE.filter((p) => p.startsWith("teams/")).length,
+        `${inhalt.length} Dateien gelesen · private Namen in: ${JSON.stringify(treffer)} · Teams mit neutralem write_scope: ${teams.filter((i) => neutralerOrdner.test(i.text)).length}/${teams.length} · deutsche Texte in: ${JSON.stringify(deutsch)}`);
       // Bild zum Ansehen: die installierte Beispiel-Crew im Editor (Absätze auf einer Zeile, neutrale Ordner).
       if (process.env.SMOKE_SHOT_DIR) {
         await cdp.evaluate(`
