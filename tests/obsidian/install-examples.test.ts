@@ -15,12 +15,19 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { parseAgentDef, parseTeamDef } from '../../src/core/crew-parser';
+import { acceptsNotes, parseAgentDef, parseTeamDef } from '../../src/core/crew-parser';
+import { executeRun } from '../../src/core/orchestrator';
+import { DEFAULT_REQUEST_SETTINGS } from '../../src/vendor/kit/sampling-profiles';
+import { FakeClock } from '../helpers/fake-clock';
+import { fakeRequestPort } from '../helpers/fake-request-port';
+import { FakeSnapshotStore } from '../helpers/fake-snapshot';
+import { RecorderReporter } from '../helpers/recorder-reporter';
+import { ScriptLlmClient } from '../helpers/script-llm';
 import { buildDenylist } from '../../src/core/paths';
 import type { RunLimits } from '../../src/core/types';
 import type { Lang } from '../../src/vendor/kit/i18n';
 import { installExampleCrews } from '../../src/obsidian/install-examples';
-import { InMemoryVaultPort } from '../helpers/in-memory-vault';
+import { FixtureMetadataPort, InMemoryVaultPort } from '../helpers/in-memory-vault';
 // `yaml` (eemeli) ist reines Test-Tooling (devDependency) — parst die ECHTE YAML-Frontmatter
 // der Beispiel-Teams (verschachtelte params/where/tasks), nie im Plugin-Bundle.
 import { parse as parseYaml } from 'yaml';
@@ -43,6 +50,8 @@ const PATHS: Record<Lang, string[]> = {
 		'teams/reifegrad-tagger.md',
 		'agents/eingang-sortierer.md',
 		'teams/eingang-einsortieren.md',
+		'agents/transkript-kurator.md',
+		'teams/transkript-einordnen.md',
 	],
 	en: [
 		'agents/triage-analyst.md',
@@ -56,6 +65,8 @@ const PATHS: Record<Lang, string[]> = {
 		'teams/maturity-tagger.md',
 		'agents/inbox-sorter.md',
 		'teams/sort-inbox.md',
+		'agents/transcript-curator.md',
+		'teams/classify-transcript.md',
 	],
 };
 
@@ -64,9 +75,10 @@ const SPEC: Record<Lang, {
 	tasks: string; daily: string; notes: string; triageKeys: string[]; tagKeys: string[]; matKeys: string[];
 	agentIds: string[]; matAgent: string; tagAgent: string; matTeam: string; tagTeam: string; briefAgent: string;
 	inbox: string; sortTeam: string; sortAgent: string; sortFolders: string[];
+	transcriptTeam: string; transcriptAgent: string; transcripts: string; types: string[];
 }> = {
-	de: { tasks: 'Aufgaben', daily: 'Tagesnotizen', notes: 'Notizen', triageKeys: ['priority', 'kontext', 'projekt', 'period'], tagKeys: ['tags'], matKeys: ['reifegrad'], agentIds: ['triage-analyst', 'briefing-autor', 'notiz-tagger', 'reifegrad-tagger', 'eingang-sortierer'], matAgent: 'reifegrad-tagger', tagAgent: 'notiz-tagger', matTeam: 'reifegrad-tagger', tagTeam: 'notiz-tagger', briefAgent: 'briefing-autor', inbox: 'Inbox', sortTeam: 'eingang-einsortieren', sortAgent: 'eingang-sortierer', sortFolders: ['Projekte', 'Archiv'] },
-	en: { tasks: 'Tasks', daily: 'Daily', notes: 'Notes', triageKeys: ['priority', 'context', 'project', 'period'], tagKeys: ['tags'], matKeys: ['maturity'], agentIds: ['triage-analyst', 'briefing-author', 'note-tagger', 'maturity-tagger', 'inbox-sorter'], matAgent: 'maturity-tagger', tagAgent: 'note-tagger', matTeam: 'maturity-tagger', tagTeam: 'note-tagger', briefAgent: 'briefing-author', inbox: 'Inbox', sortTeam: 'sort-inbox', sortAgent: 'inbox-sorter', sortFolders: ['Projects', 'Archive'] },
+	de: { tasks: 'Aufgaben', daily: 'Tagesnotizen', notes: 'Notizen', triageKeys: ['priority', 'kontext', 'projekt', 'period'], tagKeys: ['tags'], matKeys: ['reifegrad'], agentIds: ['triage-analyst', 'briefing-autor', 'notiz-tagger', 'reifegrad-tagger', 'eingang-sortierer', 'transkript-kurator'], matAgent: 'reifegrad-tagger', tagAgent: 'notiz-tagger', matTeam: 'reifegrad-tagger', tagTeam: 'notiz-tagger', briefAgent: 'briefing-autor', inbox: 'Inbox', sortTeam: 'eingang-einsortieren', sortAgent: 'eingang-sortierer', sortFolders: ['Projekte', 'Archiv'], transcriptTeam: 'transkript-einordnen', transcriptAgent: 'transkript-kurator', transcripts: 'Transkripte', types: ['Protokoll', 'Brief', 'Notiz', 'Rechnung', 'Artikel'] },
+	en: { tasks: 'Tasks', daily: 'Daily', notes: 'Notes', triageKeys: ['priority', 'context', 'project', 'period'], tagKeys: ['tags'], matKeys: ['maturity'], agentIds: ['triage-analyst', 'briefing-author', 'note-tagger', 'maturity-tagger', 'inbox-sorter', 'transcript-curator'], matAgent: 'maturity-tagger', tagAgent: 'note-tagger', matTeam: 'maturity-tagger', tagTeam: 'note-tagger', briefAgent: 'briefing-author', inbox: 'Inbox', sortTeam: 'sort-inbox', sortAgent: 'inbox-sorter', sortFolders: ['Projects', 'Archive'], transcriptTeam: 'classify-transcript', transcriptAgent: 'transcript-curator', transcripts: 'Transcripts', types: ['meeting', 'letter', 'note', 'invoice', 'article'] },
 };
 
 // Plugin-Default-Maxima (DEFAULT_SETTINGS aus src/obsidian/settings.ts, in RunLimits-
@@ -165,6 +177,51 @@ describe.each(LANGS)('Beispiel-Crews (%s)', (lang) => {
 			// max_tokens-Budget in <think> verbrennen -> leerer Output -> invalid_output
 			// (Smoke-Test-Fund). Strukturierte-Output-Agenten brauchen thinking:off.
 			expect(r.value.thinking).toBe('off');
+		});
+
+		it('die Übergabe-Crew nimmt Notizen an, schreibt nur Frontmatter und einen Abschnitt, und der Hinweis nennt das Anpassen', () => {
+			const { fm, body } = splitFrontmatter(asset(lang, `teams/${spec.transcriptTeam}.md`));
+			const r = parseTeamDef(`_crews/teams/${spec.transcriptTeam}.md`, fm, { knownAgents, maxima: DEFAULT_MAXIMA, denylist: DENYLIST });
+			expect(r.ok, JSON.stringify(!r.ok && r.errors)).toBe(true);
+			if (!r.ok) return;
+			expect(acceptsNotes(r.value)).toBe(true);
+			expect(r.value.trigger).toBe('manual');
+			expect(r.value.review).toBe(false);
+			expect(r.value.writeScope).toEqual([`${spec.transcripts}/**/*.md`]);
+			const actions = r.value.tasks.flatMap((t) => (t.kind === 'actions' ? t.allowedActions : []));
+			expect(actions).toEqual(['frontmatter.patch', 'section.replace']);
+			const outputs = r.value.tasks.flatMap((t) => (t.kind === 'llm' ? [t.output] : []));
+			expect(outputs.map((o) => o.family)).toEqual(['frontmatter.set', 'section.write']);
+			expect(outputs[0]).toMatchObject({ allowedKeys: ['type', 'tags'], addTo: ['tags'], values: { type: { kind: 'list', list: spec.types }, tags: { kind: 'tags' } } });
+			expect(body).toMatch(lang === 'de' ? /Vor dem ersten Lauf anpassen/ : /Adjust before the first run/);
+			expect(body).toContain('write_scope');
+		});
+
+		it('die Übergabe-Crew läuft gegen ein Modell-Double: Art und Tag im Frontmatter, Zusammenfassung in der Notiz', async () => {
+			const vault = new InMemoryVaultPort();
+			await installExampleCrews(vault, ROOT, lang);
+			const meta = new FixtureMetadataPort(vault);
+			for (const p of [`teams/${spec.transcriptTeam}.md`, `agents/${spec.transcriptAgent}.md`]) meta.setFrontmatter(`${ROOT}/${p}`, splitFrontmatter(asset(lang, p)).fm ?? {});
+			await vault.create('Other/old.md', '---\ntags: [paper]\n---\nOld\n');
+			const note = `${spec.transcripts}/scan.md`;
+			await vault.create(note, '---\ntags: [scan]\n---\nDear Sir, please find attached.\n');
+			const type = spec.types[1]!;
+			const summary = lang === 'de' ? '## Zusammenfassung\n- Ein Brief.' : '## Summary\n- A letter.';
+			// Das Modell antwortet mit dem Slug aus dem Prompt (`brief`); geschrieben wird der Wert aus der Crew-Datei (`Brief`).
+			const llm = new ScriptLlmClient([{ content: JSON.stringify({ items: [{ path: note, set: { type: type.toLowerCase(), tags: ['paper'] } }] }) }, { content: summary }]);
+			const result = await executeRun(`${ROOT}/teams/${spec.transcriptTeam}.md`, {
+				vault, meta, llm, request: fakeRequestPort(), snapshot: new FakeSnapshotStore(), clock: new FakeClock(Date.UTC(2026, 0, 1, 10)), reporter: new RecorderReporter(),
+				settings: { crewRoot: ROOT, configDir: '.obsidian', endpoints: [{ url: 'http://localhost:1234', model: 'test-model' }], deniedEndpoints: [], limits: DEFAULT_MAXIMA, undoHistoryDepth: 3, request: DEFAULT_REQUEST_SETTINGS },
+				abort: new AbortController().signal, input: { caller: 'test', notes: [note] },
+			});
+			expect(result.status, await vault.read(`${ROOT}/runs/${result.runId}/run.md`)).toBe('ok');
+			expect(result.writes).toBe(1);
+			const written = await vault.read(note);
+			expect(written).toContain(`type: ${type}`);
+			expect(written).toMatch(/scan/);
+			expect(written).toMatch(/paper/);
+			expect(written).toContain(summary);
+			expect(llm.calls).toHaveLength(2);
 		});
 
 		it('task-triage.md parst über parseTeamDef', () => {

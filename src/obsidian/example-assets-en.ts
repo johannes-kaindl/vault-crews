@@ -389,3 +389,80 @@ Looks at the notes in the \`Inbox/\` folder (at most 8 per run), adds fitting ta
 
 **No preview yet:** \`review: false\` means the crew writes right away; the preview comes with a later release. Check the result in the run log and use Undo if needed.
 `;
+
+/** Agent of the handover crew "Classify transcript". */
+export const TRANSCRIPT_CURATOR_AGENT = `---
+crew-kind: agent
+name: Transcript curator
+temperature: 0.1
+max_tokens: 4096
+thinking: off
+---
+You are a sober curator for transcribed documents in a personal Obsidian vault. You receive the text of individual notes and do what the instruction asks: pick the kind of a document and fitting tags ONLY from the lists you are given, or write a short summary. You rely only on the text you are given and invent nothing. You neither correct nor reinterpret reading errors in the text. When unsure, you choose nothing.
+`;
+
+/** Handover crew: `input.notes` → type and tags → summary into the note. */
+export const CLASSIFY_TRANSCRIPT_TEAM = `---
+crew-kind: team
+name: Classify transcript
+version: 1
+description: Sets type and tags of a handed-over note and writes a summary into it.
+trigger: manual
+review: false
+limits:
+  max_writes: 10
+write_scope:
+  - "Transcripts/**/*.md"
+tasks:
+  - id: collect
+    kind: collector
+    collector: input.notes
+  - id: classify
+    kind: llm
+    agent: transcript-curator
+    inputs: [collect]
+    per_note: true
+    instruction: |
+      You receive a note with the text of a transcribed document. Determine its type from the list and pick up to three fitting tags, ONLY from the list of existing tags. If no tag fits, pick none.
+    output:
+      family: frontmatter.set
+      allowed_keys: [type, tags]
+      values:
+        type: { from: list, list: [meeting, letter, note, invoice, article] }
+        tags: { from: tags }
+      add_to: [tags]
+    on_error: abort
+  - id: apply-fields
+    kind: actions
+    inputs: [classify]
+    allowed_actions: [frontmatter.patch]
+    allowed_keys: [type, tags]
+  - id: summarize
+    kind: llm
+    agent: transcript-curator
+    inputs: [collect]
+    per_note: true
+    instruction: |
+      You receive a note with the text of a transcribed document. Write a summary of at most five bullet points, starting with the heading "## Summary". State only what the text says.
+    output:
+      family: section.write
+      max_chars: 4000
+    on_error: abort
+  - id: apply-summary
+    kind: actions
+    inputs: [summarize]
+    allowed_actions: [section.replace]
+    target: "{{input}}"
+---
+## Classify transcript
+
+Takes a handed-over note with the text of a transcribed document (for example from Image to Markdown), sets its kind (\`type\`) from a fixed list, adds fitting tags from the tags that already exist in your vault (\`add_to: [tags]\` keeps the note's own tags) and writes a short summary into a marked section of the note. Running it again replaces that section.
+
+**Starting it:** From the sidebar or by command the crew gets the Markdown note you have open. A neighbouring plugin hands notes over through the Vault Crews plugin API.
+
+**Adjust before the first run:** \`write_scope\` points at \`Transcripts/\`. It has to cover the folder the producing plugin writes into (Image to Markdown: its export folder or the folder next to the source). A note outside is read but not changed. Also adjust the list of kinds at \`values.type\`.
+
+**Write limit:** \`max_writes: 10\` counts notes: a note that gets fields and a summary counts once.
+
+**No preview yet:** \`review: false\` means the crew writes right away; the preview comes with a later release. Check the result in the run log and use Undo if needed.
+`;
