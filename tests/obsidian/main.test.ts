@@ -5,7 +5,7 @@
 // der Orchestrator (`executeRun`) wird gemockt, damit `runCrew` einen kontrollierbaren,
 // nie auflösenden Lauf startet und der Mutex isoliert beobachtbar wird.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeFakeApp, Modal, Notice, Plugin, requestUrl, TFile } from "../__mocks__/obsidian";
+import { FuzzySuggestModal, makeFakeApp, Modal, Notice, Plugin, requestUrl, TFile } from "../__mocks__/obsidian";
 import type { App, PluginManifest } from "obsidian";
 import { setLang, t } from "../../src/vendor/kit/i18n";
 import * as strings from "../../src/i18n/strings";
@@ -14,7 +14,9 @@ import { executeRun, type RunDeps } from "../../src/core/orchestrator";
 import { requestUrlTransport, xhrSseTransport } from "../../src/vendor/kit-obsidian/chat-transport";
 import type { RunResult } from "../../src/core/types";
 import type { LlmClient } from "../../src/core/ports";
-import { InMemoryVaultPort } from "../helpers/in-memory-vault";
+import { FixtureMetadataPort, InMemoryVaultPort } from "../helpers/in-memory-vault";
+import { isVaultCrewsApi } from "../../src/vendor/kit/vault-crews-source";
+import { isToolProviderApi } from "../../src/vendor/kit/tool-provider";
 import { FakeSnapshotStore } from "../helpers/fake-snapshot";
 import { fnv1a } from "../../src/core/collectors";
 import type { UndoPlan } from "../../src/core/undo-plan";
@@ -735,6 +737,7 @@ describe("VaultCrewsPlugin — Heartbeat", () => {
     vi.mocked(executeRun).mockReturnValue(new Promise<RunResult>(() => { /* bleibt aktiv */ }));
     const plugin = makePlugin();
     await plugin.onload();
+    await new Promise((r) => setTimeout(r, 0)); // der erste Aufbau der Crew-Liste ersetzte sonst die Fixture, und der Takt fände nichts
     withIntervalTeam(plugin, 5);
     void plugin.runCrew("manuell");
     await Promise.resolve();
@@ -985,5 +988,252 @@ describe("Rückgängig für verschobene Notizen", () => {
     expect(text.some((l) => l.includes("changed after the run"))).toBe(false);
     (modal as unknown as { onClose(): void }).onClose();
     await done;
+  });
+});
+
+// Plugin-API v1: ein Startweg für Seitenleiste, Befehl, Takt und API. Der Orchestrator ist auch hier gemockt; die Ports sind Fixtures.
+describe("VaultCrewsPlugin — Plugin-API und gemeinsamer Startweg", () => {
+  const input = { id: "c", kind: "collector", collector: "input.notes" };
+  const teamFm = (name: string, tasks: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    "crew-kind": "team", name, version: 1, trigger: "manual", write_scope: ["T/**/*.md"], tasks: [
+      ...tasks,
+      { id: "l", kind: "llm", agent: "a", inputs: ["c"], instruction: "x", output: { family: "frontmatter.set", allowed_keys: ["type"] } },
+      { id: "w", kind: "actions", inputs: ["l"], allowed_actions: ["frontmatter.patch"], allowed_keys: ["type"] },
+    ], ...extra,
+  });
+
+  interface Pending { path: string; deps: RunDeps; finish: (r?: Partial<RunResult>) => Promise<void> }
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  async function setup(opts: { beforeReady?: (plugin: VaultCrewsPlugin) => void | Promise<void> } = {}) {
+    const runs: Pending[] = [];
+    vi.mocked(executeRun).mockImplementation((path: string, deps: RunDeps) => new Promise<RunResult>((resolve) => {
+      runs.push({
+        path, deps,
+        finish: async (r = {}) => {
+          const result = { ...okResult(), ...r };
+          deps.reporter.emit({ type: "runFinished", result });
+          resolve(result);
+          await settle();
+        },
+      });
+    }));
+    const vault = new InMemoryVaultPort();
+    const meta = new FixtureMetadataPort(vault);
+    await vault.create("_crews/agents/a.md", "Du bist ein Test.");
+    meta.setFrontmatter("_crews/agents/a.md", { "crew-kind": "agent", name: "A" });
+    const add = async (id: string, fm: Record<string, unknown>): Promise<void> => {
+      await vault.create(`_crews/teams/${id}.md`, "x");
+      meta.setFrontmatter(`_crews/teams/${id}.md`, fm);
+    };
+    await add("plain", teamFm("Plain", [{ id: "c", kind: "collector", collector: "vault.list" }]));
+    await add("einordnen", teamFm("Einordnen", [input]));
+    await add("kaputt", { "crew-kind": "team", name: "Kaputt", version: 1 });
+    const app = makeFakeApp();
+    const plugin = new VaultCrewsPlugin(app as App, MANIFEST);
+    const internals = plugin as unknown as { initPorts(): void; vault: unknown; meta: unknown; snapshot: unknown; clock: unknown; llm: unknown };
+    const original = internals.initPorts.bind(plugin);
+    internals.initPorts = () => { original(); internals.vault = vault; internals.meta = meta; internals.snapshot = new FakeSnapshotStore(); };
+    await opts.beforeReady?.(plugin);
+    await plugin.onload();
+    const api = plugin.api!;
+    const openFile = (path: string): void => { vi.mocked(app.workspace.getActiveFile).mockReturnValue(new TFile(path, path.split(".").pop()) as never); };
+    const command = (id: string): void => { (plugin as unknown as { commands: { id: string; callback(): void }[] }).commands.find((c) => c.id === id)!.callback(); };
+    const messages = (): string[] => Notice.instances.map((n) => (typeof n.message === "string" ? n.message : (n.message as unknown as DocumentFragment).textContent ?? ""));
+    const listed = async (): Promise<void> => { await vi.waitFor(() => { expect(api.list()).toHaveLength(3); }); await settle(); Notice.instances.length = 0; };
+    return { plugin, api, app, runs, vault, meta, add, openFile, command, messages, listed };
+  }
+
+  it("setzt in onload eine api, die beide Kit-Verträge erfüllt", async () => {
+    const s = await setup();
+    expect(isVaultCrewsApi(s.plugin.api)).toBe(true);
+    expect(isToolProviderApi(s.plugin.api)).toBe(true);
+  });
+
+  it("list nennt jede Crew; eine mit Fehler ist invalid ohne Schreibbereich", async () => {
+    const s = await setup();
+    await s.listed();
+    const byId = Object.fromEntries(s.api.list().map((c) => [c.id, c]));
+    expect(byId["einordnen"]).toEqual({ id: "einordnen", name: "Einordnen", description: "", acceptsNotes: true, writeScope: ["T/**/*.md"], review: false, valid: true });
+    expect(byId["plain"]).toMatchObject({ acceptsNotes: false, valid: true });
+    expect(byId["kaputt"]).toMatchObject({ valid: false, acceptsNotes: false, writeScope: [] });
+  });
+
+  it("run gleich nach onload wartet auf den ersten Aufbau der Liste und startet die Crew mit Aufrufer und Pfaden", async () => {
+    const s = await setup();
+    const r = await s.api.run("einordnen", { caller: "img", notes: ["T/n.md"] });
+    expect(r).toMatchObject({ position: 0 });
+    await settle();
+    expect(s.runs).toHaveLength(1);
+    expect(s.runs[0]!.path).toBe("_crews/teams/einordnen.md");
+    expect(s.runs[0]!.deps.input).toEqual({ caller: "img", notes: ["T/n.md"] });
+  });
+
+  it("Seitenleiste, Befehl und Takt laufen über denselben Weg und nennen ihre Herkunft", async () => {
+    const s = await setup();
+    await s.listed();
+    const finished: string[] = [];
+    s.api.on("finished", (x) => finished.push(x.caller));
+    s.plugin.runCrew("plain");
+    await settle();
+    await s.runs[0]!.finish();
+    s.command("run-crew:plain");
+    await settle();
+    await s.runs[1]!.finish();
+    (s.plugin as unknown as { teamCache: { id: string; intervalMinutes: number | null }[] }).teamCache.find((t) => t.id === "plain")!.intervalMinutes = 1;
+    s.plugin.heartbeatTick(0);
+    s.plugin.heartbeatTick(60_000);
+    await settle();
+    await s.runs[2]!.finish();
+    expect(s.runs.map((x) => x.deps.input)).toEqual([
+      { caller: "vault-crews:panel", notes: [] }, { caller: "vault-crews:command", notes: [] }, { caller: "vault-crews:interval", notes: [] },
+    ]);
+    expect(finished).toEqual(["vault-crews:panel", "vault-crews:command", "vault-crews:interval"]);
+  });
+
+  it("die Crew-Auswahl des Befehls „Crew ausführen…“ zählt als Befehl", async () => {
+    const s = await setup();
+    await s.listed();
+    s.command("run-crew");
+    (FuzzySuggestModal as unknown as { __instance: { __choose(item: { id: string }): void } }).__instance.__choose({ id: "plain" });
+    await settle();
+    expect(s.runs[0]!.deps.input?.caller).toBe("vault-crews:command");
+  });
+
+  it.each([["Seitenleiste", "panel"], ["Befehl", "command"]])("eine input.notes-Crew aus %s bekommt die aktive Markdown-Notiz", async (_n, origin) => {
+    const s = await setup();
+    await s.listed();
+    s.openFile("T/offen.md");
+    if (origin === "panel") s.plugin.runCrew("einordnen"); else s.command("run-crew:einordnen");
+    await settle();
+    expect(s.runs[0]!.deps.input).toEqual({ caller: `vault-crews:${origin}`, notes: ["T/offen.md"] });
+  });
+
+  it.each([null, "T/bild.png"])("ohne aktive Markdown-Notiz (%s): ein Hinweis, kein Start", async (path) => {
+    const s = await setup();
+    await s.listed();
+    if (path !== null) s.openFile(path);
+    s.plugin.runCrew("einordnen");
+    await settle();
+    expect(s.runs).toHaveLength(0);
+    expect(s.messages()).toEqual([t("notice.run.needsActiveNote", "Einordnen")]);
+    expect(t("notice.run.needsActiveNote", "Einordnen")).toContain("Einordnen");
+    expect(s.api.status().running).toBeNull();
+  });
+
+  it("bei laufendem Lauf: Seitenleiste zeigt die Notice, der Takt fällt aus, nur die API reiht ein", async () => {
+    const s = await setup();
+    await s.listed();
+    s.plugin.runCrew("plain");
+    expect(await s.api.run("einordnen", { caller: "img", notes: ["T/n.md"] })).toMatchObject({ position: 1 });
+    expect(s.plugin.getQueuedCount()).toBe(1);
+    Notice.instances.length = 0;
+    s.plugin.runCrew("plain");
+    expect(s.messages()).toEqual(["A run is already in progress."]);
+    (s.plugin as unknown as { teamCache: { id: string; intervalMinutes: number | null }[] }).teamCache.find((x) => x.id === "plain")!.intervalMinutes = 1;
+    Notice.instances.length = 0;
+    s.plugin.heartbeatTick(0);
+    s.plugin.heartbeatTick(60_000);
+    expect(s.messages()).toEqual([]);
+    expect(s.plugin.getQueuedCount()).toBe(1);
+    await settle();
+    await s.runs[0]!.finish();
+    expect(s.runs.map((x) => x.deps.input?.caller)).toEqual(["vault-crews:panel", "img"]);
+    expect(s.plugin.getQueuedCount()).toBe(0);
+  });
+
+  it.each([
+    ["endpoint_unreachable", "Start LM Studio"],
+    ["io", "run lock"],
+  ] as const)("Verweigerung mit %s: die Schlange schließt mit genau einer zusammengefassten Notice", async (errorKind, words) => {
+    const s = await setup();
+    await s.listed();
+    await s.api.run("plain", { caller: "a" });
+    const b = await s.api.run("einordnen", { caller: "a", notes: ["T/1.md"] });
+    await s.api.run("einordnen", { caller: "a", notes: ["T/2.md"] });
+    await settle();
+    Notice.instances.length = 0;
+    await s.runs[0]!.finish({ status: "refused", errorKind, writes: 0 });
+    expect(s.runs).toHaveLength(1);
+    const all = s.messages();
+    expect(all).toHaveLength(2); // die Notice des verweigerten Laufs und genau eine für die Schlange
+    expect(all.filter((m) => m.includes("2 waiting"))).toHaveLength(1);
+    expect(all.find((m) => m.includes("2 waiting"))).toContain(words);
+    expect(await s.api.wait((b as { ticket: string }).ticket)).toMatchObject({ status: "refused", errorKind });
+  });
+
+  it("progress und finished kommen aus den Ereignissen des Laufs", async () => {
+    const s = await setup();
+    await s.listed();
+    const seen: unknown[] = [];
+    s.api.on("progress", (p) => seen.push([p.crewId, p.taskIndex, p.taskTotal]));
+    const r = await s.api.run("plain", { caller: "a" });
+    await settle();
+    s.runs[0]!.deps.reporter.emit({ type: "taskStarted", taskId: "c", index: 1, total: 3 });
+    await s.runs[0]!.finish({ writes: 2 });
+    expect(seen).toEqual([["plain", 1, 3]]);
+    expect(await s.api.wait((r as { ticket: string }).ticket)).toMatchObject({ status: "ok", writes: 2, runId: "r1" });
+  });
+
+  it("ein hart werfender Lauf gibt eine Notice und den Weg wieder frei", async () => {
+    const s = await setup();
+    await s.listed();
+    vi.mocked(executeRun).mockRejectedValueOnce(new Error("Programmierfehler"));
+    const r = await s.api.run("plain", { caller: "a" });
+    expect(await s.api.wait((r as { ticket: string }).ticket)).toMatchObject({ status: "failed", errorKind: "io", runId: null });
+    expect(s.messages()).toHaveLength(1);
+    s.plugin.runCrew("plain");
+    await settle();
+    expect(s.runs).toHaveLength(1);
+  });
+
+  it("„Aktuellen Lauf abbrechen“ bricht das Signal des laufenden Laufs ab; ohne Lauf eine Notice", async () => {
+    const s = await setup();
+    await s.listed();
+    s.plugin.abortCurrentRun();
+    expect(s.messages()).toEqual(["No run is currently active."]);
+    s.plugin.runCrew("plain");
+    await settle();
+    s.plugin.abortCurrentRun();
+    expect(s.runs[0]!.deps.abort.aborted).toBe(true);
+  });
+
+  it("onunload: der laufende Lauf wird abgebrochen, wartende verfallen, wait und run antworten unloaded", async () => {
+    const s = await setup();
+    await s.listed();
+    await s.api.run("plain", { caller: "a" });
+    const b = await s.api.run("einordnen", { caller: "a", notes: ["T/1.md"] });
+    await settle();
+    const waiting = s.api.wait((b as { ticket: string }).ticket);
+    s.plugin.onunload();
+    expect(await waiting).toMatchObject({ error: "unloaded" });
+    expect(s.runs[0]!.deps.abort.aborted).toBe(true);
+    expect(await s.api.run("plain", { caller: "a" })).toMatchObject({ error: "unloaded" });
+    await s.runs[0]!.finish({ status: "aborted" });
+    expect(s.runs).toHaveLength(1);
+  });
+
+  it("onunload vor dem ersten Aufbau der Liste: ein wartendes run kommt mit unloaded zurück", async () => {
+    // Das Layout wird nie fertig: der erste Aufbau der Crew-Liste bleibt aus.
+    const s = await setup({ beforeReady: (p) => { vi.mocked((p.app as unknown as ReturnType<typeof makeFakeApp>).workspace.onLayoutReady).mockImplementation(() => {}); } });
+    expect(s.api.list()).toEqual([]);
+    expect(s.api.tools()).toEqual([]);
+    let answer: unknown = null;
+    void s.api.run("plain", { caller: "a" }).then((r) => { answer = r; });
+    await settle();
+    expect(answer).toBeNull();
+    s.plugin.onunload();
+    await settle();
+    expect(answer).toMatchObject({ error: "unloaded" });
+  });
+
+  it("die letzte Karte merkt die Notiz außerhalb des write_scope", async () => {
+    const s = await setup();
+    await s.listed();
+    await s.api.run("einordnen", { caller: "a", notes: ["Fremd/n.md"] });
+    await settle();
+    await s.runs[0]!.finish({ status: "failed", errorKind: "consistency", inputOutsideScope: "Fremd/n.md" });
+    expect(s.plugin.getLastRunSummary()?.inputOutsideScope).toBe("Fremd/n.md");
+    expect(s.messages().some((m) => m.includes("Fremd/n.md") && m.includes("write_scope"))).toBe(true);
   });
 });

@@ -53,6 +53,8 @@ export interface PanelHost {
   getStrayCrewCount(): number;
   /** Öffnet den Einstellungs-Tab dieses Plugins (der Link der Modellanzeige: dort steht der Rückfall). */
   openSettings(): void;
+  /** Wie viele Übergaben der Plugin-API auf den laufenden Lauf warten. */
+  getQueuedCount(): number;
 }
 
 const TAB_ICON: Record<NavState, string> = { crews: "users", history: "history" };
@@ -126,6 +128,11 @@ export class RunPanelView extends ItemView {
     this.render();
   }
 
+  /** Die Zahl wartender Übergaben hat sich geändert: nur der Platz am Panel-Boden wird neu gezeichnet. */
+  refreshQueue(): void {
+    this.renderStatus();
+  }
+
   private render(): void {
     if (this.hub === null) { this.build(); return; }
     this.hub.refreshActive();
@@ -192,6 +199,10 @@ export class RunPanelView extends ItemView {
   private renderStatus(): void {
     if (!this.statusHost) return;
     this.statusHost.empty();
+    const queued = this.host.getQueuedCount();
+    if (queued > 0) {
+      paintStatus(buildStatus(this.statusHost, "vault-crews-queue", { idleIcon: "circle-dashed" }), "idle", t(queued === 1 ? "panel.queue.one" : "panel.queue.many", queued));
+    }
     const line = buildStatusLineVM(this.runState);
     if (line !== null) this.renderStatusLine(this.statusHost, line);
   }

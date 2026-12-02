@@ -32,7 +32,7 @@ import { migrateEndpointSettings } from "./core/endpoint-settings";
 import { classifyEndpointStatus, type EndpointStatus, type ProbeInput } from "./vendor/kit/endpoint_diagnostics";
 import { mergeSettings } from "./vendor/kit/settings";
 import { sanitizeChoice } from "./vendor/kit/endpoint-source";
-import { registerI18n } from "./i18n/strings";
+import { DE, EN, registerI18n } from "./i18n/strings";
 import {
   clampNumberSetting,
   DEFAULT_SETTINGS,
@@ -76,8 +76,10 @@ import { recordingTransport } from "./vendor/kit/recording-transport";
 import { createCallRecorder, type CallRecorder } from "./core/call-log";
 import { AdapterSnapshotStore } from "./obsidian/snapshot-store";
 import { LocalLlmClient } from "./core/local-llm-client";
-import { executeRun, type RunDeps } from "./core/orchestrator";
-import { parseAgentDef, parseTeamDef } from "./core/crew-parser";
+import { createVaultCrewsApi, type VaultCrewsPluginApi } from "./core/api";
+import { inspectCrew, runJob } from "./core/crew-run";
+import { RunQueue, type JobOutcome, type RunJob } from "./core/run-queue";
+import { acceptsNotes, parseAgentDef, parseTeamDef } from "./core/crew-parser";
 import { describeCrewModels } from "./core/model-resolution";
 import { dueTeams } from "./core/heartbeat";
 import { isPlainObject } from "./vendor/kit/settings_schema";
@@ -86,6 +88,7 @@ import { buildUndoPlan, type UndoPlan } from "./core/undo-plan";
 import type { LlmClient, MetadataPort, RunEvent, RunReporter, SnapshotStore, VaultPort } from "./core/ports";
 import { realClock, type ClockPort } from "./vendor/kit/clock";
 import type { AgentDef, ErrorKind, LlmTaskDef, RunLimits, RunResult, RunStatus, TaskModel } from "./core/types";
+import type { CrewInfo } from "./vendor/kit/vault-crews-source";
 
 /** Feste V1-Grenzen, die die Settings-UI (bewusst) nicht exponiert. */
 const MAX_NOTE_BYTES = 65_536;
@@ -106,10 +109,15 @@ interface LastRunInfo {
   durationS?: number;
   errorKind?: ErrorKind | null;
   emptyCollector?: string | null;
+  /** Die einzige übergebene Notiz lag außerhalb des `write_scope` (die Karte sagt es). */
+  inputOutsideScope?: string;
   /** Das Modell je `llm`-Task des Laufs (Modellanzeige „zuletzt benutzt“); Alt-Einträge ohne Feld bleiben gültig. */
   models?: TaskModel[];
 }
 type LastRuns = Record<string, LastRunInfo>;
+
+/** Die API-Angaben einer Crew-Datei, die nicht parst. */
+const unparsed = (): Pick<TeamListEntry, "valid" | "acceptsNotes" | "writeScope" | "review"> => ({ valid: false, acceptsNotes: false, writeScope: [], review: false });
 
 /** Wartezeit, bis eine Salve von Vault-Ereignissen als eine Aenderung gilt. Kurz genug,
  *  dass das Panel unmittelbar wirkt; lang genug, dass Tippen im Editor nicht jedes Mal
@@ -129,7 +137,16 @@ interface TeamListEntry {
   intervalMinutes: number | null;
   /** Je `llm`-Task der Crew der Agent (Modell, Denkstufe), für die Modellanzeige im Panel. Leer, wenn die Crew nicht parst oder ein Agent nicht lesbar ist. */
   agents: Array<{ taskId: string; agent: AgentDef }>;
+  /** Die Crew-Datei parst; die folgenden drei Angaben gelten nur dann (sonst false/leer). */
+  valid: boolean;
+  /** Die Crew hat einen Collector `input.notes`. */
+  acceptsNotes: boolean;
+  writeScope: string[];
+  review: boolean;
 }
+
+/** Woher ein Lauf aus der Oberfläche kommt; als `caller` steht `vault-crews:<Herkunft>` in Protokoll und Zusammenfassung. */
+type RunOrigin = "panel" | "command" | "interval";
 
 export default class VaultCrewsPlugin extends Plugin implements SettingsHost, PanelHost {
   // Basisklasse deklariert `settings?: unknown` (Obsidian 1.13.0) — hier auf den
@@ -162,11 +179,20 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
 
   private statusItem: StatusBarItemHandle | null = null;
 
-  // Ein-Lauf-Mutex (Spec §6.2 „genau ein Lauf gleichzeitig"): synchron in runCrew
-  // gesetzt, in einem finally wieder freigegeben.
   private folderHide: FolderHideHandle | null = null;
-  private runActive = false;
-  private abortController: AbortController | null = null;
+
+  /** Genau ein Lauf gleichzeitig (Spec §6.2): jeder Start, gleich woher, geht durch diese Schlange und bekommt ein Ticket. */
+  private readonly queue = new RunQueue({
+    execute: (job, signal, progress) => this.executeJob(job, signal, progress),
+    queueClosed: (count, errorKind) => { this.onQueueClosed(count, errorKind); },
+    changed: () => { this.refreshQueueDisplay(); },
+    now: () => Date.now(),
+  });
+  private markCrewsListed: () => void = () => {};
+  /** Erfüllt nach dem ersten Aufbau der Crew-Liste (und beim Entladen): `api.run` wartet darauf. */
+  private readonly crewsListed = new Promise<void>((resolve) => { this.markCrewsListed = resolve; });
+  /** Die Plugin-API v1 für Nachbar-Plugins (docs/API.md). */
+  api?: VaultCrewsPluginApi;
 
   async onload(): Promise<void> {
     registerI18n();
@@ -174,6 +200,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
 
     await this.loadSettings();
     this.initPorts();
+    this.api = this.buildApi();
 
     this.registerView(VIEW_TYPE_CREWS, (leaf) => new RunPanelView(leaf, this));
     // Ribbon öffnet NUR das Panel — kein Direktstart, kein versehentlicher Lauf (§6.1).
@@ -198,8 +225,9 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   onunload(): void {
     // KEIN detachLeavesOfType hier (obsidianmd/detach-leaves): Obsidian stellt die
     // Leaf-Position beim nächsten Load selbst wieder her. Einen laufenden Lauf sicher
-    // abbrechen — Abbrechen ist immer folgenlos (Spec §6.2).
-    this.abortController?.abort();
+    // abbrechen — Abbrechen ist immer folgenlos (Spec §6.2). Wartende Übergaben verfallen, offene `wait` antworten `unloaded`.
+    this.queue.unload();
+    this.markCrewsListed();
     this.folderHide?.remove();
     this.folderHide = null;
   }
@@ -490,14 +518,18 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       this.addCommand({
         id: `run-crew:${team.id}`,
         name: t("cmd.runCrewNamed", team.name),
-        callback: () => { this.runCrew(team.id); },
+        callback: () => { this.runCrew(team.id, "command"); },
       });
     }
   }
 
   private async initDeferred(): Promise<void> {
     try {
-      await this.refreshTeams();
+      try {
+        await this.refreshTeams();
+      } finally {
+        this.markCrewsListed();
+      }
       this.registerTeamCommands();
       this.registerCrewWatcher();
       this.registerHeartbeat();
@@ -512,7 +544,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
 
   private heartbeatLastStart = new Map<string, number>();
 
-  /** Minütlicher Takt. Ein fälliger Lauf geht durch denselben Ein-Lauf-Mutex wie ein Klick:
+  /** Minütlicher Takt. Ein fälliger Lauf geht durch denselben Startweg wie ein Klick:
    *  ist gerade etwas aktiv, fällt der Takt still aus (kein Rückstau, keine Notice). Der
    *  erste Takt zählt ab dem Plugin-Start, es läuft nie sofort beim Laden. */
   private registerHeartbeat(): void {
@@ -525,76 +557,113 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
     for (const id of dueTeams(teams, this.heartbeatLastStart, now)) {
       // Auch ein übersprungener Takt setzt den Anfang neu: kein Rückstau, der nach dem Lauf nachholt.
       this.heartbeatLastStart.set(id, now);
-      if (this.runActive) continue;
-      this.runCrew(id);
+      if (this.queue.isBusy()) continue;
+      this.runCrew(id, "interval");
     }
   }
 
-  // ── Run-Ausführung (Ein-Lauf-Mutex + AbortController) ──────────────────────
+  // ── Run-Ausführung (ein Startweg: Schlange mit Tickets) ────────────────────
 
-  /** PanelHost.runCrew — synchron: Mutex prüfen/setzen, dann den asynchronen Lauf
-   *  anstoßen. Ist bereits ein Lauf aktiv, genau eine Notice und Rückkehr. */
-  runCrew(teamId: string): void {
-    if (this.runActive) {
+  /** PanelHost.runCrew, Befehle und Takt: startet sofort oder gar nicht (nur die Plugin-API reiht ein). Läuft schon ein Lauf, genau eine
+   *  Notice. Eine Crew mit `input.notes` bekommt die offene Markdown-Notiz; ohne eine solche ein Hinweis und kein Start. */
+  runCrew(teamId: string, origin: RunOrigin = "panel"): void {
+    if (this.queue.isBusy()) {
       new Notice(t("notice.run.inProgress"));
       return;
     }
-    this.runActive = true;
-    const controller = new AbortController();
-    this.abortController = controller;
-    void this.executeRunFor(teamId, controller);
+    let notes: string[] = [];
+    if (this.teamCache.find((tm) => tm.id === teamId)?.acceptsNotes === true) {
+      const file = this.app.workspace.getActiveFile();
+      if (file === null || file.extension.toLowerCase() !== "md") {
+        new Notice(t("notice.run.needsActiveNote", this.teamName(teamId)));
+        return;
+      }
+      notes = [file.path];
+    }
+    this.queue.startNow({ crewId: teamId, caller: `vault-crews:${origin}`, notes });
   }
 
-  private async executeRunFor(teamId: string, controller: AbortController): Promise<void> {
-    // Frischen Client pro Lauf bauen (Endpoint + Timeouts aus den aktuellen Settings,
-    // nicht dem onload-Zeitpunkt) — kombiniert mit setBase() im Preflight-Failover
-    // wirken Settings-Änderungen so ohne Plugin-Reload.
-    // Mitschnitt je Modellaufruf (Einstellung, Standard aus): der Puffer gehört diesem Lauf; der Orchestrator schreibt aus ihm.
-    const callLog = this.settings.recordCalls ? createCallRecorder() : undefined;
-    this.llm = this.buildLlmClient(callLog);
+  private async executeJob(job: RunJob, signal: AbortSignal, progress: (taskIndex: number, taskTotal: number) => void): Promise<JobOutcome> {
     let finished = false;
-    const reporter: RunReporter = {
-      emit: (e) => {
-        if (e.type === "runFinished") finished = true;
-        this.onRunEvent(teamId, e);
-      },
-    };
-    const teamPath = `${this.settings.crewRoot}/teams/${teamId}.md`;
-    const deps: RunDeps = {
-      vault: this.vault,
-      meta: this.meta,
-      llm: this.llm,
-      request: this.requestPort.port,
-      snapshot: this.snapshot,
-      clock: this.clock,
-      reporter,
-      settings: {
-        crewRoot: this.settings.crewRoot,
-        configDir: this.app.vault.configDir,
-        endpoints: await this.effectiveEndpoints(),
-        ...(this.managerRefusalReason() ? { endpointHint: this.managerRefusalReason() as string } : {}),
-        deniedEndpoints: this.settings.deniedEndpoints,
-        limits: this.buildLimits(),
-        undoHistoryDepth: this.settings.undoHistoryDepth,
-        request: this.settings.request,
-      },
-      abort: controller.signal,
-      ...(callLog !== undefined ? { callLog } : {}),
-      // Dateinamen aus Modellvorschlag (note.create) durch die Namensrichtlinie: erst die API des Plugins filename-sanitizer, sonst die Kit-Regeln.
-      safeName: (segment) => safeFileName(this.app, segment, { caller: "vault-crews" }).name,
-    };
     try {
-      await executeRun(teamPath, deps);
+      // Frischen Client pro Lauf bauen (Endpoint + Timeouts aus den aktuellen Settings,
+      // nicht dem onload-Zeitpunkt) — kombiniert mit setBase() im Preflight-Failover
+      // wirken Settings-Änderungen so ohne Plugin-Reload.
+      // Mitschnitt je Modellaufruf (Einstellung, Standard aus): der Puffer gehört diesem Lauf; der Orchestrator schreibt aus ihm.
+      const callLog = this.settings.recordCalls ? createCallRecorder() : undefined;
+      this.llm = this.buildLlmClient(callLog);
+      const reporter: RunReporter = {
+        emit: (e) => {
+          if (e.type === "runFinished") finished = true;
+          this.onRunEvent(job.crewId, e);
+        },
+      };
+      const endpoints = await this.effectiveEndpoints();
+      return await runJob(job, signal, progress, {
+        vault: this.vault,
+        meta: this.meta,
+        llm: this.llm,
+        request: this.requestPort.port,
+        snapshot: this.snapshot,
+        clock: this.clock,
+        reporter,
+        settings: {
+          crewRoot: this.settings.crewRoot,
+          configDir: this.app.vault.configDir,
+          endpoints,
+          ...(this.managerRefusalReason() ? { endpointHint: this.managerRefusalReason() as string } : {}),
+          deniedEndpoints: this.settings.deniedEndpoints,
+          limits: this.buildLimits(),
+          undoHistoryDepth: this.settings.undoHistoryDepth,
+          request: this.settings.request,
+        },
+        ...(callLog !== undefined ? { callLog } : {}),
+        // Dateinamen aus Modellvorschlag (note.create) durch die Namensrichtlinie: erst die API des Plugins filename-sanitizer, sonst die Kit-Regeln.
+        safeName: (segment) => safeFileName(this.app, segment, { caller: "vault-crews" }).name,
+      });
     } catch {
       // executeRun fängt intern und emittiert runFinished selbst; ein hartes Throw ist
       // ein unerwarteter Programmierfehler — dann trotzdem genau EINE Notice.
       if (!finished) {
-        new Notice(t("notice.run.failed", this.teamName(teamId), t("notice.errorKind.io")));
+        this.statusItem?.set(null);
+        new Notice(t("notice.run.failed", this.teamName(job.crewId), t("notice.errorKind.io")));
       }
-    } finally {
-      this.runActive = false;
-      this.abortController = null;
+      return { runId: null, status: "failed", writes: 0, planned: 0, errorKind: "io", durationS: 0 };
     }
+  }
+
+  /** Eine Verweigerung, die jeden Lauf trifft, hat die wartenden Übergaben geschlossen: eine Meldung für alle. */
+  private onQueueClosed(count: number, errorKind: string): void {
+    const manager = errorKind === "endpoint_unreachable" ? this.managerReasonText() : null;
+    const reason = errorKind === "io" ? t("notice.queue.lock") : manager ?? t(`notice.errorKind.${errorKind}`);
+    new Notice(t("notice.queue.closed", count, reason), NOTICE_WITH_LINK_MS);
+  }
+
+  private refreshQueueDisplay(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CREWS)) {
+      if (leaf.view instanceof RunPanelView) leaf.view.refreshQueue();
+    }
+  }
+
+  getQueuedCount(): number {
+    return this.queue.status().queued;
+  }
+
+  // ── Plugin-API v1 ──────────────────────────────────────────────────────────
+
+  private buildApi(): VaultCrewsPluginApi {
+    return createVaultCrewsApi({
+      queue: this.queue,
+      listCrews: () => this.teamCache.map((tm): CrewInfo => ({
+        id: tm.id, name: tm.name, description: tm.description, acceptsNotes: tm.acceptsNotes, writeScope: [...tm.writeScope], review: tm.review, valid: tm.valid,
+      })),
+      ready: () => this.crewsListed,
+      inspectCrew: (crewId) => inspectCrew(crewId, {
+        meta: this.meta, crewRoot: this.settings.crewRoot, denylist: buildDenylist(this.app.vault.configDir, this.settings.crewRoot), maxima: this.buildLimits(),
+      }),
+      folders: () => ({ crewRoot: this.settings.crewRoot, configDir: this.app.vault.configDir }),
+      errorText: (errorKind, lang) => (lang === "de" ? DE : EN)[`notice.errorKind.${errorKind}`] ?? errorKind,
+    });
   }
 
   /** Reporter-Senke: jedes Event an eine offene Panel-View spiegeln, die Statusbar
@@ -624,6 +693,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       durationS: result.durationS,
       errorKind: result.errorKind,
       emptyCollector: result.emptyCollector ?? null,
+      ...(result.inputOutsideScope !== undefined ? { inputOutsideScope: result.inputOutsideScope } : {}),
       ...(result.models !== undefined ? { models: result.models.map((m) => ({ ...m })) } : {}),
     };
     void this.saveSettings();
@@ -632,9 +702,14 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   /** Notice nach dem Lauf, mit Klick-Weg zum Protokoll (run.md) dieses Laufs — ohne den
    *  sieht „0 Dateien“ gleich aus, egal ob die Quelle leer war oder das Modell schwieg. */
   private showRunNotice(teamId: string, result: RunResult): void {
-    const reason = this.managerRefusalReason();
-    const text = runNoticeText(this.teamName(teamId), result, reason ? managerErrorText(resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" }), reason) : null);
+    const text = runNoticeText(this.teamName(teamId), result, this.managerReasonText());
     new Notice(noticeWithLink(text, t("notice.run.openLog"), () => { this.openCrewLog(teamId); }), NOTICE_WITH_LINK_MS);
+  }
+
+  /** Der Grund des LLM Endpoint Managers für „kein Endpunkt“ als Satz, oder null ohne Grund. */
+  private managerReasonText(): string | null {
+    const reason = this.managerRefusalReason();
+    return reason ? managerErrorText(resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" }), reason) : null;
   }
 
   // ── PanelHost ──────────────────────────────────────────────────────────────
@@ -671,11 +746,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   }
 
   abortCurrentRun(): void {
-    if (!this.runActive || this.abortController === null) {
-      new Notice(t("notice.run.noActiveRun"));
-      return;
-    }
-    this.abortController.abort();
+    if (!this.queue.abortRunning()) new Notice(t("notice.run.noActiveRun"));
   }
 
   undoLastRun(): void {
@@ -698,6 +769,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       durationS: recent.info.durationS ?? 0,
       errorKind: recent.info.errorKind ?? null,
       emptyCollector: recent.info.emptyCollector ?? null,
+      ...(recent.info.inputOutsideScope !== undefined ? { inputOutsideScope: recent.info.inputOutsideScope } : {}),
     };
   }
 
@@ -815,8 +887,12 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       const fm = await this.meta.getFrontmatter(path);
       const parsed = parseTeamDef(path, fm, { knownAgents: agentIds, maxima: limits, denylist });
       if (parsed.ok) {
-        const agents = await this.readTeamAgents(parsed.value.tasks.filter((t): t is LlmTaskDef => t.kind === "llm"));
-        return { id, name: parsed.value.name, description: parsed.value.description, problem: null, intervalMinutes: parsed.value.intervalMinutes ?? null, agents };
+        const team = parsed.value;
+        const agents = await this.readTeamAgents(team.tasks.filter((t): t is LlmTaskDef => t.kind === "llm"));
+        return {
+          id, name: team.name, description: team.description, problem: null, intervalMinutes: team.intervalMinutes ?? null, agents,
+          valid: true, acceptsNotes: acceptsNotes(team), writeScope: [...team.writeScope], review: team.review,
+        };
       }
       // Genau die erste Meldung: der Tooltip soll den Einstieg geben, nicht das ganze
       // Protokoll — das steht im Preflight.
@@ -824,13 +900,13 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       if (fm !== null) {
         const name = typeof fm.name === "string" && fm.name.trim() !== "" ? fm.name.trim() : id;
         const description = typeof fm.description === "string" ? fm.description : "";
-        return { id, name, description, problem, intervalMinutes: null, agents: [] };
+        return { id, name, description, problem, intervalMinutes: null, agents: [], ...unparsed() };
       }
-      return { id, name: id, description: "", problem, intervalMinutes: null, agents: [] };
+      return { id, name: id, description: "", problem, intervalMinutes: null, agents: [], ...unparsed() };
     } catch {
       // rohes Lesen fehlgeschlagen → Slug-Fallback
     }
-    return { id, name: id, description: "", problem: null, intervalMinutes: null, agents: [] };
+    return { id, name: id, description: "", problem: null, intervalMinutes: null, agents: [], ...unparsed() };
   }
 
   /** Die Agenten der `llm`-Tasks (eine Zeile je Task), mit derselben `parseAgentDef` wie der Lauf. Ein Agent, der nicht lesbar ist oder nicht parst, fehlt
@@ -866,7 +942,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       return;
     }
     new TeamSuggestModal(this.app, teams, (team) => {
-      this.runCrew(team.id);
+      this.runCrew(team.id, "command");
     }).open();
   }
 

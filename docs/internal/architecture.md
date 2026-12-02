@@ -17,6 +17,13 @@ Aufbau und Grenzen des Plugins, zum Nachschlagen. Was beim Arbeiten beißt, steh
 - Der Executor kennt `note.move` (Phase 1 prüft Quelle, Ziel, Zielordner; Phase 2 ruft `preMove`, dann `VaultPort.rename` über `fileManager.renameFile`). Der Snapshot hält den Zug als `movedFrom` am neuen Pfad (`SnapshotStore.captureMove`); `buildUndoPlan` liefert `moves` (neu nach alt) vor dem Zurückschreiben und führt Einträge, deren Notiz nicht mehr am neuen Pfad liegt oder deren alter Pfad belegt ist, als Konflikt in `skipped`.
 - `TeamDef.review` ist in Schritt 1 immer `false`; der Parser verlangt es für Crews mit `note.create`, `note.append` oder `note.move` und lehnt `true` ab. Schritt 2 (die Vorschau, der wartende Lauf) hebt beides auf.
 
+## Startweg, Lauf-Schlange und Plugin-API
+
+- Jeder Lauf geht über `RunQueue` (`src/core/run-queue.ts`) und trägt ein Ticket und einen Aufrufer: Seitenleiste, Befehl und Intervall rufen `startNow` (`vault-crews:panel`/`:command`/`:interval`, nie eingereiht), nur die Plugin-API ruft `submit` (FIFO, höchstens 20 wartende). `main.ts` liefert der Schlange `execute`, `queueClosed` (eine zusammengefasste Notice bei `endpoint_unreachable` oder Lauf-Sperre `io`) und `changed` (Anzeige der Wartenden).
+- `src/core/crew-run.ts` ist die Naht zum Orchestrator: `inspectCrew` liest die eine Crew-Datei frisch (Prüfung bei der Annahme), `runJob` führt den Lauf mit `RunDeps.input` und meldet je Aufgabenbeginn den Fortschritt.
+- `src/core/api.ts` baut das eine API-Objekt für die Kit-Verträge `vault-crews-source` und `tool-provider`. Die Nutzer-Referenz ist `docs/API.md`.
+- Übergebene Notizen liest der Collector `input.notes`; Aufrufer und Pfade stehen in `state.json` und `run.md` und laufen damit durch `persist()`.
+
 ## Historische Spezifikation (eingefroren, weiter gültig als Referenz)
 
 Die V1-Design-Grundlagen liegen nicht mehr im Repo: Specs und Pläne liegen im Vault-Cockpit unter `_SDD/` (CORE-META-14), eingefroren, aber als Referenz für Architektur-Entscheidungen weiter gültig; neue SDD-Artefakte gehen ebenfalls dorthin. In dieser Reihenfolge lesen:

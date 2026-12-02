@@ -244,6 +244,16 @@ params:
   include_content: true
 ```
 
+### Übergebene Notizen (`input.notes`)
+
+Ein Collector `input.notes` nimmt die Notizen, die der Lauf bekommt, statt den Vault zu durchsuchen: aus der Seitenleiste oder per Befehl ist das die geöffnete Markdown-Notiz (ohne eine startet die Crew nicht), von einem anderen Plugin sind es bis zu 20 Pfade. Er liest sie wie `vault.read`, überspringt geschützte, fehlende und Nicht-Markdown-Pfade und braucht keine `params`. Eine Crew hat höchstens einen solchen Collector und kann nicht `trigger: interval` nutzen. Eine übergebene Notiz außerhalb von `write_scope` wird gelesen, aber nicht geändert, und Notice und Ergebnis-Karte sagen das.
+
+```yaml
+- id: collect
+  kind: collector
+  collector: input.notes
+```
+
 ### Schreib-Sicherheit (`write_scope`)
 
 `write_scope` ist eine Glob-Allowlist: eine Crew darf nur dort schreiben. Setze sie so eng wie möglich — und lass `collector`-`folder` und `write_scope` auf denselben Ordner zeigen, sonst werden Vorschläge außerhalb der Schreibfreigabe verworfen. Das Plugin-Limit „Max. Schreibvorgänge pro Lauf" deckelt zusätzlich jeden `max_writes`-Wert.
@@ -251,6 +261,10 @@ params:
 ### Wiederkehrende Läufe (`trigger: interval`)
 
 Ein Team mit `trigger: interval` und `interval: 30m` (Einheiten `m`, `h`, `d`; mindestens `5m`) startet von selbst, solange Obsidian offen ist. Der erste Lauf kommt ein Intervall nach dem Laden des Plugins, nie beim Start. Ein fälliger Lauf geht durch dieselbe Ein-Lauf-Sperre wie ein Klick: ist gerade ein Lauf aktiv, fällt dieser Takt still aus und das nächste Intervall zählt von dort. Nach geschlossenem Obsidian wird nichts nachgeholt. Alles, was einen manuellen Lauf schützt, gilt weiter: Schema-Prüfung, `write_scope`, Schreibgrenze und Undo-Schnappschuss.
+
+## Für andere Plugins
+
+Andere Obsidian-Plugins können über `app.plugins.plugins["vault-crews"].api` (`apiVersion` 1) die Crews auflisten, eine mit bis zu 20 übergebenen Notizen starten, den Fortschritt verfolgen, auf das Ergebnis warten und abbrechen. Dasselbe Objekt bietet Wirten mit Agenten-Schleife die Werkzeuge `list_crews` und `run_crew`. Was eine Crew schreiben darf, entscheiden weiter ihre Crew-Datei und die Einstellungen von Vault Crews. Siehe [Plugin API v1](https://github.com/johannes-kaindl/vault-crews/blob/main/docs/API.md) (englisch).
 
 ## Dokumentation
 

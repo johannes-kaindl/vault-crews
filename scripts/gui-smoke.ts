@@ -28,6 +28,7 @@
  * `--ohne-modell` lässt den Punkt „echtes Modell“ (w11, POST an :1234) aus und führt ihn als nichts gemessen (Wellen-Regel:
  * kein Lauf schickt eine Anfrage an LM Studio/Ollama). `--keep` lässt `data.json.smoke-rettung` liegen — vor dem nächsten Lauf löschen,
  * sonst meldet „Keine liegen gebliebene Rettungskopie“ rot.
+ * `--nur-api` fährt nur den Abschnitt „Plugin-API“ (`app.plugins.plugins["vault-crews"].api` aus dem Renderer, gegen den zentralen LLM-Stub, kein Modell); die Soll-Liste ist dann nur dieser Abschnitt.
  * `--nur-schreiben` fährt nur den Abschnitt „Schreiben“ (Verschieben mit Linknachzug, Rückgängig, `notes.create`, `text.append`, `per_note` mit Tags, Statusleiste, Beispiel-Crew
  * mit lokalem Modell; Wegwerf-Klon mit `scripts/clone-vault.sh`, `--modell` Standard `google/gemma-4-e4b`, vorher in LM Studio laden, danach entladen); `--nur-messung --messung <n>`
  * fährt nur die Messreihe der Beispiel-Crew (`--messung 0` lässt sie im Gesamtlauf aus), `SMOKE_MESS_DIR=<Ordner>` legt Protokolle und `messung-eingang.json` dort ab.
@@ -46,6 +47,8 @@ import { istZerstoerendJs } from "../../tools/obsidian-cdp/knoepfe.js";
 import { startLlmStub, type LlmStub } from "../../tools/obsidian-cdp/llm-stub.js";
 import { capture } from "../../tools/obsidian-cdp/shot.js";
 import { gegenprobeErreichbarkeit, messeDenkblockKopierbar, messeErreichbarkeit, optOutPflicht, zeichneDenkblock, zeichnePflicht } from "../../tools/obsidian-cdp/pflichtpunkte.js";
+import { isToolProviderApi } from "../src/vendor/kit/tool-provider";
+import { isVaultCrewsApi } from "../src/vendor/kit/vault-crews-source";
 
 const PLUGIN_ID = "vault-crews";
 
@@ -59,6 +62,8 @@ const OHNE_MODELL = args.has("ohne-modell");
 const FOLGE_GEGENPROBE = args.has("folge-gegenprobe");
 /** Nur den Abschnitt „Schreiben“ fahren (Verschieben, Neuanlage, Anhängen, per_note, Statusleiste, Beispiel-Crew mit Modell); die Soll-Liste ist dann nur dieser Abschnitt. */
 const NUR_SCHREIBEN = args.has("nur-schreiben");
+/** Nur den Abschnitt „Plugin-API“ fahren (Stub, kein Modell); die Soll-Liste ist dann nur dieser Abschnitt. */
+const NUR_API = args.has("nur-api");
 /** Nur die Messung (Beispiel-Crew, `--messung <n>` Läufe) — langer Lauf ohne Einstellungen und ohne Stub-Punkte, eigene Soll-Liste. */
 const NUR_MESSUNG = args.has("nur-messung");
 /** Zahl der Läufe der Messung „Eingangsordner einsortieren“ (Standard 10); `SMOKE_MESS_DIR` legt das Ergebnis als JSON ab. */
@@ -125,6 +130,21 @@ const P_SW_EINGANG = "Schreiben — Beispiel-Crew „Eingangsordner einsortieren
 const P_SW_MESSUNG = "Schreiben — Messung: dieselbe Crew mehrfach auf acht Notizen mit bekanntem Soll-Ziel (Zahlen in docs/internal/decisions.md)";
 const P_SW_ENDE = "Schreiben — Abschnitt lief bis zum Ende";
 const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_ENDE] as const;
+
+// Plugin-API v1 (Welle 40): die Punkte stehen in `API_PUNKTE`, damit `--nur-api` sie als eigene Soll-Liste führen kann.
+const P_API_FLAECHE = "API — Fläche: genau die zehn Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
+const P_API_LIST = "API — list: Übergabe-Crew mit acceptsNotes und write_scope, eine Crew ohne input.notes ohne, eine kaputte als valid false";
+const P_API_FEHLER = "API — Fehlerwerte: invalid-input, unknown-crew, crew-invalid, notes-not-accepted, notes-required, unknown-ticket als Werte, nichts startet";
+const P_API_LAUF = "API — run mit Übergabe: wait liefert ok, die Notiz trägt Art, Tag und Zusammenfassung, run.md nennt Aufrufer und Pfad, finished und progress kommen trotz werfendem Abonnenten an";
+const P_API_OHNE = "API — run ohne Notizen: eine Crew ohne input.notes läuft über die API bis zum Ende";
+const P_API_AUSSERHALB = "API — übergebene Notiz außerhalb des write_scope: failed/consistency, Notiz unverändert, die Notice nennt den Schreibbereich";
+const P_API_SCHLANGE = "API — Schlange und Abbruch: wartende Übergaben mit Position und Anzeige im Panel, gleicher Auftrag gleiches Ticket, Abbruch wartend (runId null) und laufend";
+const P_API_VOLL = "API — Schlange voll: 20 warten, die 21. Übergabe bekommt queue-full";
+const P_API_ZU = "API — Endpunkt weg: der nächste Lauf wird verweigert, die Schlange schließt mit demselben Grund und genau einer zusammengefassten Notice";
+const P_API_TOOL = "API — Werkzeugvertrag: run_crew ohne Ja bleibt needs-confirm ohne Lauf, mit Ja läuft die Crew, die Vorschau nennt die Pfade";
+const P_API_ENTLADEN = "API — Entladen: offenes wait und neue Aufrufe antworten unloaded, nach dem Aktivieren steht ein neues, leeres API-Objekt da";
+const P_API_ENDE = "API — Abschnitt lief bis zum Ende";
+const API_PUNKTE = [P_API_FLAECHE, P_API_LIST, P_API_FEHLER, P_API_LAUF, P_API_OHNE, P_API_AUSSERHALB, P_API_SCHLANGE, P_API_VOLL, P_API_ZU, P_API_TOOL, P_API_ENTLADEN, P_API_ENDE] as const;
 
 const PUNKTE = [
   "Alte Endpunkt-Liste wird zu genau einem Eintrag",
@@ -222,9 +242,10 @@ const PUNKTE = [
   N1_PUNKT,
   P_V_ENDE, P_V_A, P_V_B, P_V_C, P_V_D, P_V_E, P_V_F, P_V_G, P_V_H,
   ...SCHREIB_PUNKTE,
+  ...API_PUNKTE,
 ] as const;
 type Punktname = (typeof PUNKTE)[number];
-const bilanz = createBilanz({ punkte: (NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
+const bilanz = createBilanz({ punkte: (NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
 const record = (name: Punktname, passed: boolean, detail: string): void => bilanz.record(name, passed, detail);
 /** Der Punkt ist nicht anwendbar (z. B. ein echter Manager ist geladen) — mit Grund, aber nichts gemessen. */
 const skipped = (name: Punktname, reason: string): void => bilanz.skipped(name, reason);
@@ -511,7 +532,7 @@ async function w36Lauf(cdp: Cdp, root: string, id: string, persona: string[], st
   if (!gezogen) return null;
   const vorher = stub.anfragen().filter((x) => x.route === "chat").length;
   await cdp.evaluate(`await ${PLUGIN}.refreshTeams?.(); delete ${PLUGIN}.lastRuns[${JSON.stringify(id)}]; ${PLUGIN}.runCrew(${JSON.stringify(id)}); return true;`);
-  const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.runActive === false`, 20_000);
+  const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.queue.isBusy() === false`, 20_000);
   if (!fertig) return null;
   const info = await cdp.evaluate<{ runId: string; status: string }>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}];`);
   return { runDir: `${root}/runs/${info.runId}`, status: info.status, chat: stub.anfragen().filter((x) => x.route === "chat").length - vorher };
@@ -1575,7 +1596,7 @@ async function w14Body(cdp: Cdp): Promise<void> {
       return true;`);
     // Fertig heißt: Ergebnis gesetzt UND der Ein-Lauf-Mutex wieder frei — sonst weist der nächste `runCrew` ab
     // („Ein Lauf ist aktiv"), und der Punkt läse den Body des Vorlaufs.
-    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.runActive === false`, 20000);
+    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.queue.isBusy() === false`, 20000);
     if (fertig) {
       const info = await cdp.evaluate<{ runId: string }>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}];`);
       runDir = `${root}/runs/${info.runId}`;
@@ -1810,9 +1831,9 @@ async function w20Lauf(cdp: Cdp): Promise<void> {
         w.denk = []; w.summary = []; w.cancel = null; w.kontrolle = null; w.gestartet = false;
         const t0 = Date.now();
         while (Date.now() - t0 < 60000) {
-          if (${PLUGIN}.runActive === true) w.gestartet = true;
-          if (w.gestartet && ${PLUGIN}.runActive === false) break;
-          if (${PLUGIN}.runActive === true) {
+          if (${PLUGIN}.queue.isBusy() === true) w.gestartet = true;
+          if (w.gestartet && ${PLUGIN}.queue.isBusy() === false) break;
+          if (${PLUGIN}.queue.isBusy() === true) {
             for (const zeile of leaf.querySelectorAll(".vault-crews-task-row.okit-status")) {
               const ik = zeile.querySelector(".okit-status-icon") ?? zeile;
               const svg = ik.querySelector("svg");
@@ -1824,7 +1845,7 @@ async function w20Lauf(cdp: Cdp): Promise<void> {
           const body = leaf.querySelector(".okit-stream-body");
           const pre = leaf.querySelector(".okit-stream-reasoning pre");
           const sum = leaf.querySelector(".okit-stream-reasoning summary");
-          if (pre && ${PLUGIN}.runActive === true) {
+          if (pre && ${PLUGIN}.queue.isBusy() === true) {
             const n = pre.textContent.length;
             if (w.denk[w.denk.length - 1] !== n) { w.denk.push(n); w.summary.push(sum ? sum.textContent : ""); }
           }
@@ -1857,7 +1878,7 @@ async function w20Lauf(cdp: Cdp): Promise<void> {
     await starteLaufUndWarteAufBereich(cdp, id);
     const folge = await messeFolge(cdp, {
       ausdruck: `${PANEL}.querySelector(".okit-stream-body")`,
-      laeuft: () => cdp.evaluate<boolean>(`return ${PLUGIN}.runActive === true;`),
+      laeuft: () => cdp.evaluate<boolean>(`return ${PLUGIN}.queue.isBusy() === true;`),
       wiederaufnahme: true,
     }).catch((e: unknown) => { fehlerFolge = e instanceof Error ? e.message : String(e); return null; });
     const w = await pollUntil<{
@@ -1867,7 +1888,7 @@ async function w20Lauf(cdp: Cdp): Promise<void> {
       kontrolle: { ueberlauf: number } | null;
       cancel: { k?: number[]; l?: number[]; sichtbar?: boolean; fehlt?: boolean } | null;
     }>(cdp, `return window.__vcW20?.fertig ? window.__vcW20 : null;`, 70_000, 500).catch(() => null);
-    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.runActive === false`, 20000);
+    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.queue.isBusy() === false`, 20000);
     if (fertig) {
       const info = await cdp.evaluate<{ runId: string }>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}];`);
       runDir = `${root}/runs/${info.runId}`;
@@ -2020,7 +2041,7 @@ async function w25PflichtLauf(cdp: Cdp): Promise<void> {
     }
   } finally {
     await cdp.evaluate(`${PLUGIN}.abortCurrentRun?.(); return true;`).catch(() => undefined);
-    await wartetAuf(cdp, `${PLUGIN}.runActive === false`, 10_000).catch(() => undefined);
+    await wartetAuf(cdp, `${PLUGIN}.queue.isBusy() === false`, 10_000).catch(() => undefined);
     await stub.stop();
     const info = await cdp.evaluate<{ runId: string } | null>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}] ?? null;`).catch(() => null);
     if (info) runDir = `${root}/runs/${info.runId}`;
@@ -2081,10 +2102,10 @@ async function w20AbsatzLauf(cdp: Cdp): Promise<void> {
     await starteLaufUndWarteAufBereich(cdp, id);
     const folge = await messeFolge(cdp, {
       ausdruck: `${PANEL}.querySelector(".okit-stream-body")`,
-      laeuft: () => cdp.evaluate<boolean>(`return ${PLUGIN}.runActive === true;`),
+      laeuft: () => cdp.evaluate<boolean>(`return ${PLUGIN}.queue.isBusy() === true;`),
       stoerung: false,
     }).catch((e: unknown) => { fehlerFolge = e instanceof Error ? e.message : String(e); return null; });
-    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.runActive === false`, 20000);
+    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.queue.isBusy() === false`, 20000);
     if (fertig) {
       const info = await cdp.evaluate<{ runId: string }>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}];`);
       runDir = `${root}/runs/${info.runId}`;
@@ -2155,7 +2176,7 @@ async function w23GemmaLauf(cdp: Cdp): Promise<void> {
       if (!body || !(body.textContent || "").includes("Antwort.")) return null;
       const pre = leaf.querySelector(".okit-stream-reasoning pre");
       return { antwort: (body.textContent || "").trim(), denken: pre ? pre.textContent || "" : "", hatBlock: !!pre };`, 20_000, 100).catch(() => null);
-    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.runActive === false`, 20000);
+    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.queue.isBusy() === false`, 20000);
     if (fertig) {
       const info = await cdp.evaluate<{ runId: string }>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}];`);
       runDir = `${root}/runs/${info.runId}`;
@@ -2637,7 +2658,7 @@ async function modelleLetzterLauf(cdp: Cdp): Promise<void> {
     const hVor = vor.zeilen >= 1 && vor.letzte === 0;
 
     await cdp.evaluate(`${PLUGIN}.runCrew(${JSON.stringify(id)}); return true;`);
-    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.runActive === false`, 20000);
+    const fertig = await wartetAuf(cdp, `${PLUGIN}.lastRuns[${JSON.stringify(id)}] && ${PLUGIN}.queue.isBusy() === false`, 20000);
     if (!fertig) { unmeasured(P_V_G, "der Lauf endete nach 20 s nicht"); record(P_V_H, false, `vor dem Lauf: ${vor.zeilen} Zeile(n), ${vor.letzte} „zuletzt benutzt“ — Gegenprobe nach dem Lauf nicht messbar (Lauf endete nicht)`); return; }
     const info = await cdp.evaluate<{ runId: string; status: string }>(`return ${PLUGIN}.lastRuns[${JSON.stringify(id)}];`);
     runDir = `${root}/runs/${info.runId}`;
@@ -2779,7 +2800,7 @@ async function swLauf(cdp: Cdp, id: string, maxMs = 120_000, waehrend?: () => Pr
   const info = await pollUntil<NonNullable<SwLauf["info"]>>(cdp, `return ${PLUGIN}.lastRuns[${JSON.stringify(id)}] ?? null;`, maxMs, 500);
   const notice = await notices(cdp);
   if (!info) {
-    const aktiv = await cdp.evaluate<string>(`return JSON.stringify({ runActive: ${PLUGIN}.runActive, lastRuns: Object.keys(${PLUGIN}.lastRuns), problem: ${PLUGIN}.teamCache.find((t) => t.id === ${JSON.stringify(id)})?.problem ?? null });`);
+    const aktiv = await cdp.evaluate<string>(`return JSON.stringify({ laeuft: ${PLUGIN}.queue.isBusy(), lastRuns: Object.keys(${PLUGIN}.lastRuns), problem: ${PLUGIN}.teamCache.find((t) => t.id === ${JSON.stringify(id)})?.problem ?? null });`);
     console.log(`  (kein Lauf-Ergebnis für ${id} nach ${maxMs} ms: Notices „${swKurz(notice, 200)}" · ${aktiv})`);
     return { info: null, state: null, runMd: "", dateien: [], notice: `${notice} ${aktiv}` };
   }
@@ -2875,7 +2896,7 @@ function precondOk(aufgeloest: string[]): boolean { return aufgeloest.includes("
 
 /** Gegenprobe: bei ausgeschaltetem „Automatically update internal links“ fragt Obsidian beim Verschieben per Dialog („Update links“), und ein Lauf würde auf den Klick
  *  warten (gemessen in Task 11). Seit der Preflight-Prüfung verweigert das Plugin eine Crew mit `note.move` vorab: erwartet ist ein Lauf `refused`/`links_not_followed`,
- *  kein Dialog, keine Sperre, keine verschobene Notiz, kein hängender Lauf (`runActive` aus). Zum Schluss, mit der Einstellung wieder an, läuft dieselbe Crew durch
+ *  kein Dialog, keine Sperre, keine verschobene Notiz, kein hängender Lauf (`queue.isBusy()` falsch). Zum Schluss, mit der Einstellung wieder an, läuft dieselbe Crew durch
  *  (die Verweigerung hinterlässt nichts, das den nächsten Lauf aufhält). „Always update“ wird nie geklickt (es änderte die Einstellung des Vaults). */
 async function swLinksAus(cdp: Cdp): Promise<void> {
   const alt = await cdp.evaluate<unknown>(`return app.vault.getConfig("alwaysUpdateLinks");`);
@@ -2890,7 +2911,7 @@ async function swLinksAus(cdp: Cdp): Promise<void> {
     const dialog = await cdp.evaluate<string>(`const m = [...document.querySelectorAll(".modal-container .modal")].find((x) => /Update links/i.test(x.innerText)); return m ? m.innerText.replace(/\\s+/g, " ") : "";`);
     const stand = await cdp.evaluate<{ aktiv: boolean; unberuehrt: boolean; sperre: boolean }>(`
       const root = ${PLUGIN}.settings.crewRoot.replace(/\\/+$/, "");
-      return { aktiv: ${PLUGIN}.runActive === true,
+      return { aktiv: ${PLUGIN}.queue.isBusy() === true,
         unberuehrt: Boolean(app.vault.getAbstractFileByPath("Inbox/a.md")) && !app.vault.getAbstractFileByPath("Ziel/a.md"),
         sperre: (await app.vault.adapter.exists(root + "/runs/run-lock.json")) ? JSON.parse(await app.vault.adapter.read(root + "/runs/run-lock.json")).active === true : false };`);
     const verweigert = lauf.info.status === "refused" && lauf.info.errorKind === "links_not_followed" && lauf.info.writes === 0;
@@ -3367,6 +3388,327 @@ async function abschnittSchreiben(cdp: Cdp): Promise<void> {
   }
 }
 
+// --- Abschnitt: Plugin-API ---------------------------------------------------------------------------------------------------
+// Die API wird so gerufen wie von einem Nachbar-Plugin: aus dem Renderer über `app.plugins.plugins["vault-crews"].api`. Das Modell ist der
+// zentrale Stub; „hängend“ heißt: Kopfzeilen, dann kein Byte, der Lauf endet erst durch den Abbruch.
+
+const API = `${PLUGIN}.api`;
+const API_OHNE_FRAGE = "ZZAPIOHNE";
+const API_KLASSE = "classify-transcript";
+const API_METHODEN = ["list", "status", "run", "wait", "abort", "on", "tools", "executeTool"] as const;
+const API_NOTIZ = "---\ntags: [scan]\n---\nDear Sir, please find the contract attached.\n";
+
+interface ApiZusammenfassung { ticket?: string; runId?: string | null; crewId?: string; caller?: string; status?: string; writes?: number; errorKind?: string | null; error?: string; frist?: boolean }
+interface ApiAnnahme { ticket?: string; position?: number; error?: string; frist?: boolean }
+
+/** Ein Ausdruck im Renderer mit `api` und `frist(p)`: kein Versprechen der API darf den Treiber hängen lassen. */
+async function apiRuf<T>(cdp: Cdp, koerper: string): Promise<T> {
+  return cdp.evaluate<T>(`
+    const api = ${API};
+    const frist = (p, ms = 20000) => Promise.race([p, new Promise((r) => setTimeout(() => r({ frist: true }), ms))]);
+    ${koerper}`);
+}
+const apiStart = (cdp: Cdp, crew: string, notizen: string[] | null, caller = "gui-smoke"): Promise<ApiAnnahme> =>
+  apiRuf<ApiAnnahme>(cdp, `return await frist(api.run(${JSON.stringify(crew)}, ${JSON.stringify(notizen === null ? { caller } : { caller, notes: notizen })}));`);
+const apiWarte = (cdp: Cdp, ticket: string): Promise<ApiZusammenfassung> => apiRuf<ApiZusammenfassung>(cdp, `return await frist(api.wait(${JSON.stringify(ticket)}));`);
+const apiAbbruch = (cdp: Cdp, ticket: string): Promise<{ aborted?: boolean; error?: string }> => apiRuf(cdp, `return await frist(api.abort(${JSON.stringify(ticket)}));`);
+const apiStand = (cdp: Cdp): Promise<{ running: { ticket: string; crewId: string } | null; queued: number }> => apiRuf(cdp, `return api.status();`);
+
+/** Alles Wartende verfällt, der laufende Lauf wird abgebrochen: der nächste Punkt beginnt bei leerer Schlange. */
+async function apiLeeren(cdp: Cdp, tickets: string[]): Promise<void> {
+  for (const t of [...tickets].reverse()) await apiAbbruch(cdp, t).catch(() => undefined);
+  await cdp.evaluate(`${PLUGIN}.abortCurrentRun?.(); return true;`).catch(() => undefined);
+  await wartetAuf(cdp, `${PLUGIN}.queue.isBusy() === false`, 10_000).catch(() => undefined);
+}
+
+function apiAntwort(a: { body: string }): string {
+  const pfad = /(?:Transcripts|Other)\/api-[a-z0-9-]+\.md/.exec(a.body)?.[0] ?? "Transcripts/api-a.md";
+  if (a.body.includes("Write a summary of at most")) return "## Summary\n- A letter.";
+  const set = a.body.includes(API_OHNE_FRAGE) ? { type: "note" } : { type: "letter", tags: ["paper"] };
+  return "```json\n" + JSON.stringify({ items: [{ path: pfad, set }] }) + "\n```";
+}
+
+async function apiVorbereiten(cdp: Cdp): Promise<string | null> {
+  const root = await swRoot(cdp);
+  await cdp.evaluate(`await ${PLUGIN}.installExamples(); return true;`);
+  await swSchreibe(cdp, {
+    "Transcripts/api-a.md": API_NOTIZ, "Transcripts/api-b.md": API_NOTIZ, "Transcripts/api-c.md": API_NOTIZ, "Transcripts/api-tool.md": API_NOTIZ,
+    "Transcripts/api-ohne.md": API_NOTIZ, "Other/api-out.md": API_NOTIZ, "Other/api-tags.md": "---\ntags: [paper]\n---\nTag list.\n",
+    [`${root}/teams/zz-api-kaputt.md`]: "---\ncrew-kind: team\nname: ZZ API broken\n---\n",
+  });
+  const ohne = await swCrew(cdp, "zz-api-ohne", swTeam({
+    name: "ZZ API no input", scope: ["Transcripts/**/*.md"],
+    tasks: ["  - id: collect", "    kind: collector", "    collector: vault.read", "    params:", "      paths: [Transcripts/api-ohne.md]",
+      "  - id: classify", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", `    instruction: ${API_OHNE_FRAGE}`,
+      "    output:", "      family: frontmatter.set", "      allowed_keys: [type]", "    on_error: abort",
+      "  - id: apply", "    kind: actions", "    inputs: [classify]", "    allowed_actions: [frontmatter.patch]", "    allowed_keys: [type]"],
+  }));
+  if (ohne) return `Crew zz-api-ohne ungültig: ${ohne}`;
+  await swCacheBereit(cdp, [`${root}/teams/${API_KLASSE}.md`, `${root}/agents/transcript-curator.md`, `${root}/teams/zz-api-kaputt.md`, "Other/api-tags.md", "Transcripts/api-a.md"]);
+  await cdp.evaluate(`await ${PLUGIN}.refreshTeams(); return true;`);
+  const problem = await cdp.evaluate<string | null>(`const t = ${PLUGIN}.teamCache.find((x) => x.id === ${JSON.stringify(API_KLASSE)}); return t ? t.problem ?? null : "nicht in der Crew-Liste";`);
+  return problem ? `Beispiel-Crew ${API_KLASSE}: ${problem}` : null;
+}
+
+async function apiFlaeche(cdp: Cdp): Promise<void> {
+  const f = await apiRuf<{ keys: string[]; apiVersion: unknown; version: unknown; funktionen: string[]; defs: unknown }>(cdp, `
+    return { keys: Object.keys(api), apiVersion: api.apiVersion, version: api.version,
+      funktionen: ${JSON.stringify(API_METHODEN)}.filter((m) => typeof api[m] === "function"), defs: api.tools({ lang: "en" }) };`);
+  // Die Wächter der Bibliothek laufen hier im Treiber: Versionen, vorhandene Funktionen und die Werkzeug-Definitionen kommen aus dem Renderer.
+  const abbild: Record<string, unknown> = { apiVersion: f.apiVersion, version: f.version };
+  for (const m of f.funktionen) abbild[m] = () => f.defs;
+  const soll = ["apiVersion", "version", ...API_METHODEN].sort();
+  const namen = Array.isArray(f.defs) ? (f.defs as { name: string; writes: boolean }[]).map((d) => `${d.name}:${String(d.writes)}`) : [];
+  record(P_API_FLAECHE, JSON.stringify([...f.keys].sort()) === JSON.stringify(soll) && isVaultCrewsApi(abbild) && isToolProviderApi(abbild) && namen.join(",") === "list_crews:false,run_crew:true",
+    `Schlüssel ${f.keys.join(",")} · apiVersion ${String(f.apiVersion)}, version ${String(f.version)} · vault-crews-source ${String(isVaultCrewsApi(abbild))}, tool-provider ${String(isToolProviderApi(abbild))} · Werkzeuge ${namen.join(",")}`);
+}
+
+async function apiListe(cdp: Cdp): Promise<void> {
+  const l = await apiRuf<{ id: string; acceptsNotes: boolean; writeScope: string[]; valid: boolean; review: boolean }[]>(cdp, `return api.list();`);
+  const von = (id: string) => l.find((c) => c.id === id);
+  const k = von(API_KLASSE); const o = von("zz-api-ohne"); const x = von("zz-api-kaputt");
+  record(P_API_LIST,
+    k?.acceptsNotes === true && k.valid && k.writeScope.join() === "Transcripts/**/*.md" && o?.acceptsNotes === false && o.valid === true
+      && x?.valid === false && x.acceptsNotes === false && x.writeScope.length === 0,
+    `${l.length} Crews · ${JSON.stringify([k, o, x])}`);
+}
+
+async function apiFehler(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const vorher = stub.zaehler().chat;
+  const e = await apiRuf<Record<string, string>>(cdp, `
+    const wert = async (p) => { try { const r = await frist(p); return r.error ?? JSON.stringify(r); } catch (x) { return "geworfen: " + x; } };
+    const viele = Array.from({ length: 21 }, (_, i) => "Transcripts/n" + i + ".md");
+    return {
+      ohneAufrufer: await wert(api.run(${JSON.stringify(API_KLASSE)}, { caller: "" })),
+      pfadRaus: await wert(api.run(${JSON.stringify(API_KLASSE)}, { caller: "x", notes: ["../raus.md"] })),
+      zuViele: await wert(api.run(${JSON.stringify(API_KLASSE)}, { caller: "x", notes: viele })),
+      unbekannt: await wert(api.run("gibt-es-nicht", { caller: "x" })),
+      kaputt: await wert(api.run("zz-api-kaputt", { caller: "x" })),
+      nichtAngenommen: await wert(api.run("zz-api-ohne", { caller: "x", notes: ["Transcripts/api-a.md"] })),
+      verlangt: await wert(api.run(${JSON.stringify(API_KLASSE)}, { caller: "x" })),
+      warten: await wert(api.wait("nix")),
+      abbrechen: await wert(api.abort("nix")),
+    };`);
+  const soll: Record<string, string> = { ohneAufrufer: "invalid-input", pfadRaus: "invalid-input", zuViele: "invalid-input", unbekannt: "unknown-crew", kaputt: "crew-invalid",
+    nichtAngenommen: "notes-not-accepted", verlangt: "notes-required", warten: "unknown-ticket", abbrechen: "unknown-ticket" };
+  const falsch = Object.keys(soll).filter((k) => e[k] !== soll[k]);
+  const stand = await apiStand(cdp);
+  record(P_API_FEHLER, falsch.length === 0 && stand.running === null && stand.queued === 0 && stub.zaehler().chat === vorher,
+    `${JSON.stringify(e)} · abweichend: ${falsch.join(",") || "keiner"} · Chat-Anfragen dazu: ${stub.zaehler().chat - vorher}`);
+}
+
+async function apiLauf(cdp: Cdp): Promise<void> {
+  const root = await swRoot(cdp);
+  const r = await apiRuf<{ annahme: ApiAnnahme; ende: ApiZusammenfassung; fertig: ApiZusammenfassung[]; fortschritt: { ticket: string; taskIndex: number; taskTotal: number }[] }>(cdp, `
+    const fertig = []; const fortschritt = [];
+    const ab = [api.on("finished", () => { throw new Error("smoke: werfender Abonnent"); }), api.on("finished", (s) => fertig.push(s)), api.on("progress", (p) => fortschritt.push(p))];
+    const annahme = await frist(api.run(${JSON.stringify(API_KLASSE)}, { caller: "gui-smoke", notes: ["Transcripts/api-a.md"] }), 5000);
+    const ende = annahme.ticket ? await frist(api.wait(annahme.ticket)) : {};
+    ab.forEach((f) => f());
+    return { annahme, ende, fertig, fortschritt };`);
+  const notiz = (await swLies(cdp, "Transcripts/api-a.md")) ?? "";
+  const runMd = r.ende.runId ? await cdp.evaluate<string>(`return await app.vault.adapter.read(${JSON.stringify(root + "/runs/")} + ${JSON.stringify(r.ende.runId)} + "/run.md");`) : "";
+  record(P_API_LAUF,
+    r.annahme.position === 0 && r.ende.status === "ok" && r.ende.writes === 1 && r.ende.caller === "gui-smoke"
+      && /type: letter/.test(notiz) && /scan/.test(notiz) && /paper/.test(notiz) && notiz.includes("- A letter.")
+      && runMd.includes("- Aufrufer: gui-smoke") && runMd.includes("Transcripts/api-a.md")
+      && r.fertig.some((s) => s.ticket === r.annahme.ticket && s.status === "ok") && r.fortschritt.some((p) => p.ticket === r.annahme.ticket && p.taskIndex >= 1 && p.taskTotal === 5),
+    `Annahme ${JSON.stringify(r.annahme)} · Ende ${JSON.stringify(r.ende)} · finished ${r.fertig.length}, progress ${r.fortschritt.length} · Notiz „${swKurz(notiz, 160)}"`);
+}
+
+async function apiOhneNotizen(cdp: Cdp): Promise<void> {
+  const a = await apiStart(cdp, "zz-api-ohne", null);
+  const e = a.ticket ? await apiWarte(cdp, a.ticket) : {} as ApiZusammenfassung;
+  const notiz = (await swLies(cdp, "Transcripts/api-ohne.md")) ?? "";
+  record(P_API_OHNE, e.status === "ok" && e.writes === 1 && /type: note/.test(notiz), `Annahme ${JSON.stringify(a)} · Ende ${JSON.stringify(e)} · Notiz „${swKurz(notiz, 100)}"`);
+}
+
+async function apiAusserhalb(cdp: Cdp): Promise<void> {
+  const vorher = await swLies(cdp, "Other/api-out.md");
+  await clearNotices(cdp);
+  const a = await apiStart(cdp, API_KLASSE, ["Other/api-out.md"]);
+  const e = a.ticket ? await apiWarte(cdp, a.ticket) : {} as ApiZusammenfassung;
+  await new Promise((r) => setTimeout(r, 300));
+  const n = await notices(cdp);
+  const nachher = await swLies(cdp, "Other/api-out.md");
+  record(P_API_AUSSERHALB, e.status === "failed" && e.errorKind === "consistency" && e.writes === 0 && vorher !== null && vorher === nachher && /Other\/api-out\.md is outside the crew's write_scope/.test(n),
+    `Ende ${JSON.stringify(e)} · Notiz unverändert: ${String(vorher === nachher)} · Notice „${swKurz(n, 220)}"`);
+}
+
+async function apiSchlange(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const tickets: string[] = [];
+  try {
+    stub.setzeAntwort(() => ({ stille: true }));
+    await cdp.evaluate(`await app.commands.executeCommandById("${PLUGIN_ID}:open-crews-panel"); return true;`);
+    const anzeige = (): Promise<string> => cdp.evaluate<string>(`return ${PANEL}?.querySelector(".vault-crews-queue")?.textContent?.trim() ?? "";`);
+    const a = await apiStart(cdp, API_KLASSE, ["Transcripts/api-a.md"]);
+    const b = await apiStart(cdp, API_KLASSE, ["Transcripts/api-b.md"]);
+    const eins = (await wartetAuf(cdp, `${PANEL}?.querySelector(".vault-crews-queue")?.textContent?.includes("1 handover waiting")`, 5000), await anzeige());
+    const doppel = await apiStart(cdp, API_KLASSE, ["Transcripts/api-b.md"]);
+    const c = await apiStart(cdp, "zz-api-ohne", null);
+    const zwei = (await wartetAuf(cdp, `${PANEL}?.querySelector(".vault-crews-queue")?.textContent?.includes("2 handovers waiting")`, 5000), await anzeige());
+    if (!a.ticket || !b.ticket || !c.ticket) { record(P_API_SCHLANGE, false, `Annahmen ${JSON.stringify([a, b, c])}`); return; }
+    tickets.push(a.ticket, b.ticket, c.ticket);
+    const wartend = await apiAbbruch(cdp, b.ticket);
+    const bEnde = await apiWarte(cdp, b.ticket);
+    const laufend = await apiAbbruch(cdp, a.ticket);
+    const aEnde = await apiWarte(cdp, a.ticket);
+    const nachgerueckt = await wartetAuf(cdp, `${API}.status().running?.ticket === ${JSON.stringify(c.ticket)}`, 8000);
+    await apiAbbruch(cdp, c.ticket);
+    const cEnde = await apiWarte(cdp, c.ticket);
+    const nochmal = await apiAbbruch(cdp, a.ticket);
+    const leer = await anzeige();
+    record(P_API_SCHLANGE,
+      a.position === 0 && b.position === 1 && doppel.ticket === b.ticket && doppel.position === 1 && c.position === 2
+        && eins.includes("1 handover waiting") && zwei.includes("2 handovers waiting") && leer === ""
+        && wartend.aborted === true && bEnde.status === "aborted" && bEnde.runId === null
+        && laufend.aborted === true && aEnde.status === "aborted" && typeof aEnde.runId === "string" && nachgerueckt && cEnde.status === "aborted" && nochmal.aborted === false,
+      `Annahmen ${JSON.stringify([a, b, doppel, c])} · Anzeige „${eins}" / „${zwei}" / danach „${leer}" · wartend ${JSON.stringify(bEnde)} · laufend ${JSON.stringify(aEnde)} · nachgerückt ${String(nachgerueckt)} · zweiter Abbruch ${JSON.stringify(nochmal)}`);
+  } finally {
+    await apiLeeren(cdp, tickets);
+    stub.setzeAntwort(apiAntwort);
+  }
+}
+
+async function apiVoll(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const tickets: string[] = [];
+  try {
+    stub.setzeAntwort(() => ({ stille: true }));
+    const r = await apiRuf<{ annahmen: ApiAnnahme[]; zuviel: ApiAnnahme; stand: { queued: number } }>(cdp, `
+      const annahmen = [await frist(api.run(${JSON.stringify(API_KLASSE)}, { caller: "gui-smoke", notes: ["Transcripts/api-a.md"] }), 5000)];
+      for (let i = 1; i <= 20; i++) annahmen.push(await frist(api.run(${JSON.stringify(API_KLASSE)}, { caller: "gui-smoke", notes: ["Transcripts/voll-" + i + ".md"] }), 5000));
+      const zuviel = await frist(api.run(${JSON.stringify(API_KLASSE)}, { caller: "gui-smoke", notes: ["Transcripts/voll-21.md"] }), 5000);
+      return { annahmen, zuviel, stand: api.status() };`);
+    for (const a of r.annahmen) if (a.ticket) tickets.push(a.ticket);
+    record(P_API_VOLL, tickets.length === 21 && r.annahmen.every((a, i) => a.position === i) && r.zuviel.error === "queue-full" && r.stand.queued === 20,
+      `${tickets.length} angenommen, Positionen ${r.annahmen.map((a) => a.position).join(",")} · 21. wartende: ${JSON.stringify(r.zuviel)} · wartend ${r.stand.queued}`);
+  } finally {
+    await apiLeeren(cdp, tickets);
+    stub.setzeAntwort(apiAntwort);
+  }
+}
+
+async function apiGeschlossen(cdp: Cdp, stub: LlmStub, endpunkt: string): Promise<void> {
+  const tickets: string[] = [];
+  // Ein Port, an dem sicher niemand lauscht: ein eben angehaltener Stub.
+  const tot = await startLlmStub({ models: ["fake-modell"] });
+  const totPort = tot.port;
+  await tot.stop();
+  try {
+    stub.setzeAntwort(() => ({ stille: true }));
+    const a = await apiStart(cdp, API_KLASSE, ["Transcripts/api-a.md"]);
+    const b = await apiStart(cdp, API_KLASSE, ["Transcripts/api-b.md"]);
+    const c = await apiStart(cdp, API_KLASSE, ["Transcripts/api-c.md"]);
+    if (!a.ticket || !b.ticket || !c.ticket) { record(P_API_ZU, false, `Annahmen ${JSON.stringify([a, b, c])}`); return; }
+    tickets.push(a.ticket, b.ticket, c.ticket);
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = [{ url: "http://127.0.0.1:${totPort}/v1", model: "fake-modell" }]; return true;`);
+    await clearNotices(cdp);
+    await apiAbbruch(cdp, a.ticket);
+    const bEnde = await apiWarte(cdp, b.ticket);
+    const cEnde = await apiWarte(cdp, c.ticket);
+    await new Promise((r) => setTimeout(r, 500));
+    const zahl = await cdp.evaluate<number>(`return [...document.querySelectorAll(".notice")].filter((n) => /waiting handover\\(s\\) were not run/.test(n.textContent ?? "")).length;`);
+    const n = await notices(cdp);
+    record(P_API_ZU, bEnde.status === "refused" && bEnde.errorKind === "endpoint_unreachable" && cEnde.status === "refused" && cEnde.errorKind === "endpoint_unreachable" && cEnde.runId === null && zahl === 1 && /1 waiting handover\(s\) were not run/.test(n),
+      `zweiter ${JSON.stringify(bEnde)} · dritter ${JSON.stringify(cEnde)} · zusammengefasste Notices ${zahl} · „${swKurz(n, 240)}"`);
+  } finally {
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = ${endpunkt}; return true;`);
+    await apiLeeren(cdp, tickets);
+    stub.setzeAntwort(apiAntwort);
+  }
+}
+
+async function apiWerkzeug(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const root = await swRoot(cdp);
+  const vorher = stub.zaehler().chat;
+  const r = await apiRuf<{ liste: { ok: boolean; content?: string }; ohne: { reason?: string }; nein: { reason?: string }; unbekannt: { reason?: string }; stand: { running: unknown; queued: number }; pfade: string[]; ja: { ok: boolean; content?: string; data?: ApiZusammenfassung; reason?: string }; gefragt: number; configDir: string; neinChat: boolean }>(cdp, `
+    const args = { crew: ${JSON.stringify(API_KLASSE)}, notes: ["Transcripts/api-tool.md"] };
+    const liste = await frist(api.executeTool("list_crews", {}, { lang: "en" }));
+    const ohne = await frist(api.executeTool("run_crew", args, { lang: "en" }));
+    const nein = await frist(api.executeTool("run_crew", args, { lang: "en", confirm: async () => false }));
+    const unbekannt = await frist(api.executeTool("gibt_es_nicht", {}));
+    const stand = api.status();
+    let pfade = []; let gefragt = 0;
+    const ja = await frist(api.executeTool("run_crew", args, { lang: "en", confirm: async (v) => { gefragt += 1; pfade = [...v.paths]; return true; } }), 25000);
+    return { liste, ohne, nein, unbekannt, stand, pfade, ja, gefragt, configDir: app.vault.configDir };`);
+  const chat = stub.zaehler().chat - vorher;
+  const soll = ["Transcripts/**/*.md", `${root}/runs/**`, `${r.configDir}/plugins/${PLUGIN_ID}/**`];
+  record(P_API_TOOL,
+    r.liste.ok && (r.liste.content ?? "").includes(API_KLASSE) && r.ohne.reason === "needs-confirm" && r.nein.reason === "needs-confirm" && r.unbekannt.reason === "unknown-tool"
+      && r.stand.running === null && r.gefragt === 1 && JSON.stringify(r.pfade) === JSON.stringify(soll) && r.ja.ok && r.ja.data?.status === "ok" && r.ja.data.caller === "tool-provider" && chat === 2,
+    `ohne confirm ${String(r.ohne.reason)}, Nein ${String(r.nein.reason)}, unbekannt ${String(r.unbekannt.reason)} · gefragt ${r.gefragt}× · Pfade ${r.pfade.join(", ")} · mit Ja ${JSON.stringify(r.ja.data ?? r.ja)} · Chat-Anfragen gesamt ${chat} (Soll 2, beide aus dem Ja)`);
+}
+
+async function apiEntladen(cdp: Cdp, stub: LlmStub): Promise<void> {
+  try {
+    stub.setzeAntwort(() => ({ stille: true }));
+    const a = await apiStart(cdp, API_KLASSE, ["Transcripts/api-a.md"]);
+    if (!a.ticket) { record(P_API_ENTLADEN, false, `Annahme ${JSON.stringify(a)}`); return; }
+    const r = await apiRuf<{ offen: ApiZusammenfassung; neu: ApiAnnahme; abbruch: { error?: string }; liste: number; werkzeuge: number; stand: { running: unknown; queued: number }; frisch: boolean; frischStand: { running: unknown; queued: number } | null }>(cdp, `
+      const offenesWarten = api.wait(${JSON.stringify(a.ticket)});
+      await app.plugins.disablePlugin(${JSON.stringify(PLUGIN_ID)});
+      const offen = await frist(offenesWarten, 5000);
+      const neu = await frist(api.run(${JSON.stringify(API_KLASSE)}, { caller: "gui-smoke", notes: ["Transcripts/api-b.md"] }), 5000);
+      const abbruch = await frist(api.abort(${JSON.stringify(a.ticket)}), 5000);
+      const liste = api.list().length; const werkzeuge = api.tools().length; const stand = api.status();
+      await new Promise((r) => setTimeout(r, 1500));
+      await app.plugins.enablePlugin(${JSON.stringify(PLUGIN_ID)});
+      await new Promise((r) => setTimeout(r, 900));
+      const jetzt = ${API};
+      return { offen, neu, abbruch, liste, werkzeuge, stand, frisch: Boolean(jetzt) && jetzt !== api, frischStand: jetzt ? jetzt.status() : null };`);
+    record(P_API_ENTLADEN,
+      r.offen.error === "unloaded" && r.neu.error === "unloaded" && r.abbruch.error === "unloaded" && r.liste === 0 && r.werkzeuge === 0 && r.stand.running === null
+        && r.frisch && r.frischStand?.running === null && r.frischStand.queued === 0,
+      JSON.stringify(r));
+  } finally {
+    await cdp.evaluate(`if (!app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]) await app.plugins.enablePlugin(${JSON.stringify(PLUGIN_ID)}); return true;`).catch(() => undefined);
+    stub.setzeAntwort(apiAntwort);
+  }
+}
+
+async function abschnittApi(cdp: Cdp): Promise<void> {
+  const gesichert = await cdp.evaluate<unknown>(`return JSON.parse(JSON.stringify(${PLUGIN}.settings.endpoints));`);
+  const dateienVorher = await cdp.evaluate<string[]>(`return app.vault.getAllLoadedFiles().map((f) => f.path);`);
+  const stub = await startLlmStub({ models: ["fake-modell"] });
+  const endpunkt = JSON.stringify([{ url: `http://127.0.0.1:${stub.port}/v1`, model: "fake-modell" }]);
+  try {
+    stub.setzeAntwort(apiAntwort);
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = ${endpunkt}; return true;`);
+    const nicht = await apiVorbereiten(cdp);
+    if (nicht) { for (const n of API_PUNKTE) unmeasured(n, nicht); return; }
+    const einProbe = async (name: Punktname, fn: () => Promise<void>): Promise<void> => {
+      try { await fn(); } catch (e) {
+        if (e instanceof AbbruchAusnahme || istAbgebrochen()) throw e;
+        await apiLeeren(cdp, []);
+        stub.setzeAntwort(apiAntwort);
+        unmeasured(name, `Treiberfehler: ${swKurz(e instanceof Error ? e.message : String(e), 200)}`);
+      }
+    };
+    await einProbe(P_API_FLAECHE, () => apiFlaeche(cdp));
+    await einProbe(P_API_LIST, () => apiListe(cdp));
+    await einProbe(P_API_FEHLER, () => apiFehler(cdp, stub));
+    await einProbe(P_API_LAUF, () => apiLauf(cdp));
+    await einProbe(P_API_OHNE, () => apiOhneNotizen(cdp));
+    await einProbe(P_API_AUSSERHALB, () => apiAusserhalb(cdp));
+    await einProbe(P_API_SCHLANGE, () => apiSchlange(cdp, stub));
+    await einProbe(P_API_VOLL, () => apiVoll(cdp, stub));
+    await einProbe(P_API_ZU, () => apiGeschlossen(cdp, stub, endpunkt));
+    await einProbe(P_API_TOOL, () => apiWerkzeug(cdp, stub));
+    // Zuletzt: der Punkt lädt das Plugin neu (die Einstellungen kommen danach aus data.json).
+    await einProbe(P_API_ENTLADEN, () => apiEntladen(cdp, stub));
+    record(P_API_ENDE, true, "Abschnitt lief bis zum Ende");
+  } finally {
+    await apiLeeren(cdp, []);
+    await stub.stop();
+    await cdp.evaluate(`
+      ${PLUGIN}.settings.endpoints = ${JSON.stringify(gesichert)}; await ${PLUGIN}.saveSettings();
+      const vorher = new Set(${JSON.stringify(dateienVorher)});
+      const neu = app.vault.getAllLoadedFiles().filter((f) => f.path !== "/" && !vorher.has(f.path)).map((f) => f.path).sort((a, b) => b.length - a.length);
+      for (const p of neu) { const f = app.vault.getAbstractFileByPath(p); if (f) await app.vault.delete(f, true); }
+      return true;`).catch(() => undefined);
+  }
+}
+
 async function main(): Promise<void> {
   if (!Number.isInteger(PORT) || PORT <= 0) {
     throw new Vorbedingung("--port <port> ist Pflicht (Zweitinstanz, siehe Kopf dieser Datei); kein Standardport.");
@@ -3444,7 +3786,7 @@ async function main(): Promise<void> {
   const aktuellVorRestore = existsSync(dataPfad) ? readFileSync(dataPfad) : null;
   const rettungWeichtAb = rettungVorher !== null
     && (aktuellVorRestore === null || !rettungVorher.equals(aktuellVorRestore));
-  if (!NUR_SCHREIBEN && !NUR_MESSUNG) record(
+  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API) record(
     "Keine liegen gebliebene Rettungskopie aus einem abgebrochenen Vorlauf",
     !rettungWeichtAb,
     rettungWeichtAb
@@ -3476,9 +3818,9 @@ async function main(): Promise<void> {
     // höchstens 400 ms auf das Ende des Laufs warten (Frist des Schritts 1 s).
     await cdp.evaluate(`
       const p = ${PLUGIN};
-      if (p && p.runActive) {
+      if (p && p.queue.isBusy()) {
         p.abortCurrentRun();
-        for (let i = 0; i < 16 && p.runActive; i++) await new Promise((r) => setTimeout(r, 25));
+        for (let i = 0; i < 16 && p.queue.isBusy(); i++) await new Promise((r) => setTimeout(r, 25));
       }
       return true;`).catch(() => undefined);
     await cdp.evaluate(`
@@ -3504,6 +3846,8 @@ async function main(): Promise<void> {
   try {
     if (NUR_MESSUNG) {
       await abschnittMessung(cdp);
+    } else if (NUR_API) {
+      await abschnittApi(cdp);
     } else if (NUR_SCHREIBEN) {
       // Nur der Abschnitt „Schreiben“: die älteren Abschnitte (Migration, Einstellungen, Panel, Wellen) laufen im Gesamtlauf.
       await abschnittSchreiben(cdp);
@@ -3537,6 +3881,7 @@ async function main(): Promise<void> {
       await abschnittWelle20(cdp);
       await abschnittModelle(cdp);
       await abschnittSchreiben(cdp);
+      await abschnittApi(cdp);
     }
   } finally {
     // Zurueckschreiben und das Ergebnis MESSEN statt darauf vertrauen; nach einem Abbruch räumt das Modul auf.

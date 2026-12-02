@@ -357,6 +357,10 @@ button.okit-hub-more.is-hidden { display: none; }
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
+/* Wartende Übergaben der Plugin-API: über der Statuszeile, auch ohne sichtbaren Lauf. */
+.vault-crews-queue {
+  margin-top: var(--size-4-2);
+}
 
 /* Endpoint-Zeilen-Editor (Settings → Connection): Per-Zeile-Status + Eingabe-Warnung.
    A11y: Status über Form (Icon) UND Farbe UND aria-label, nicht nur Farbe. */

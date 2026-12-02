@@ -248,6 +248,16 @@ params:
   include_content: true
 ```
 
+### Handed-over notes (`input.notes`)
+
+A collector `input.notes` takes the notes the run is given instead of searching the vault: from the sidebar or a command that is the Markdown note you have open (without one the crew does not start), from another plugin up to 20 paths. It reads them like `vault.read` does, skips protected, missing and non-Markdown paths, and needs no `params`. A crew has at most one such collector and cannot use `trigger: interval`. A handed note outside `write_scope` is read but not changed, and the notice and the result card say so.
+
+```yaml
+- id: collect
+  kind: collector
+  collector: input.notes
+```
+
 ### Write safety (`write_scope`)
 
 `write_scope` is a glob allowlist: a crew may write there and nowhere else. Set it as narrowly as possible — and point the collector's `folder` and `write_scope` at the same folder, otherwise proposals outside the write scope are discarded. The plugin-wide limit "Max writes per run" caps every team's `max_writes` on top of that.
@@ -255,6 +265,10 @@ params:
 ### Recurring runs (`trigger: interval`)
 
 A team with `trigger: interval` and `interval: 30m` (units `m`, `h`, `d`; at least `5m`) starts by itself while Obsidian is open. The first run comes one interval after the plugin loads, never at start-up. A due run goes through the same one-run lock as a click: if another run is active, that tick is skipped silently and the next interval counts from there. Nothing is made up after Obsidian was closed. Everything that protects a manual run still applies: schema validation, `write_scope`, the write cap and the undo snapshot.
+
+## For other plugins
+
+Other Obsidian plugins can list crews, start one with up to 20 handed-over notes, follow its progress, wait for the result and cancel it through `app.plugins.plugins["vault-crews"].api` (`apiVersion` 1). The same object offers the tools `list_crews` and `run_crew` for hosts with an agent loop. What a crew may write stays decided by its crew file and the Vault Crews settings. See [Plugin API v1](https://github.com/johannes-kaindl/vault-crews/blob/main/docs/API.md).
 
 ## Documentation
 

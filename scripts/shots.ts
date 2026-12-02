@@ -109,7 +109,7 @@ const endpunkt = (): { url: string; model: string }[] => [{ url: STUB ? STUB.url
 async function laufEnde(cdp: Cdp, timeoutMs = 90_000): Promise<boolean> {
   const fertig = await pollUntil<boolean>(cdp, `
     const p = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
-    return p && p.runActive === false && Object.keys(p.lastRuns ?? {}).length > 0 ? true : null;
+    return p && p.queue.isBusy() === false && Object.keys(p.lastRuns ?? {}).length > 0 ? true : null;
   `, timeoutMs, 500);
   return Boolean(fertig);
 }

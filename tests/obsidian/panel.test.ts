@@ -33,6 +33,7 @@ function makeHost(overrides: Partial<PanelHost> = {}): PanelHost {
     openCrewLog: vi.fn(),
     getStrayCrewCount: vi.fn().mockReturnValue(0),
     openSettings: vi.fn(),
+    getQueuedCount: vi.fn().mockReturnValue(0),
     ...overrides,
   };
 }
@@ -497,5 +498,37 @@ describe("RunPanelView — no innerHTML", () => {
   it("the source never assigns .innerHTML (DOM built via createEl/createDiv only)", () => {
     const src = readFileSync(new URL("../../src/obsidian/panel.ts", import.meta.url), "utf8");
     expect(src).not.toMatch(/\.innerHTML\s*=/);
+  });
+});
+
+describe("RunPanelView — wartende Übergaben (Plugin-API)", () => {
+  const queueRow = (view: RunPanelView): HTMLElement[] => findAll(view.contentEl, (e) => e.hasClass("vault-crews-queue"));
+
+  it("ohne wartende Übergaben keine Zeile", async () => {
+    const view = new RunPanelView(makeLeaf(), makeHost());
+    await view.onOpen();
+    expect(queueRow(view)).toHaveLength(0);
+  });
+
+  it("zeigt die Zahl als Status-Indikator, auch während eines Laufs, und zieht bei refreshQueue nach", async () => {
+    let queued = 1;
+    const view = new RunPanelView(makeLeaf(), makeHost({ getQueuedCount: () => queued }));
+    await view.onOpen();
+    expect(queueRow(view)).toHaveLength(1);
+    expect(queueRow(view)[0]!.hasClass("okit-status")).toBe(true);
+    expect(queueRow(view)[0]!.textContent).toBe("1 handover waiting");
+    driveEvents(view, [{ type: "runStarted", runId: "r1", teamId: "t" }]);
+    queued = 3;
+    view.refreshQueue();
+    expect(queueRow(view)).toHaveLength(1);
+    expect(queueRow(view)[0]!.textContent).toBe("3 handovers waiting");
+    expect(findAll(view.contentEl, (e) => e.hasClass("vault-crews-statusline"))).toHaveLength(1);
+    queued = 0;
+    view.refreshQueue();
+    expect(queueRow(view)).toHaveLength(0);
+  });
+
+  it("refreshQueue vor dem Öffnen wirft nicht", () => {
+    expect(() => new RunPanelView(makeLeaf(), makeHost()).refreshQueue()).not.toThrow();
   });
 });

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Other plugins can start crews.** Vault Crews offers a plugin API (version 1): list the crews, run one with up to 20 handed-over notes, follow its progress, wait for the result and cancel it, plus the tools `list_crews` and `run_crew` for hosts such as Koda. Runs wait in a queue of up to 20 entries and the sidebar shows how many are waiting. What a crew may write is still decided by the crew file and your settings alone. See `docs/API.md`.
+- **A collector `input.notes` for handed-over notes.** From the sidebar or a command such a crew works on the Markdown note you have open; `run.md` names the caller and the paths. If the only handed note lies outside `write_scope`, the notice and the result card say so.
+- **A sixth example crew, “Classify transcript”** (German “Transkript einordnen”): sets the type and existing tags of a handed-over note and writes a summary into it. Run “Install example crews” again to get it; existing files stay untouched.
+
+### Fixed
+- **A run whose actions were all rejected is now reported as a consistency problem, not as a file access problem.** This is the case when no write failed and every proposed action was rejected or stale, for example because it lay outside `write_scope`.
+
 ## [0.32.0] — 2026-12-02
 
 ### Changed
