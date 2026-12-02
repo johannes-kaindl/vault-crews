@@ -189,3 +189,10 @@ describe('checkFixedFolder', () => {
 		expect(checkFixedFolder('a/*', all, deny)).not.toBeNull();
 	});
 });
+
+describe('buildDenylist — Crew-Ordner in beiden Schreibweisen', () => {
+	it.each(['_crews', '_crews/', '/_crews', ' /_crews// '])('%j sperrt den Crew-Ordner', (root) => {
+		expect(isDenied('_crews/teams/x.md', buildDenylist('.obsidian', root))).toBe(true);
+		expect(isDenied('T/x.md', buildDenylist('.obsidian', root))).toBe(false);
+	});
+});

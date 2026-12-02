@@ -61,6 +61,9 @@ export interface RunDeps {
 		request: RequestSettings;
 	};
 	abort: AbortSignal;
+	/** Letzte Zulassung an genau der Crew, mit der dieser Lauf rechnet (vor Endpunkt, Sperre und Lauf-Ordner): ein Text verweigert den Lauf
+	 *  (`scope_changed`), `null` lässt ihn zu. */
+	admit?: (team: TeamDef) => string | null;
 	/** Aufrufer und übergebene Notizen dieses Laufs (`input.notes`). Steht in run.md und state.json (über `persist()`), nie in einem Prompt. */
 	input?: RunInput;
 	/** Mitschnitt je Modellaufruf: der Puffer, den der `recordingTransport` am Draht füllt. Fehlt er, ist der Mitschnitt aus und der Orchestrator ruft nichts. */
@@ -151,6 +154,8 @@ class RunFsm {
 	private aborted = false;   // Watchdog / User-Abbruch
 	/** `acquireLock` hat die endgültige Lauf-Id gewählt; davor ist `state.runId` nur die Vorab-Id (Zeitstempel + Crew). */
 	private runIdFinal = false;
+	/** Die Lauf-Id, mit der DIESER Lauf die Sperre genommen hat; `null`, solange er keine nahm. */
+	private lockRunId: string | null = null;
 	/** Mitschnitt: Zahl der geschriebenen Zeilen, die Zeilen selbst (für das Packen am Ende) und der erste Schreibfehler. */
 	private callNr = 0;
 	private readonly callLines: string[] = [];
@@ -177,7 +182,7 @@ class RunFsm {
 			// Die Schwärzung wirft fail-closed (Zirkel, BigInt, kein JSON-Abbild): dann ist nichts
 			// geschrieben worden, und der Lauf endet als Fehler, ohne erneut persist() zu rufen.
 			if (e instanceof RedactionFailed) return this.finishUnredactable(e);
-			throw e;
+			return this.finishCrashed(e);
 		}
 	}
 
@@ -190,7 +195,7 @@ class RunFsm {
 		await this.finalize();
 
 		const result = this.result();
-		this.deps.reporter.emit({ type: 'runFinished', result });
+		this.announce(result);
 		return result;
 	}
 
@@ -199,6 +204,7 @@ class RunFsm {
 	private async preflight(): Promise<Refusal | null> {
 		return (
 			(await this.parseTeamAndAgents())
+			?? this.checkAdmission()
 			?? this.checkLinksFollowMoves()
 			?? (await this.checkEndpointAndModel())
 			?? (await this.acquireLock())
@@ -236,6 +242,11 @@ class RunFsm {
 		}
 		if (errors.length > 0) return { kind: 'crew_invalid', message: errors.join('\n') };
 		return null;
+	}
+
+	private checkAdmission(): Refusal | null {
+		const message = this.team === null ? null : this.deps.admit?.(this.team) ?? null;
+		return message === null ? null : { kind: 'scope_changed', message };
 	}
 
 	/** Eine Crew mit `note.move` startet nicht, wenn Obsidian die Links beim Verschieben nicht selbst nachzieht: sonst fragt Obsidian im Lauf
@@ -309,6 +320,7 @@ class RunFsm {
 		// einem Wettlauf; den Lauf-Ordner legt erst `openRun` an.
 		this.state.runId = await this.freeRunId(this.state.runId);
 		this.runIdFinal = true;
+		this.lockRunId = this.state.runId;
 		if (locked) {
 			await this.deps.vault.modify(path, this.lockContent());
 		} else {
@@ -737,23 +749,26 @@ class RunFsm {
 		this.state.endedAt = this.deps.clock.now();
 		await this.persist();                      // run.md/state.json mit finalem Status (undoable steht drin)
 
-		const written = this.uniqueWrites();
-		if (written.length > 0) {
-			// Post-Run-Hashes je geschriebenem Pfad für die Konflikt-Erkennung beim Undo
-			// (Note nach dem Lauf manuell editiert?). Ein seither entfernter Pfad → kein postHash.
-			const postHashes: Record<string, string> = {};
-			for (const p of written) {
-				try { postHashes[p] = fnv1a(await this.deps.vault.read(p)); } catch { /* seither entfernt */ }
-			}
-			try {
-				await this.deps.snapshot.finalize(this.state.runId, postHashes, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
-			} catch (e) {
-				// Snapshot-Finalize ist nachgelagert; Wirkung ist im Vault. Protokollieren, nicht crashen.
-				if (this.state.errorKind === null) { this.state.errorKind = 'io'; }
-				this.state.tasks.push(protocolFailure(this.deps.clock.now(), 'io', `Snapshot-Finalize fehlgeschlagen: ${errMsg(e)}`));
-				await this.persist();
-			}
+		try {
+			await this.sealSnapshot();
+		} catch (e) {
+			// Snapshot-Finalize ist nachgelagert; Wirkung ist im Vault. Protokollieren, nicht crashen.
+			if (this.state.errorKind === null) { this.state.errorKind = 'io'; }
+			this.state.tasks.push(protocolFailure(this.deps.clock.now(), 'io', `Snapshot-Finalize fehlgeschlagen: ${errMsg(e)}`));
+			await this.persist();
 		}
+	}
+
+	/** Post-Run-Hashes je geschriebenem Pfad für die Konflikt-Erkennung beim Undo
+	 *  (Note nach dem Lauf manuell editiert?). Ein seither entfernter Pfad → kein postHash. */
+	private async sealSnapshot(): Promise<void> {
+		const written = this.uniqueWrites();
+		if (written.length === 0) return;
+		const postHashes: Record<string, string> = {};
+		for (const p of written) {
+			try { postHashes[p] = fnv1a(await this.deps.vault.read(p)); } catch { /* seither entfernt */ }
+		}
+		await this.deps.snapshot.finalize(this.state.runId, postHashes, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
 	}
 
 	// ── Terminierung ────────────────────────────────────────────────────────
@@ -771,7 +786,33 @@ class RunFsm {
 		this.state.tasks.push(protocolFailure(this.state.endedAt, refusal.kind, refusal.message));
 		try { await this.persist(); } catch { /* best effort: Refusal-Grund steht in errorKind */ }
 		const result = this.result();
-		this.deps.reporter.emit({ type: 'runFinished', result });
+		this.announce(result);
+		return result;
+	}
+
+	/** Ein Wurf, den keine Phase selbst behandelt (Vault, Reporter): die eigene Sperre wird frei, der Lauf endet als `failed`/`io`, und
+	 *  protokolliert wird nur über `persist()`, also geschwärzt. */
+	private async finishCrashed(e: unknown): Promise<RunResult> {
+		await this.releaseLock();
+		this.state.status = 'failed';
+		this.state.errorKind = 'io';
+		this.state.endedAt = this.deps.clock.now();
+		this.state.tasks.push(protocolFailure(this.state.endedAt, 'io', `Lauf abgebrochen: ${errMsg(e)}`));
+		// Ohne Post-Hashes rollte das Rückgängig die geschriebenen Notizen ohne Konfliktwarnung zurück.
+		try { await this.sealSnapshot(); } catch { /* best effort */ }
+		await this.packCallLog();
+		if (!this.runIdFinal) {
+			try { this.state.runId = await this.freeRunId(this.state.runId); this.runIdFinal = true; } catch { /* best effort */ }
+		}
+		try {
+			// Ohne eigene Lauf-Id überschriebe `persist()` womöglich einen fertigen Lauf.
+			if (this.runIdFinal) await this.persist();
+		} catch (again) {
+			if (again instanceof RedactionFailed) return this.finishUnredactable(again);
+		}
+		const result = this.result();
+		if (!this.runIdFinal) delete result.inputOutsideScope;   // nie geschwärzt: kein Pfad daraus verlässt den Lauf
+		this.announce(result);
 		return result;
 	}
 
@@ -785,8 +826,17 @@ class RunFsm {
 		console.error(`vault-crews: ${e.message}`);
 		const result = this.result();
 		delete result.inputOutsideScope;   // der Zustand ist ungeschwärzt: kein Pfad daraus verlässt den Lauf
-		this.deps.reporter.emit({ type: 'runFinished', result });
+		this.announce(result);
 		return result;
+	}
+
+	/** Meldet das Ende. Wirft der Reporter hier, steht das Ergebnis trotzdem: der Lauf ist zu Ende und wird kein zweites Mal gemeldet. */
+	private announce(result: RunResult): void {
+		try {
+			this.deps.reporter.emit({ type: 'runFinished', result });
+		} catch (e) {
+			console.error('vault-crews: Reporter warf beim Lauf-Ende', e);
+		}
 	}
 
 	private finalStatus(): RunStatus {
@@ -1006,10 +1056,14 @@ class RunFsm {
 		}
 	}
 
+	/** Gibt nur die Sperre frei, die DIESER Lauf genommen hat: trägt die Datei eine andere Lauf-Id (nach Ablauf übernommen), bleibt sie. */
 	private async releaseLock(): Promise<void> {
+		if (this.lockRunId === null) return;
 		const path = this.lockPath();
 		try {
-			if (await this.deps.vault.exists(path)) await this.deps.vault.modify(path, JSON.stringify({ active: false }));
+			if (!(await this.deps.vault.exists(path))) return;
+			const lock: unknown = JSON.parse(await this.deps.vault.read(path));
+			if (isPlainObject(lock) && lock.runId === this.lockRunId) await this.deps.vault.modify(path, JSON.stringify({ active: false }));
 		} catch { /* best effort */ }
 	}
 

@@ -83,7 +83,7 @@ import { acceptsNotes, parseAgentDef, parseTeamDef } from "./core/crew-parser";
 import { describeCrewModels } from "./core/model-resolution";
 import { dueTeams } from "./core/heartbeat";
 import { isPlainObject } from "./vendor/kit/settings_schema";
-import { buildDenylist } from "./core/paths";
+import { buildDenylist, normalizeVaultPath } from "./core/paths";
 import { buildUndoPlan, type UndoPlan } from "./core/undo-plan";
 import type { LlmClient, MetadataPort, RunEvent, RunReporter, SnapshotStore, VaultPort } from "./core/ports";
 import { realClock, type ClockPort } from "./vendor/kit/clock";
@@ -236,6 +236,8 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
    *  bleibt der Ordner sichtbar — nie ein Grund, das Laden abzubrechen. Das Fenster mit dem
    *  Datei-Explorer ist `rootSplit.doc`, bewusst NICHT `activeDocument` (Kit `folder-hide`). */
   applyFolderHide(): void {
+    // Ein spät endender Lauf speichert noch (`onRunFinished`): nach dem Entladen wird nichts mehr eingehängt.
+    if (this.queue.unloaded) return;
     const { crewRoot, hideCrewFolder } = this.settings;
     if (this.folderHide !== null) {
       this.folderHide.update(crewRoot, hideCrewFolder);
@@ -293,9 +295,21 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
     // lastRuns ist ein eigenes data.json-Feld, nicht Teil von PluginSettings —
     // aus dem Merge-Ergebnis wieder entfernen, damit `settings` sauber bleibt.
     delete (this.settings as unknown as Record<string, unknown>).lastRuns;
+    this.normalizeCrewRoot();
+  }
+
+  /** Die eine Stelle, die den Crew-Ordner vereinheitlicht (beim Laden und beim Speichern): `_crews/`, `/_crews` und `_crews` sind derselbe
+   *  Ordner, und alle Nutzer bauen ihre Pfade aus `settings.crewRoot`. Ein unbrauchbarer Wert (`..`, NUL) bleibt, wie er ist. */
+  private normalizeCrewRoot(): void {
+    try {
+      this.settings.crewRoot = normalizeVaultPath(this.settings.crewRoot);
+    } catch {
+      // unverändert: ein solcher Ordner trifft keine Crew
+    }
   }
 
   async saveSettings(): Promise<void> {
+    this.normalizeCrewRoot();
     await this.saveData({ ...this.settings, lastRuns: this.lastRuns });
     this.applyFolderHide();
     this.statusItem?.setVisible(statusBarEnabled(this.settings.showStatusBar));
@@ -528,12 +542,13 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       try {
         await this.refreshTeams();
       } finally {
+        // Die Absturz-Erkennung läuft, BEVOR wartende `api.run` starten: ein neuer Lauf schriebe sonst die Sperre, die sie gerade liest.
+        await this.checkRecovery().catch(() => undefined);
         this.markCrewsListed();
       }
       this.registerTeamCommands();
       this.registerCrewWatcher();
       this.registerHeartbeat();
-      await this.checkRecovery();
     } catch {
       // Best-effort Hintergrund-Init: bei einem Fehler bleibt die Team-Liste leer,
       // ein Reload versucht es erneut. Kein UI-Lärm.
@@ -986,6 +1001,10 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   }
 
   private async startUndo(): Promise<void> {
+    if (this.queue.isBusy()) {
+      new Notice(t("notice.run.inProgress"));
+      return;
+    }
     const recent = this.mostRecentRun();
     if (recent === null || !recent.info.undoable) {
       new Notice(t("notice.run.noLastRun"));
@@ -1030,7 +1049,27 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       // bleibt der CTA, den er vor dem Kit-Andock hatte (statt des Kit-Defaults „destruktiv").
       warning: false,
     });
-    if (confirmed) await this.performUndo(runId, recent.teamId, plan);
+    if (confirmed) await this.applyUndo(runId, recent.teamId, plan);
+  }
+
+  /** Plan und Abbilder stammen aus der Zeit vor dem Dialog: läuft inzwischen etwas oder gibt es einen neueren Lauf, wird nichts
+   *  zurückgeschrieben. Während des Zurückschreibens belegt das Rückgängig die Schlange, API-Läufe warten. */
+  private async applyUndo(runId: string, teamId: string, plan: UndoPlan): Promise<void> {
+    const release = this.queue.hold();
+    if (release === null) {
+      new Notice(t("notice.run.inProgress"));
+      return;
+    }
+    try {
+      const latest = this.mostRecentRun();
+      if (latest === null || latest.info.runId !== runId || !latest.info.undoable) {
+        new Notice(t("notice.undo.outdated"));
+        return;
+      }
+      await this.performUndo(runId, teamId, plan);
+    } finally {
+      release();
+    }
   }
 
   /** Snapshot-Undo (Design-Spec §8): verschobene Notes zurück an den alten Pfad (zuerst, damit ein
@@ -1084,7 +1123,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
   private async finishUndo(runId: string, teamId: string): Promise<void> {
     await this.snapshot.discard(runId);
     const info = this.lastRuns[teamId];
-    if (info !== undefined) { info.undoable = false; void this.saveSettings(); }
+    if (info !== undefined && info.runId === runId) { info.undoable = false; void this.saveSettings(); }
     await this.markRunUndone(runId);
   }
 

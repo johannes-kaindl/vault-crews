@@ -292,3 +292,60 @@ describe('RunQueue — Entladen', () => {
 		expect(h.queue.onFinished(() => {})).toBeTypeOf('function');
 	});
 });
+
+describe('RunQueue — Belegung ohne Lauf (hold)', () => {
+	it('solange belegt, startet nichts: startNow lehnt ab, submit reiht ein; die Freigabe startet den nächsten', async () => {
+		const h = harness();
+		const release = h.queue.hold();
+		expect(release).not.toBeNull();
+		expect(h.queue.isBusy()).toBe(true);
+		expect(h.queue.hold()).toBeNull();
+		expect(h.queue.startNow(req('a'))).toBeNull();
+		expect(ticketOf(h.queue.submit(req('b'))).position).toBe(1);
+		await settle();
+		expect(h.started).toHaveLength(0);
+		release!();
+		expect(h.started.map((s) => s.job.crewId)).toEqual(['b']);
+	});
+
+	it('während eines Laufs gibt es keine Belegung; eine alte Freigabe löst keine neue Belegung', async () => {
+		const h = harness();
+		ticketOf(h.queue.submit(req('a')));
+		expect(h.queue.hold()).toBeNull();
+		await h.started[0]!.done();
+		const first = h.queue.hold()!;
+		first();
+		expect(h.queue.isBusy()).toBe(false);
+		const second = h.queue.hold()!;
+		first();
+		expect(h.queue.isBusy()).toBe(true);
+		second();
+		expect(h.queue.isBusy()).toBe(false);
+	});
+
+	it('Entladen während der Belegung: wartende antworten unloaded, die Freigabe startet nichts', async () => {
+		const h = harness();
+		const release = h.queue.hold()!;
+		const waiting = h.queue.wait(ticketOf(h.queue.submit(req('a'))).ticket);
+		h.queue.unload();
+		release();
+		expect(await waiting).toMatchObject({ error: 'unloaded' });
+		expect(h.started).toHaveLength(0);
+		expect(h.queue.hold()).toBeNull();
+	});
+});
+
+describe('RunQueue — Sammel-Schließen', () => {
+	it('beim ersten finished sind alle geschlossenen Tickets schon beendet', async () => {
+		const h = harness();
+		const a = ticketOf(h.queue.submit(req('a')));
+		ticketOf(h.queue.submit(req('b')));
+		const c = ticketOf(h.queue.submit(req('c')));
+		const seen: Promise<unknown>[] = [];
+		const order: string[] = [];
+		h.queue.onFinished((s) => { order.push(s.crewId); if (s.ticket === a.ticket) seen.push(h.queue.wait(c.ticket)); });
+		await h.started[0]!.done({ status: 'refused', errorKind: 'io', writes: 0 });
+		expect(await seen[0]).toMatchObject({ ticket: c.ticket, status: 'refused', errorKind: 'io' });
+		expect(order).toEqual(['a', 'b', 'c']);
+	});
+});

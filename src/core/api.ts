@@ -3,7 +3,7 @@
  *  außen. Ein Aufrufer bestimmt, WANN eine Crew läuft und welche Notizen sie liest; was sie schreiben darf, kommt allein aus der Crew-Datei und
  *  den Einstellungen. Fehler sind Werte, keine Methode wirft. Pure. */
 import { normalizeVaultPath } from './paths';
-import type { RunQueue } from './run-queue';
+import type { RunQueue, RunRequest } from './run-queue';
 import { isRecord } from '../vendor/kit/is-record';
 import type { ProviderCallOptions, ProviderConfirmPreview, ProviderResult, ProviderToolDef, ToolLang, ToolProviderApi } from '../vendor/kit/tool-provider';
 import {
@@ -21,6 +21,18 @@ export type CrewInspection =
 	| { kind: 'invalid'; message: string }
 	| { kind: 'ok'; name: string; acceptsNotes: boolean; writeScope: string[]; movesNotes: boolean };
 
+/** Was an einer Crew bestimmt, welche Pfade ein Lauf berühren kann. */
+export type CrewTouch = Pick<Extract<CrewInspection, { kind: 'ok' }>, 'writeScope' | 'movesNotes'>;
+export interface CrewFolders { crewRoot: string; configDir: string }
+
+/** Alle Pfade, die ein Lauf der Crew berühren kann (Obergrenze in Glob-Form): ihr Schreibbereich, der Lauf-Ordner und der eigene
+ *  Plugin-Ordner (Undo-Abbilder, letzter Lauf). Verschiebt sie Notizen, zieht Obsidian Links in beliebigen Notizen und Canvas-Dateien nach.
+ *  Dieselbe Liste steht in der Vorschau von `run_crew` und wird beim Start des Laufs verglichen. */
+export function touchedPaths(crew: CrewTouch, folders: CrewFolders): string[] {
+	const { crewRoot, configDir } = folders;
+	return [...crew.writeScope, `${crewRoot}/runs/**`, `${configDir}/plugins/vault-crews/**`, ...(crew.movesNotes ? ['**/*.md', '**/*.canvas'] : [])];
+}
+
 export interface CrewsApiDeps {
 	queue: RunQueue;
 	/** Der Zwischenstand der Crew-Liste (leer, bis das Layout geladen ist). */
@@ -29,7 +41,7 @@ export interface CrewsApiDeps {
 	ready(): Promise<void>;
 	/** Liest die eine Crew-Datei frisch. */
 	inspectCrew(crewId: string): Promise<CrewInspection>;
-	folders(): { crewRoot: string; configDir: string };
+	folders(): CrewFolders;
 	/** Die Fehlerklasse eines Laufs in Worten. */
 	errorText(errorKind: string, lang: ToolLang): string;
 }
@@ -109,14 +121,19 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 			const caller = sanitizeCaller(given.caller);
 			const notes = readNotePaths(given.notes);
 			if (caller === null || notes === null) return err('invalid-input');
-			return await inOrder(async () => {
-				const checked = await check(crewId, notes);
-				return 'error' in checked ? checked : queue.submit({ crewId, caller, notes });
-			});
+			return await accept({ crewId, caller, notes });
 		} catch (e) {
 			console.error('vault-crews: Plugin-API run', e);
 			return err('invalid-input');
 		}
+	}
+
+	/** Prüft die Crew frisch und reiht ein. */
+	function accept(request: RunRequest): Promise<CrewRunTicket | CrewsApiError> {
+		return inOrder(async () => {
+			const checked = await check(request.crewId, request.notes);
+			return 'error' in checked ? checked : queue.submit(request);
+		});
 	}
 
 	function wait(ticket: string): Promise<CrewRunSummary | CrewsApiError> {
@@ -210,13 +227,6 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		}
 	}
 
-	/** Alle Pfade, die ein Lauf der Crew berühren kann (Obergrenze in Glob-Form): ihr Schreibbereich, der Lauf-Ordner und der eigene
-	 *  Plugin-Ordner (Undo-Abbilder, letzter Lauf). Verschiebt sie Notizen, zieht Obsidian Links in beliebigen Notizen und Canvas-Dateien nach. */
-	function touchedPaths(crew: Extract<CrewInspection, { kind: 'ok' }>): string[] {
-		const { crewRoot, configDir } = deps.folders();
-		return [...crew.writeScope, `${crewRoot}/runs/**`, `${configDir}/plugins/vault-crews/**`, ...(crew.movesNotes ? ['**/*.md', '**/*.canvas'] : [])];
-	}
-
 	function answer(summary: CrewRunSummary, name: string, lang: ToolLang | undefined): ProviderResult {
 		const lines = [say(lang, `Crew "${name}": run ${summary.status}. Files written: ${summary.writes}.`, `Crew „${name}“: Lauf ${summary.status}. Geschriebene Dateien: ${summary.writes}.`)];
 		if (summary.errorKind !== null) lines.push(`${say(lang, 'Error class', 'Fehlerklasse')}: ${summary.errorKind} — ${deps.errorText(summary.errorKind, lang ?? 'en')}`);
@@ -243,17 +253,18 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		const confirm = opts?.confirm;
 		if (typeof confirm !== 'function') return needsConfirm(say(lang, 'Nothing was started: this tool needs the host to confirm first.', 'Nichts gestartet: dieses Werkzeug braucht zuerst die Bestätigung des Wirts.'));
 		const name = checked.crew.name;
+		const paths = touchedPaths(checked.crew, deps.folders());
 		const preview: ProviderConfirmPreview = {
 			summary: say(lang,
 				`Run the crew "${name}"${notes.length > 0 ? ` on ${notes.join(', ')}` : ''}. It writes only inside its write scope. Cancelling the conversation afterwards does not stop it.`,
 				`Die Crew „${name}“ ausführen${notes.length > 0 ? ` mit ${notes.join(', ')}` : ''}. Sie schreibt nur in ihrem Schreibbereich. Ein späterer Abbruch des Gesprächs stoppt sie nicht.`),
-			paths: touchedPaths(checked.crew),
+			paths: [...paths],
 		};
 		let granted = false;
 		try { granted = (await confirm(preview)) === true; } catch { granted = false; }
 		if (!granted) return needsConfirm(say(lang, 'Nothing was started: the host did not confirm.', 'Nichts gestartet: der Wirt hat nicht bestätigt.'));
-		// Derselbe Weg wie `run`: die Datei wird bei der Annahme erneut gelesen.
-		const accepted = await run(crewId, { caller: TOOL_CALLER, notes });
+		// Derselbe Weg wie `run`, dazu die bestätigten Pfade: der Lauf vergleicht sie mit der Crew, die er beim Start liest.
+		const accepted = await accept({ crewId, caller: TOOL_CALLER, notes, confirmed: paths });
 		if ('error' in accepted) return toResult(accepted);
 		const summary = await queue.wait(accepted.ticket);
 		return 'error' in summary ? toResult(summary) : answer(summary, name, lang);

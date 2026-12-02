@@ -157,6 +157,7 @@ export const EN: Record<string, string> = {
   "notice.errorKind.aborted": "The run was aborted.",
   "notice.errorKind.io": "A file operation failed unexpectedly.",
   "notice.errorKind.links_not_followed": "This crew moves notes, but Obsidian is not set to update links when notes move. This setting is off by default in Obsidian. Turn on Settings → Files & Links → “Automatically update internal links”; until then the crew does not start.",
+  "notice.errorKind.scope_changed": "The crew file or the crew folder changed after the confirmation: the run could touch paths that were not shown. Nothing was started; confirm again.",
 
   // --- Undo confirmation modal (Snapshot-Undo: Team, Zeitpunkt, Dateien) ------
   "common.cancel": "Cancel",
@@ -183,6 +184,7 @@ export const EN: Record<string, string> = {
   "undo.discard.confirmButton": "Discard run",
   "notice.undo.discarded": "Run discarded — restored {0} file(s); {1} note(s) could not be restored, their pre-run copies are gone.",
   "notice.undo.failed": "Undo did not finish — some notes may already be restored; the run stays undoable, try again.",
+  "notice.undo.outdated": "Undo cancelled — the last run changed while the dialog was open. Start undo again.",
 
   // --- Run-panel vocabulary (Spec §6.2, Task 17) ---------------------------
   "panel.header.idle": "Crews",
@@ -470,6 +472,7 @@ export const DE: Record<string, string> = {
   "notice.errorKind.aborted": "Der Lauf wurde abgebrochen.",
   "notice.errorKind.io": "Eine Dateioperation ist unerwartet fehlgeschlagen.",
   "notice.errorKind.links_not_followed": "Diese Crew verschiebt Notizen, aber Obsidian zieht Links beim Verschieben nicht nach. Diese Einstellung ist in Obsidian standardmäßig aus. Einstellungen → Dateien und Links → „Interne Links automatisch aktualisieren“ einschalten; solange sie aus ist, startet die Crew nicht.",
+  "notice.errorKind.scope_changed": "Crew-Datei oder Crew-Ordner haben sich nach der Bestätigung geändert: der Lauf könnte Pfade berühren, die nicht gezeigt wurden. Nichts gestartet; erneut bestätigen.",
 
   // --- Undo-Bestätigungs-Modal (Snapshot-Undo: Team, Zeitpunkt, Dateien) ------
   "common.cancel": "Abbrechen",
@@ -496,6 +499,7 @@ export const DE: Record<string, string> = {
   "undo.discard.confirmButton": "Lauf verwerfen",
   "notice.undo.discarded": "Lauf verworfen — {0} Datei(en) zurückgesetzt; {1} Notiz(en) konnten nicht wiederhergestellt werden, ihre Vorab-Abbilder sind verloren.",
   "notice.undo.failed": "Rückgängig nicht abgeschlossen — einzelne Notizen können schon zurückgesetzt sein; der Lauf bleibt rückgängig-fähig, bitte erneut versuchen.",
+  "notice.undo.outdated": "Rückgängig abgebrochen — der letzte Lauf hat sich geändert, während der Dialog offen war. Rückgängig erneut starten.",
 
   // --- Run-Panel-Vokabular (Spec §6.2, Task 17) ----------------------------
   "panel.header.idle": "Crews",

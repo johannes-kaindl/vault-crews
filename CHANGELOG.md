@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **A sixth example crew, “Classify transcript”** (German “Transkript einordnen”): sets the type and existing tags of a handed-over note and writes a summary into it. Run “Install example crews” again to get it; existing files stay untouched.
 
 ### Fixed
+- **“Undo last run” and runs no longer cross each other.** While a run is active, undo says so instead of opening its dialog; if a run started or finished while the dialog was open, nothing is restored; and nothing starts while the old state is being written back. Before, a later run's change could be overwritten without a warning, and the newer run could lose its undo.
+- **A crew folder entered with a leading or trailing slash** (`_crews/`, `/_crews`) is now stored as `_crews`, so every part of the plugin sees the same folder.
+- **An unexpected error in the middle of a run no longer leaves the run lock behind.** The run ends as `failed`, can still be undone, and the next run starts. A run only ever releases its own lock, and so does “Finish orphaned run”.
+- **A run that ends after the plugin was disabled no longer hides the crew folder again.**
 - **A run whose actions were all rejected is now reported as a consistency problem, not as a file access problem.** This is the case when no write failed and every proposed action was rejected or stale, for example because it lay outside `write_scope`.
 
 ## [0.32.0] — 2026-12-02

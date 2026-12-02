@@ -31,6 +31,7 @@ const ALL_KINDS: Record<ErrorKind, true> = {
   "aborted": true,
   "io": true,
   "links_not_followed": true,
+  "scope_changed": true,
 };
 
 describe("i18n-Abdeckung der Fehlerklassen", () => {

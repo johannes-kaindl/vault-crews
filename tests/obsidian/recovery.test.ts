@@ -99,6 +99,20 @@ describe("checkOrphanedRun", () => {
 });
 
 describe("RecoveryModal", () => {
+  it.each([["fremde", { active: true, runId: "2026-07-02-1000-neu", startedAt: 5_000 }], ["freie", { active: false }]])(
+    "finishing lässt eine %s Sperre stehen und schließt den verwaisten Lauf trotzdem", async (_n, content) => {
+      const vault = new InMemoryVaultPort();
+      const state = runningState();
+      const runDir = `${CREW_ROOT}/runs/${state.runId}`;
+      const lockText = JSON.stringify(content);
+      await vault.create(`${CREW_ROOT}/runs/run-lock.json`, lockText);
+      await vault.create(`${runDir}/state.json`, buildStateJson(state));
+      await vault.create(`${runDir}/run.md`, "x");
+      await new RecoveryModal(makeFakeApp() as unknown as App, { runId: state.runId, runDir, state }, { vault }).finish();
+      expect(await vault.read(`${CREW_ROOT}/runs/run-lock.json`)).toBe(lockText);
+      expect(await vault.read(`${runDir}/state.json`)).toContain('"status": "aborted"');
+    });
+
   it("shows exactly one recommended action button, labelled to finish the orphaned run", () => {
     const vault = new InMemoryVaultPort();
     const state = runningState();

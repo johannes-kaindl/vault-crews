@@ -38,6 +38,17 @@ function lockPathFor(runDir: string): string {
   return `${parts.join("/")}/run-lock.json`;
 }
 
+/** Gibt die Sperre nur frei, wenn sie noch die des verwaisten Laufs ist: der Dialog kann offen stehen, während ein neuer Lauf sie übernimmt. */
+async function releaseOrphanLock(vault: VaultPort, lockPath: string, runId: string): Promise<void> {
+  let lock: unknown;
+  try {
+    lock = JSON.parse(await vault.read(lockPath));
+  } catch {
+    return;
+  }
+  if (isPlainObject(lock) && lock.runId === runId) await vault.modify(lockPath, JSON.stringify({ active: false }));
+}
+
 /**
  * Prüft `<crewRoot>/runs/run-lock.json` + das referenzierte `state.json` auf einen
  * verwaisten (Crash-)Lauf. Liefert `null` bei fehlender/kaputter Lock-Datei
@@ -135,7 +146,7 @@ export class RecoveryModal extends Modal {
     // im Vault liegenden Partial-Writes bleiben stehen und sind über den Snapshot undo-bar.
     await vault.modify(`${runDir}/run.md`, buildRunMd(finished));
     await vault.modify(`${runDir}/state.json`, buildStateJson(finished));
-    await vault.modify(lockPathFor(runDir), JSON.stringify({ active: false }));
+    await releaseOrphanLock(vault, lockPathFor(runDir), this.orphan.runId);
 
     this.close();
   }

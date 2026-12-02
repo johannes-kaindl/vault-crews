@@ -991,6 +991,141 @@ describe("Rückgängig für verschobene Notizen", () => {
   });
 });
 
+// Rückgängig und Läufe schließen sich gegenseitig aus: der Plan und die Abbilder entstehen vor dem Dialog.
+describe("Rückgängig neben Läufen", () => {
+  const RUN = "r-undo";
+  interface Inner {
+    vault: InMemoryVaultPort;
+    snapshot: FakeSnapshotStore;
+    lastRuns: Record<string, { status: string; when: number; runId: string; undoable: boolean }>;
+    startUndo(): Promise<void>;
+    performUndo(runId: string, teamId: string, plan: UndoPlan): Promise<void>;
+    queue: { startNow(r: unknown): unknown; submit(r: unknown): unknown; isBusy(): boolean; status(): { queued: number } };
+  }
+  async function setup() {
+    vi.mocked(executeRun).mockReturnValue(new Promise<RunResult>(() => {}));
+    const plugin = makePlugin();
+    await plugin.onload();
+    const p = plugin as unknown as Inner;
+    p.vault = new InMemoryVaultPort();
+    p.snapshot = new FakeSnapshotStore();
+    p.lastRuns = { team: { status: "ok", when: 1, runId: RUN, undoable: true } };
+    await p.vault.create("T/a.md", "NEU");
+    p.snapshot.manifests.set(RUN, { runId: RUN, teamId: "team", createdAt: 0, entries: [{ path: "T/a.md", existedBefore: true, preHash: fnv1a("ALT"), postHash: fnv1a("NEU"), blob: "0.snapshot" }] });
+    p.snapshot.blobs.set(`${RUN}/0.snapshot`, "ALT");
+    (Modal as unknown as { __last: unknown }).__last = undefined;
+    Notice.instances.length = 0;
+    return p;
+  }
+  const confirm = async (): Promise<void> => {
+    await vi.waitFor(() => expect(Modal.__last).toBeTruthy());
+    const modal = Modal.__last as unknown as { contentEl: { children: { className: string; children: { __component: { clickCB?: () => void } }[] }[] } };
+    modal.contentEl.children.find((c) => c.className === "modal-button-container")?.children[1]?.__component.clickCB?.();
+  };
+  const messages = (): string[] => Notice.instances.map((n) => String(n.message));
+
+  it("während ein Lauf läuft, gibt es keinen Dialog, nur die Notice", async () => {
+    const p = await setup();
+    p.queue.startNow({ crewId: "team", caller: "x", notes: [] });
+    await p.startUndo();
+    expect(Modal.__last).toBeUndefined();
+    expect(messages()).toEqual(["A run is already in progress."]);
+  });
+
+  it("startet während des Dialogs ein Lauf, bricht das Bestätigen ab", async () => {
+    const p = await setup();
+    const done = p.startUndo();
+    await vi.waitFor(() => expect(Modal.__last).toBeTruthy());
+    p.queue.startNow({ crewId: "team", caller: "x", notes: [] });
+    await confirm();
+    await done;
+    expect(await p.vault.read("T/a.md")).toBe("NEU");
+    expect(await p.snapshot.load(RUN)).not.toBeNull();
+    expect(messages()).toEqual(["A run is already in progress."]);
+  });
+
+  it("ist während des Dialogs ein neuerer Lauf zu Ende gegangen, bricht das Bestätigen ab", async () => {
+    const p = await setup();
+    const done = p.startUndo();
+    await vi.waitFor(() => expect(Modal.__last).toBeTruthy());
+    p.lastRuns = { team: { status: "ok", when: 2, runId: "r-neu", undoable: true } };
+    await confirm();
+    await done;
+    expect(await p.vault.read("T/a.md")).toBe("NEU");
+    expect(p.lastRuns.team!.undoable).toBe(true);
+    expect(messages()).toEqual([t("notice.undo.outdated")]);
+    expect(t("notice.undo.outdated")).not.toBe("notice.undo.outdated");
+  });
+
+  it("während des Zurückschreibens startet kein Lauf; ein API-Eintrag wartet und startet danach", async () => {
+    const p = await setup();
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const orig = p.vault.modify.bind(p.vault);
+    p.vault.modify = async (path: string, c: string) => { if (path === "T/a.md") await gate; await orig(path, c); };
+    const done = p.startUndo();
+    await confirm();
+    await vi.waitFor(() => expect(p.queue.isBusy()).toBe(true));
+    expect(p.queue.startNow({ crewId: "team", caller: "x", notes: [] })).toBeNull();
+    expect(p.queue.submit({ crewId: "team", caller: "api", notes: [] })).toMatchObject({ position: 1 });
+    expect(vi.mocked(executeRun)).not.toHaveBeenCalled();
+    open();
+    await done;
+    expect(await p.vault.read("T/a.md")).toBe("ALT");
+    await vi.waitFor(() => expect(vi.mocked(executeRun)).toHaveBeenCalledTimes(1));
+  });
+
+  it("scheitert das Zurückschreiben, ist die Schlange wieder frei", async () => {
+    const p = await setup();
+    p.vault.modify = () => Promise.reject(new Error("voll"));
+    const done = p.startUndo();
+    await confirm();
+    await done;
+    expect(p.queue.isBusy()).toBe(false);
+  });
+
+  it("das Abschließen nimmt nur dem eigenen Lauf die Rückgängig-Fähigkeit", async () => {
+    const p = await setup();
+    p.lastRuns = { team: { status: "ok", when: 2, runId: "r-neu", undoable: true } };
+    await p.performUndo(RUN, "team", { moves: [], restores: [], deletes: [], conflicts: [], skipped: [], unrestored: [], unrestoredWhy: {} });
+    expect(p.lastRuns.team!.undoable).toBe(true);
+  });
+});
+
+describe("VaultCrewsPlugin — Crew-Ordner mit Schrägstrich", () => {
+  type Tab = { setControlValue(key: string, value: unknown): void; getControlValue(key: string): unknown };
+
+  it.each([["_crews/"], ["/_crews"], [" /_crews// "]])("beim Laden wird %j zu _crews", async (stored) => {
+    const plugin = makePlugin();
+    plugin.loadData = () => Promise.resolve({ crewRoot: stored });
+    await plugin.loadSettings();
+    expect(plugin.settings.crewRoot).toBe("_crews");
+  });
+
+  it.each([["_crews/"], ["/_crews"]])("die Eingabe %j wird normalisiert gespeichert", async (typed) => {
+    const plugin = makePlugin();
+    await plugin.onload();
+    const saved: unknown[] = [];
+    plugin.saveData = (d: unknown) => { saved.push(d); return Promise.resolve(); };
+    const tab = (plugin as unknown as { settingTabs: Tab[] }).settingTabs[0]!;
+    tab.setControlValue("crewRoot", typed);
+    expect(plugin.settings.crewRoot).toBe("_crews");
+    expect(saved[0]).toMatchObject({ crewRoot: "_crews" });
+  });
+});
+
+describe("VaultCrewsPlugin — Entladen", () => {
+  it("ein spätes saveSettings hängt das Ordner-Ausblenden nicht wieder ein", async () => {
+    const app = makeFakeApp();
+    const plugin = new VaultCrewsPlugin(app as App, MANIFEST);
+    await plugin.onload();
+    const sheets = (app as unknown as { workspace: { rootSplit: { doc: { adoptedStyleSheets: FakeSheet[] } } } }).workspace.rootSplit.doc;
+    plugin.onunload();
+    await plugin.saveSettings();
+    expect(sheets.adoptedStyleSheets).toHaveLength(0);
+  });
+});
+
 // Plugin-API v1: ein Startweg für Seitenleiste, Befehl, Takt und API. Der Orchestrator ist auch hier gemockt; die Ports sind Fixtures.
 describe("VaultCrewsPlugin — Plugin-API und gemeinsamer Startweg", () => {
   const input = { id: "c", kind: "collector", collector: "input.notes" };
@@ -1119,6 +1254,25 @@ describe("VaultCrewsPlugin — Plugin-API und gemeinsamer Startweg", () => {
     expect(s.messages()).toEqual([t("notice.run.needsActiveNote", "Einordnen")]);
     expect(t("notice.run.needsActiveNote", "Einordnen")).toContain("Einordnen");
     expect(s.api.status().running).toBeNull();
+  });
+
+  it("api.run startet erst, wenn die Absturz-Erkennung durch ist", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const s = await setup({ beforeReady: (plugin) => { (plugin as unknown as { checkRecovery(): Promise<void> }).checkRecovery = () => gate; } });
+    const r = s.api.run("plain", { caller: "img" });
+    await vi.waitFor(() => { expect(s.api.list()).toHaveLength(3); });
+    await settle();
+    expect(s.runs).toHaveLength(0);
+    open();
+    await r;
+    await settle();
+    expect(s.runs).toHaveLength(1);
+  });
+
+  it("scheitert die Absturz-Erkennung, wartet api.run nicht für immer", async () => {
+    const s = await setup({ beforeReady: (plugin) => { (plugin as unknown as { checkRecovery(): Promise<void> }).checkRecovery = () => Promise.reject(new Error("x")); } });
+    expect(await s.api.run("plain", { caller: "img" })).toMatchObject({ position: 0 });
   });
 
   it("bei laufendem Lauf: Seitenleiste zeigt die Notice, der Takt fällt aus, nur die API reiht ein", async () => {

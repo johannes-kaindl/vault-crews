@@ -2173,3 +2173,91 @@ describe('executeRun — übergebene Notizen (input.notes)', () => {
     expect(r.runMd).toContain('Collector fand 0 passende Notizen in 10_Aufgaben/weg.md');
   });
 });
+
+describe('executeRun — ein Wurf mitten im Lauf lässt keine Sperre zurück', () => {
+  const LOCK = '_crews/runs/run-lock.json';
+  const lockOf = async (h: Harness): Promise<{ active: boolean; runId?: string }> => JSON.parse(await h.vault.read(LOCK)) as { active: boolean; runId?: string };
+  /** Der n-te Schreibzugriff auf eine Datei dieses Namens wirft. */
+  function failWrite(h: Harness, suffix: string, nth: number, message = 'Platte voll'): void {
+    let n = 0;
+    for (const method of ['create', 'modify'] as const) {
+      const orig = h.vault[method].bind(h.vault);
+      h.vault[method] = async (p: string, c: string) => { if (p.endsWith(suffix) && ++n === nth) throw new Error(message); await orig(p, c); };
+    }
+  }
+
+  it.each([[1, 'beim Öffnen des Laufs'], [2, 'nach dem ersten Task'], [5, 'beim Abschluss']])(
+    'persist() wirft beim %i. state.json (%s) → failed/io, Sperre frei, genau ein runFinished, der nächste Lauf startet',
+    async (nth) => {
+      const h = await harness({ llm: new ScriptLlmClient([{ content: TRIAGE_OK }, { content: TRIAGE_OK }]) });
+      failWrite(h, 'state.json', nth);
+      const result = await executeRun(h.teamPath, h.deps);
+
+      expect(result).toMatchObject({ status: 'failed', errorKind: 'io' });
+      expect((await lockOf(h)).active).toBe(false);
+      expect(h.reporter.events.filter((e) => e.type === 'runFinished')).toHaveLength(1);
+      expect(await h.vault.read(`_crews/runs/${result.runId}/state.json`)).toContain('"status": "failed"');
+      expect((await executeRun(h.teamPath, h.deps)).status).not.toBe('refused');
+    },
+  );
+
+  it('wirft der Reporter bei taskStarted, endet der Lauf als failed mit freier Sperre', async () => {
+    const h = await harness();
+    const emit = h.reporter.emit.bind(h.reporter);
+    h.deps.reporter = { emit: (e) => { emit(e); if (e.type === 'taskStarted') throw new Error('Anzeige kaputt'); } };
+    const result = await executeRun(h.teamPath, h.deps);
+    expect(result).toMatchObject({ status: 'failed', errorKind: 'io' });
+    expect((await lockOf(h)).active).toBe(false);
+  });
+
+  it('wirft der Reporter bei runFinished, behält der Lauf sein Ergebnis und meldet es nicht ein zweites Mal', async () => {
+    const h = await harness();
+    const emit = h.reporter.emit.bind(h.reporter);
+    h.deps.reporter = { emit: (e) => { emit(e); if (e.type === 'runFinished') throw new Error('Anzeige kaputt'); } };
+    const result = await executeRun(h.teamPath, h.deps);
+    expect(result.status).toBe('ok');
+    expect(h.reporter.events.filter((e) => e.type === 'runFinished')).toHaveLength(1);
+  });
+
+  it('nach geschriebenen Notizen: der Snapshot wird abgeschlossen, der Lauf bleibt rückgängig-fähig', async () => {
+    const h = await harness();
+    const emit = h.reporter.emit.bind(h.reporter);
+    h.deps.reporter = { emit: (e) => { emit(e); if (e.type === 'taskFinished' && e.taskId === 'apply') throw new Error('Anzeige kaputt'); } };
+    const result = await executeRun(h.teamPath, h.deps);
+    expect(result).toMatchObject({ status: 'failed', undoable: true, writes: 1 });
+    const manifest = await h.snapshot.load(result.runId);
+    expect(manifest?.entries[0]?.postHash).toBe(fnv1a(await h.vault.read('10_Aufgaben/a.md')));
+  });
+
+  it('gibt nie eine fremde Sperre frei', async () => {
+    const h = await harness();
+    const foreign = JSON.stringify({ active: true, runId: 'fremd', startedAt: START_MS });
+    const emit = h.reporter.emit.bind(h.reporter);
+    let taken = false;
+    h.deps.reporter = { emit: (e) => { emit(e); if (e.type === 'taskStarted' && !taken) { taken = true; void h.vault.modify(LOCK, foreign); throw new Error('x'); } } };
+    await executeRun(h.teamPath, h.deps);
+    expect(await h.vault.read(LOCK)).toBe(foreign);
+  });
+
+  it('auch der reguläre Abschluss gibt eine inzwischen fremde Sperre nicht frei', async () => {
+    const h = await harness();
+    const foreign = JSON.stringify({ active: true, runId: 'fremd', startedAt: START_MS });
+    const emit = h.reporter.emit.bind(h.reporter);
+    h.deps.reporter = { emit: (e) => { emit(e); if (e.type === 'runStarted') void h.vault.modify(LOCK, foreign); } };
+    await executeRun(h.teamPath, h.deps);
+    expect(await h.vault.read(LOCK)).toBe(foreign);
+  });
+
+  it('der Fehlerweg schreibt nur Geschwärztes: ein Schlüssel in der Meldung des Wurfs steht nicht im Vault', async () => {
+    const key = 'sk-geheim-1234567890';
+    const h = await harness({ settings: { endpoints: [{ url: 'http://localhost:1234', model: 'test-model', apiKey: key }] } });
+    failWrite(h, 'state.json', 2, `401 ${key}`);
+    const result = await executeRun(h.teamPath, h.deps);
+    expect(result.status).toBe('failed');
+    for (const name of ['run.md', 'state.json']) {
+      const text = await h.vault.read(`_crews/runs/${result.runId}/${name}`);
+      expect(text).toContain('401');
+      expect(text).not.toContain(key);
+    }
+  });
+});

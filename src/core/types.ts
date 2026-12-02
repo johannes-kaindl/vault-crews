@@ -141,7 +141,9 @@ export type ErrorKind =
 	| 'invalid_output' | 'output_truncated' | 'context_overflow' | 'crew_invalid'
 	| 'write_limit' | 'consistency' | 'aborted' | 'io'
 	/** Preflight: die Crew darf `note.move`, aber Obsidian zieht Links beim Verschieben nicht nach (Einstellung aus, sonst fragt Obsidian im Lauf per Dialog). */
-	| 'links_not_followed';
+	| 'links_not_followed'
+	/** Preflight: ein über `run_crew` bestätigter Lauf könnte inzwischen Pfade berühren, die nicht in der Vorschau standen. */
+	| 'scope_changed';
 
 /** Ergebnis einer Notiz in einem `per_note`-Schritt (`TaskRecord.notes`). */
 export interface NoteRecord {

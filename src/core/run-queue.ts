@@ -4,7 +4,11 @@
 import { CREWS_QUEUE_LIMIT, type CrewRunProgress, type CrewRunSummary, type CrewRunTicket, type CrewsApiError } from '../vendor/kit/vault-crews-source';
 
 /** Was ein Lauf braucht: die Crew, wer ihn startet, die übergebenen Notizpfade (leer ohne Übergabe). */
-export interface RunRequest { crewId: string; caller: string; notes: string[] }
+export interface RunRequest {
+	crewId: string; caller: string; notes: string[];
+	/** Nur `run_crew`: die bestätigten Pfade der Vorschau; der Lauf startet nicht, wenn die dann gelesene Crew mehr berühren kann. */
+	confirmed?: string[];
+}
 export interface RunJob extends RunRequest { ticket: string }
 /** Das Ergebnis eines gelaufenen Eintrags, ohne die Angaben, die die Schlange selbst führt. */
 export type JobOutcome = Pick<CrewRunSummary, 'runId' | 'status' | 'writes' | 'planned' | 'errorKind' | 'durationS'>;
@@ -30,10 +34,13 @@ const UNKNOWN_TICKET: CrewsApiError = { error: 'unknown-ticket', message: 'Unkno
 
 interface Entry { job: RunJob; waiters: ((r: CrewRunSummary | CrewsApiError) => void)[] }
 interface Running { entry: Entry; controller: AbortController }
+type Ended = [Entry, CrewRunSummary];
 type Subscriber<T> = { cb: (value: T) => void };
 
 export class RunQueue {
 	private running: Running | null = null;
+	/** Belegung ohne Lauf (`hold`); das Objekt unterscheidet sie von einer späteren. */
+	private holder: object | null = null;
 	private readonly waiting: Entry[] = [];
 	private readonly done = new Map<string, CrewRunSummary>();
 	private finishedSubs: Subscriber<CrewRunSummary>[] = [];
@@ -49,7 +56,7 @@ export class RunQueue {
 
 	get unloaded(): boolean { return this.dead; }
 
-	isBusy(): boolean { return this.running !== null; }
+	isBusy(): boolean { return this.running !== null || this.holder !== null; }
 
 	status(): { running: { ticket: string; crewId: string } | null; queued: number } {
 		const job = this.running?.entry.job;
@@ -58,7 +65,7 @@ export class RunQueue {
 
 	/** Startet sofort oder gar nicht (`null`, wenn ein Lauf aktiv ist oder das Plugin entladen wurde). */
 	startNow(request: RunRequest): CrewRunTicket | null {
-		if (this.dead || this.running !== null || this.waiting.length > 0) return null;
+		if (this.dead || this.isBusy() || this.waiting.length > 0) return null;
 		const running = this.claim(this.entry(request));
 		this.drive(running);
 		return { ticket: running.entry.job.ticket, position: 0 };
@@ -80,6 +87,22 @@ export class RunQueue {
 		return { ticket: entry.job.ticket, position: this.waiting.length };
 	}
 
+	/** Belegt die Schlange für Arbeit, die kein Lauf ist (Rückgängig): bis zur Freigabe startet nichts, `submit` reiht ein. `null`, wenn ein Lauf
+	 *  oder eine Belegung aktiv ist. Die zurückgegebene Freigabe startet den nächsten wartenden Eintrag; ein zweiter Aufruf tut nichts. */
+	hold(): (() => void) | null {
+		if (this.dead || this.isBusy()) return null;
+		const holder = {};
+		this.holder = holder;
+		this.changed();
+		return () => {
+			if (this.dead || this.holder !== holder) return;
+			this.holder = null;
+			const next = this.waiting.shift();
+			if (next !== undefined) this.drive(this.claim(next));
+			else this.changed();
+		};
+	}
+
 	wait(ticket: string): Promise<CrewRunSummary | CrewsApiError> {
 		if (this.dead) return Promise.resolve({ ...UNLOADED });
 		const finished = this.done.get(ticket);
@@ -99,7 +122,7 @@ export class RunQueue {
 		const at = this.waiting.findIndex((e) => e.job.ticket === ticket);
 		if (at !== -1) {
 			const [entry] = this.waiting.splice(at, 1);
-			if (entry !== undefined) this.settle(entry, unstarted(entry.job, 'aborted', 'aborted'));
+			if (entry !== undefined) this.settle([[entry, unstarted(entry.job, 'aborted', 'aborted')]]);
 			this.changed();
 			return { aborted: true };
 		}
@@ -139,7 +162,8 @@ export class RunQueue {
 
 	private entry(request: RunRequest): Entry {
 		this.seq += 1;
-		return { job: { ticket: `${this.prefix}-${this.seq}`, crewId: request.crewId, caller: request.caller, notes: [...request.notes] }, waiters: [] };
+		const confirmed = request.confirmed === undefined ? {} : { confirmed: [...request.confirmed] };
+		return { job: { ticket: `${this.prefix}-${this.seq}`, crewId: request.crewId, caller: request.caller, notes: [...request.notes], ...confirmed }, waiters: [] };
 	}
 
 	private claim(entry: Entry): Running {
@@ -172,26 +196,29 @@ export class RunQueue {
 		// Der nächste Eintrag ist belegt, BEVOR Abonnenten gerufen werden: wer dort neu startet, reiht sich hinten ein.
 		const nextEntry = this.waiting.shift();
 		const next = nextEntry === undefined ? null : this.claim(nextEntry);
-		this.settle(running.entry, {
+		const ran: Ended = [running.entry, {
 			ticket: job.ticket, runId: outcome.runId, crewId: job.crewId, caller: job.caller, status: outcome.status,
 			writes: outcome.writes, planned: outcome.planned, errorKind: outcome.errorKind, durationS: outcome.durationS,
-		});
-		if (refusal !== null && closing.length > 0) {
-			for (const entry of closing) this.settle(entry, unstarted(entry.job, 'refused', refusal));
-			quietly(() => { this.deps.queueClosed(closing.length, refusal); });
-		}
+		}];
+		this.settle([ran, ...closing.map((entry): Ended => [entry, unstarted(entry.job, 'refused', refusal ?? 'io')])]);
+		if (refusal !== null && closing.length > 0) quietly(() => { this.deps.queueClosed(closing.length, refusal); });
 		if (next !== null && !this.dead) this.drive(next);
 		else this.changed();
 	}
 
-	private settle(entry: Entry, summary: CrewRunSummary): void {
-		this.done.set(summary.ticket, summary);
-		if (this.done.size > FINISHED_KEPT) {
-			const oldest = this.done.keys().next().value;
-			if (oldest !== undefined) this.done.delete(oldest);
+	/** Erst alle als beendet eintragen, dann zustellen: ein Abonnent des ersten darf nach jedem anderen fragen. */
+	private settle(ended: readonly Ended[]): void {
+		for (const [, summary] of ended) {
+			this.done.set(summary.ticket, summary);
+			if (this.done.size > FINISHED_KEPT) {
+				const oldest = this.done.keys().next().value;
+				if (oldest !== undefined) this.done.delete(oldest);
+			}
 		}
-		for (const resolve of entry.waiters.splice(0)) resolve({ ...summary });
-		deliver(this.finishedSubs, summary);
+		for (const [entry, summary] of ended) {
+			for (const resolve of entry.waiters.splice(0)) resolve({ ...summary });
+			deliver(this.finishedSubs, summary);
+		}
 	}
 
 	private changed(): void {
@@ -204,9 +231,10 @@ function unstarted(job: RunJob, status: 'aborted' | 'refused', errorKind: string
 	return { ticket: job.ticket, runId: null, crewId: job.crewId, caller: job.caller, status, writes: 0, planned: 0, errorKind, durationS: 0 };
 }
 
-/** Zwei Einträge sind derselbe, wenn Crew und Pfadmenge gleich sind; Reihenfolge und Aufrufer zählen nicht. */
+/** Zwei Einträge sind derselbe, wenn Crew, Pfadmenge und bestätigte Pfade gleich sind; Reihenfolge und Aufrufer zählen nicht. Ein bestätigter
+ *  Eintrag verschmilzt nie mit einem unbestätigten: dessen Lauf prüfte die Bestätigung nicht. */
 function requestKey(r: RunRequest): string {
-	return JSON.stringify([r.crewId, [...new Set(r.notes)].sort()]);
+	return JSON.stringify([r.crewId, [...new Set(r.notes)].sort(), r.confirmed === undefined ? null : [...r.confirmed].sort()]);
 }
 
 /** Jeder Abonnent bekommt eine eigene Kopie und läuft für sich: wirft einer, stört er weder den Lauf noch die anderen. */
