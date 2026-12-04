@@ -82,6 +82,55 @@ npm run build   # erzeugt main.js
 
 Eigene Teams und Agenten zu schreiben ist schlichtes Markdown im Vault — siehe [Eigene Crews schreiben](#eigene-crews-schreiben) unten.
 
+## Kommandozeile
+
+Das Plugin meldet Befehle an der Kommandozeile von Obsidian an (sie muss in den allgemeinen Einstellungen von Obsidian eingeschaltet sein; es gibt sie seit Obsidian 1.12.2). Sie laufen als `obsidian <Befehl>`, arbeiten gegen die laufende Desktop-App und antworten auf Englisch. Für Skripte `format=json` anhängen und in der Antwort `ok` lesen, ob der Aufruf gelang.
+
+Ein Plugin-Befehl in einem Vault, der nicht der Standard-Vault ist, wird nur mit `vault=<Name>` **an erster Stelle** erreicht; ohne antwortet das CLI `Error: Command … not found`. Der Exit-Code des CLI ist auch bei Fehlern 0, `obsidian-shell run` macht daraus 20.
+
+| Befehl | Parameter | Wirkung |
+|---|---|---|
+| `vault-crews:status` | | Nennt die Befehle, Schalter und Grenzen, die Zahl der Crews, den laufenden und den letzten Lauf. Keine Endpunkt-Adressen, keine Schlüssel |
+| `vault-crews:list-crews` | | Liest: die Crews mit Name, Beschreibung, ob die Crew-Datei gültig ist, ob sie Notizen annehmen und wohin sie schreiben dürfen |
+| `vault-crews:last-run` | | Liest: Crew, Status, Zeit, Zahl geschriebener Dateien, Fehlerklasse und Pfad des Lauf-Protokolls |
+| `vault-crews:undo` | `dry-run` | Nur Vorschau: was **Letzten Lauf rückgängig machen** zurückverschieben, wiederherstellen oder in den Papierkorb legen würde. Die App fragt vorher, deshalb schreibt die Kommandozeile das nie |
+| `vault-crews:abort` | `dry-run` | Bricht den laufenden Lauf ab, wie **Aktuellen Lauf abbrechen** |
+
+Die Kommandozeile startet keine Crews.
+
+```text
+$ obsidian vault-crews:list-crews
+2 crews in the crew folder _crews (1 with an error in the crew file).
+broken: invalid, the crew file has an error
+daily-briefing: writes to Daily/*.md
+Crew files directly in _crews that are not loaded (they belong into teams/ or agents/): 1
+
+$ obsidian vault-crews:last-run
+Last run: crew daily-briefing, ok, 3 files written, 2026-01-02T03:04:00.000Z.
+log: _crews/runs/2026-01-02-0304-demo/run.md
+It can be undone with "Undo last run" in Obsidian.
+```
+
+Die Vorschau des Rückgängig (Antworten auf die tragenden Felder gekürzt). Ohne `dry-run` antwortet derselbe Aufruf `needs-review` mit dem Plan und schreibt nichts:
+
+```text
+$ obsidian vault-crews:undo dry-run format=json
+{"ok":true,"effect":"none","dry_run":true,"planned":{"effect":"deleted","paths":["Done/moved.md","Inbox/moved.md","Inbox/changed.md","Inbox/made.md","_crews/runs/2026-01-02-0304-demo/run.md"]},"data":{"moves":[{"from":"Done/moved.md","to":"Inbox/moved.md"}],"restores":["Inbox/changed.md"],"deletes":["Inbox/made.md"], …}, …}
+
+$ obsidian vault-crews:undo format=json
+{"ok":false,"error":{"code":"needs-review","hint":"Apply it in the app. With dry-run the preview comes as an ordinary answer.", …}, …}
+```
+
+Einen Lauf abbrechen:
+
+```text
+$ obsidian vault-crews:abort format=json
+{"ok":true,"effect":"changed","paths":[],"state_only":true,"data":{"running":{"ticket":"crews-mx9abx5c-1","crew_id":"daily-briefing"},"queued":0, …}, …}
+```
+
+- **`abort` antwortet, bevor der Lauf zu Ende ist.** Der abgebrochene Lauf schreibt noch sein Protokoll unter `runs/` im Crew-Ordner, und ein wartender Lauf startet dann. Schon geschriebene Notizen bleiben, bis du sie in der App rückgängig machst. `vault-crews:status` zeigt unter `run_active`, ob ein Lauf aktiv ist.
+- **`undo` wird abgelehnt**, solange ein Lauf oder ein Rückgängig aktiv ist, und antwortet `unchanged`, wenn es nichts rückgängig zu machen gibt. Seit dem Lauf bearbeitete Notizen stehen unter `changed_since_run`, Einträge, die die App nicht wiederherstellen könnte, unter `cannot_restore`.
+
 ## Konfiguration
 
 **Einstellungen → Community-Plugins → Vault Crews**, in vier Gruppen:

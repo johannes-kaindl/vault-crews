@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- **Commands at Obsidian's command line.** `vault-crews:status`, `list-crews` and `last-run` read; `undo` shows what "Undo last run" would put back and never writes (undoing stays in the app, which asks first); `abort` cancels the run that is under way. The command line does not start crews. See "Command line" in the README.
+
 ## [0.33.0] — 2026-12-02
 
 ### Added
