@@ -53,6 +53,8 @@ import { runNoticeText } from "./obsidian/panel-view-model";
 import { managerErrorText, resolveLlmConnectionStrings } from "./vendor/kit-obsidian/llm-connection-strings";
 import { RecoveryModal, checkOrphanedRun } from "./obsidian/recovery";
 import { revealCrewFolder } from "./obsidian/reveal-crew-folder";
+import { crewsCliActions, crewsCliState, type CrewsCliHost } from "./obsidian/cli";
+import { registerCliActions } from "./vendor/kit-obsidian/cli-actions";
 import { confirmAction } from "./vendor/kit-obsidian/confirm";
 import { safeFileName } from "./vendor/kit-obsidian/safe-file-name";
 import { installExampleCrews } from "./obsidian/install-examples";
@@ -84,7 +86,7 @@ import { describeCrewModels } from "./core/model-resolution";
 import { dueTeams } from "./core/heartbeat";
 import { isPlainObject } from "./vendor/kit/settings_schema";
 import { buildDenylist, normalizeVaultPath } from "./core/paths";
-import { buildUndoPlan, type UndoPlan } from "./core/undo-plan";
+import { buildUndoPlan, type UndoPlan, type UndoPreparation } from "./core/undo-plan";
 import type { LlmClient, MetadataPort, RunEvent, RunReporter, SnapshotStore, VaultPort } from "./core/ports";
 import { realClock, type ClockPort } from "./vendor/kit/clock";
 import type { AgentDef, ErrorKind, LlmTaskDef, RunLimits, RunResult, RunStatus, TaskModel } from "./core/types";
@@ -213,6 +215,9 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
     this.addSettingTab(settingsTab);
     this.register(settingsTab.detachUpdateOnShow);
     this.registerStaticCommands();
+    // Die Befehle am Obsidian-CLI (`vault-crews:status` und die Aktionen aus `obsidian/cli.ts`); auf einer App ohne die API geschieht nichts.
+    const cli = this.cliHost();
+    registerCliActions(this, crewsCliActions(cli), { state: () => crewsCliState(cli) });
 
     // Team-Liste (dynamische Commands + Panel-Liste) und Crash-Recovery erst nach
     // onLayoutReady, wenn der metadataCache steht (im Test synchron ausgeführt).
@@ -681,6 +686,30 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
     });
   }
 
+  // ── Obsidian-CLI ───────────────────────────────────────────────────────────
+
+  private cliHost(): CrewsCliHost {
+    let listed = false;
+    void this.crewsListed.then(() => { listed = true; });
+    return {
+      settings: () => this.settings,
+      crewsListed: () => listed,
+      crewsReady: () => this.crewsListed,
+      listCrews: () => this.api?.list() ?? [],
+      strayCrewFiles: () => this.getStrayCrewCount(),
+      queueStatus: () => this.queue.status(),
+      lastRun: () => {
+        const recent = this.mostRecentRun();
+        const summary = this.getLastRunSummary();
+        return recent === null || summary === null ? null : { ...summary, crewId: recent.teamId };
+      },
+      fileExists: (path) => this.vault.exists(path),
+      errorText: (errorKind) => EN[`notice.errorKind.${errorKind}`] ?? errorKind,
+      prepareUndo: () => this.prepareUndo(),
+      abortRunning: () => this.queue.abortRunning(),
+    };
+  }
+
   /** Reporter-Senke: jedes Event an eine offene Panel-View spiegeln, die Statusbar
    *  aus den Task-Events treiben und beim Lauf-Ende genau EINE Notice zeigen +
    *  lastRuns persistieren. */
@@ -1000,22 +1029,14 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
     if (!opened.ok) new Notice(t("notice.run.noLastRun"));
   }
 
-  private async startUndo(): Promise<void> {
-    if (this.queue.isBusy()) {
-      new Notice(t("notice.run.inProgress"));
-      return;
-    }
+  /** Lesen und planen, ohne zu schreiben: der Dialog (`startUndo`) und die CLI-Vorschau (`vault-crews:undo`) bauen auf demselben Plan auf. */
+  private async prepareUndo(): Promise<UndoPreparation> {
+    if (this.queue.isBusy()) return { kind: "busy" };
     const recent = this.mostRecentRun();
-    if (recent === null || !recent.info.undoable) {
-      new Notice(t("notice.run.noLastRun"));
-      return;
-    }
+    if (recent === null || !recent.info.undoable) return { kind: "nothing" };
     const runId = recent.info.runId;
     const manifest = await this.snapshot.load(runId);
-    if (manifest === null || manifest.entries.length === 0) {
-      new Notice(t("notice.run.noLastRun"));
-      return;
-    }
+    if (manifest === null || manifest.entries.length === 0) return { kind: "nothing" };
 
     // Aktuelle Inhalte + Pre-Image-Blobs einsammeln, dann den reinen Planer entscheiden lassen.
     const currentContents: Record<string, string | null> = {};
@@ -1028,10 +1049,19 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       if (e.blob !== null) blobs[e.blob] = await this.snapshot.readBlob(runId, e.blob);
     }
     const plan = buildUndoPlan(manifest, currentContents, blobs);
-    const files = manifest.entries.map((e) => e.path);
+    return { kind: "ready", runId, teamId: recent.teamId, when: recent.info.when, files: manifest.entries.map((e) => e.path), plan };
+  }
+
+  private async startUndo(): Promise<void> {
+    const prepared = await this.prepareUndo();
+    if (prepared.kind !== "ready") {
+      new Notice(t(prepared.kind === "busy" ? "notice.run.inProgress" : "notice.run.noLastRun"));
+      return;
+    }
+    const { runId, teamId, when, files, plan } = prepared;
     const lines = [
-      `${t("undo.field.team")}: ${this.teamName(recent.teamId)}`,
-      `${t("undo.field.time")}: ${new Date(recent.info.when).toLocaleString()}`,
+      `${t("undo.field.team")}: ${this.teamName(teamId)}`,
+      `${t("undo.field.time")}: ${new Date(when).toLocaleString()}`,
       `${t("undo.field.files")}: ${files.length > 0 ? files.join(", ") : "—"}`,
       t("undo.warnDiscard"),
     ];
@@ -1049,7 +1079,7 @@ export default class VaultCrewsPlugin extends Plugin implements SettingsHost, Pa
       // bleibt der CTA, den er vor dem Kit-Andock hatte (statt des Kit-Defaults „destruktiv").
       warning: false,
     });
-    if (confirmed) await this.applyUndo(runId, recent.teamId, plan);
+    if (confirmed) await this.applyUndo(runId, teamId, plan);
   }
 
   /** Plan und Abbilder stammen aus der Zeit vor dem Dialog: läuft inzwischen etwas oder gibt es einen neueren Lauf, wird nichts

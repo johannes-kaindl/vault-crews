@@ -55,11 +55,18 @@
         "filename-policy",
         "num",
         "ensure-dir",
-        "is-record",
+        {
+          "name": "is-record",
+          "ref": "0.103.0"
+        },
         "regexp-escape",
         "jsonl",
         "fnv1a",
-        "debounce"
+        "debounce",
+        {
+          "name": "cli-contract",
+          "ref": "0.103.0"
+        }
       ]
     },
     {
@@ -144,7 +151,11 @@
         "open-note",
         "resolve-link",
         "plugin-language",
-        "watch-folder"
+        "watch-folder",
+        {
+          "name": "cli-actions",
+          "ref": "0.121.0"
+        }
       ],
       "rewrite": [
         [
@@ -176,7 +187,10 @@
       "modules": [
         "kit-css",
         "linear-probe",
-        "obsidian-mock",
+        {
+          "name": "obsidian-mock",
+          "ref": "0.121.0"
+        },
         "window-timers"
       ]
     },

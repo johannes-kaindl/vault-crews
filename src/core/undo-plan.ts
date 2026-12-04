@@ -15,6 +15,13 @@ export interface UndoPlan {
 	unrestoredWhy: Record<string, UnrestoredReason>; // Pfad aus `unrestored` → Grund (für den Dialog „Lauf verwerfen“)
 }
 
+/** Ergebnis der ersten Hälfte von „Letzten Lauf rückgängig machen“ (lesen und planen, nichts schreiben): Dialog und CLI-Vorschau bauen darauf auf.
+ *  `busy`: ein Lauf oder ein Rückgängig ist aktiv; `nothing`: kein rückgängig-fähiger Lauf mit Abbildern. */
+export type UndoPreparation =
+	| { kind: 'busy' }
+	| { kind: 'nothing' }
+	| { kind: 'ready'; runId: string; teamId: string; when: number; files: string[]; plan: UndoPlan };
+
 /** `gone`: an keinem der beiden Pfade liegt etwas. `changed`: die Notiz liegt nicht am neuen Pfad, der alte Pfad ist belegt
  *  (etwa von Hand zurückgeschoben und bearbeitet). `taken`: sie liegt noch am neuen Pfad, aber der alte Pfad ist belegt;
  *  nach dem Freiräumen des alten Pfads ist der Eintrag wiederherstellbar. */
