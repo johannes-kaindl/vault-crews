@@ -186,7 +186,7 @@ export async function restoreRunInteractive(app: App, o: RunRestoreInteractiveOp
     const only = picked.map((r) => r.path);
     const pathsOf = (entry: string): string[] => { const step = steps.get(entry); return step ? touched(step) : []; };
     const io = run.io ?? vaultRunIo(app);
-    const safety = await startRunSnapshot(app, { ...run, io, origin: `restore:${id}`, now, thin: false });
+    const safety = await startRunSnapshot(app, { ...run, io, origin: `restore:${id}`, now, thin: false, holdBareMoves: run.bareBinaryMoves === true });
     const bare = run.bareBinaryMoves === true ? await binaryMoves(app, steps, only) : new Map<string, { from: string; to: string }>();
     await safety.capture([...new Set(only.filter((e) => !bare.has(e)).flatMap(pathsOf))]);
     for (const move of bare.values()) await safety.captureMove(move.from, move.to);

@@ -72,8 +72,9 @@
 // verschiedene Bytes zu denselben Ersatzzeichen macht). `restoreRun` löscht sie (Papierkorb) nur, wenn ihre Bytes noch genau diese sind; `force` gibt sie nicht frei.
 // Ein älterer Manifest-Leser (code-kit `matchesStoredHash`) liest die Form nie als „unverändert“, sondern als `changed`.
 //
-// Mit `bareBinaryMoves` nimmt ein REINES Verschieben eine Binärdatei mit (Welle 42, vault-crews): Gesichert wird nur der Zug, zurückgeholt wird nur durch Umbenennen auf einen freien
-// Platz. Es wird kein Byte gelesen-und-neu-geschrieben und nichts überschrieben; ein Schritt, der zusätzlich schreibt oder löscht, bleibt gesperrt.
+// Mit `bareBinaryMoves` holt das Zurückholen einen REINEN Zug einer Binärdatei durch Umbenennen auf einen freien Platz zurück (Welle 42, Altläufe von vault-crews). Neu erfasst wird ein
+// solcher Zug nicht: `fileManager.renameFile` kann die Datei beim Verschieben neu schreiben (nachgezogener Link, gemessen an 1.15.1), ohne Vorab-Abbild wären die Bytes verloren.
+// Nur der Sicherungslauf davor hält den Zug fest (`holdBareMoves`).
 //
 // Grenzen: Gesichert und verglichen wird Text, Binärdateien nur als vom Lauf angelegte und rein verschobene (s. o.). Ein Rückholen ist selbst kein Lauf; wer es rückgängig machen will, startet davor einen eigenen Lauf über dieselben Pfade
 // (wie settings-assistant mit `origin: "restore:<id>"`).
@@ -119,10 +120,12 @@ export interface RunSnapshotOptions {
    */
   keep?: (runs: readonly RunInfo[]) => readonly string[];
   /**
-   * Ein reines Verschieben darf eine Datei mitnehmen, deren Bytes kein UTF-8 sind (vault-crews: `note.move` einer Latin-1-Notiz, auch im Altbestand): `captureMove` hält dann nur den Zug
-   * fest (kein Vorab-Abbild), und `restoreRun` schiebt sie per Umbenennen zurück. Nur Schritte, die ausschließlich verschieben; jeder Schritt, der schreibt oder löscht, bleibt gesperrt.
+   * Nur die Rückhol-Seite: `restoreRun` und der Dialog schieben einen REINEN Zug ohne Vorab-Abbild, dessen Datei kein UTF-8 ist, per Umbenennen zurück (Altläufe von vault-crews).
+   * Jeder Schritt, der schreibt oder löscht, bleibt gesperrt; `captureMove` wirft bei solchen Dateien weiter.
    */
   bareBinaryMoves?: boolean;
+  /** Nur für den Sicherungslauf vor einem Zurückholen (`run-restore-modal`): `captureMove` hält bei einer Nicht-UTF-8-Datei nur den Zug fest. Kein Schreibweg eines Plugins setzt das. */
+  holdBareMoves?: boolean;
 }
 
 export interface RunInfo {
@@ -398,6 +401,7 @@ export async function startRunSnapshot(
     manifest: () => manifest,
     secured: () => seen,
     capture: (paths) => serial(async () => {
+      if (paths.some((p) => manifest.entries.some((e) => e.path === p && e.existed && e.movedFrom !== undefined && e.saved === null))) throw new Error("only the move of this file is recorded; its content cannot be secured");
       const fresh = [...new Set(paths)].filter((p) => !known(p));
       if (fresh.length === 0) return;
       await securing(async () => {
@@ -413,7 +417,7 @@ export async function startRunSnapshot(
       if (!isSafeRunPath(to)) throw new Error(`not a safe path: ${JSON.stringify(to)}`);
       if (known(to)) throw new Error(`a run entry already sits at ${JSON.stringify(to)}; moving onto it is not recorded`);
       if (!isSafeRunPath(from)) throw new Error(`not a safe path: ${JSON.stringify(from)}`);
-      const bare = o.bareBinaryMoves === true && (await binaryHash(adapter, from)) !== null;
+      const bare = o.holdBareMoves === true && (await binaryHash(adapter, from)) !== null;
       const saved = known(from) || bare ? null : await save(from);
       await persist(recordRunMove(manifest, from, to, saved));
       note(to, null);

@@ -161,7 +161,15 @@ export class ObsidianMetadataPort implements MetadataPort {
     for (const f of this.app.vault.getMarkdownFiles()) {
       const cache = this.app.metadataCache.getFileCache(f);
       const own = new Set<string>();
-      for (const t of cache?.tags ?? []) own.add(t.tag.replace(/^#/, ""));
+      const inline = cache?.tags ?? [];
+      // Ein Tag, den nur ein offener Vorschlag einfügt, erweitert die Wertemenge nicht (sie geht ans Modell und begrenzt, was geschrieben werden darf).
+      const raw0 = inline.length > 0 ? await this.app.vault.cachedRead(f) : "";
+      const open = raw0.includes("{++") || raw0.includes("{~~");
+      for (const t of inline) {
+        const at = t.position;
+        if (open && at !== undefined && machineReadRange(raw0, at.start.offset, at.end.offset) !== raw0.slice(at.start.offset, at.end.offset)) continue;
+        own.add(t.tag.replace(/^#/, ""));
+      }
       const fmTags: unknown = cache?.frontmatter?.tags;
       const raw: unknown[] = Array.isArray(fmTags) ? fmTags : typeof fmTags === "string" ? fmTags.split(/[,\s]+/) : [];
       for (const t of raw) if (typeof t === "string" && t.replace(/^#/, "") !== "") own.add(t.replace(/^#/, ""));

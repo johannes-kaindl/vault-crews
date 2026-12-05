@@ -7,7 +7,7 @@ import { listRuns, pruneRuns, startRunSnapshot, type RunHandle, type RunInfo, ty
 import { DEFAULT_GFS_POLICY } from "../../../kit/rotation";
 import type { SnapshotStore } from "../core/ports";
 
-/** Wie die App ihre Läufe liest und zurückholt. `bareBinaryMoves`: `note.move` nimmt auch eine Notiz mit, die kein UTF-8 ist (so tat es die eigene Ablage). */
+/** Wie die App ihre Läufe liest und zurückholt. `bareBinaryMoves` wirkt nur beim Zurückholen (Altläufe unter `undo/` mit reinem Zug einer Nicht-UTF-8-Notiz); ein neues `note.move` einer solchen Notiz scheitert beim Sichern. */
 export const CREW_RUNS = { pluginId: "vault-crews", legacy: { format: "vault-crews", dir: "undo" }, bareBinaryMoves: true } as const satisfies RunSnapshotOptions;
 
 /** Der jüngste Lauf-Stand zur `runId` des Orchestrators; `null`, wenn es keinen (mehr) gibt. */
