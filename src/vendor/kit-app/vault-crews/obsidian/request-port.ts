@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/obsidian/request-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/obsidian/request-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { RequestPort } from "../core/ports";
 import type { EndpointConfig } from "../../../kit/endpoint_config";
 import { describeModel, type EndpointSourceResult } from "../../../kit/endpoint-source";

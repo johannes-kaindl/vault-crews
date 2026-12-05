@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //

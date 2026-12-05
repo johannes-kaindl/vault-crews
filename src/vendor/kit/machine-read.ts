@@ -1,28 +1,25 @@
-// vendored from obsidian-kit@0.130.0, src/pure/machine-read.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
-// Herkunft: obsidian-kit selbst (Welle 42, Opus-Review koda-agent B4). Gegenstück zum Schreibweg „In der Notiz prüfen“ (`obsidian/in-note-review`, code-kit `critic-proposal`).
-//
-// ## Wofür
-//
-// Ein nicht angenommener Vorschlag darf nichts steuern. Steht er als CriticMarkup in der Notiz, sieht der Mensch ihn als offene Änderung, ein Programm sähe ihn als Text. Wer eine Notiz
-// maschinell liest (Werkzeug eines Agenten, Kontext, Suche, Skill, Gedächtnis, Auftrag einer Crew), liest sie deshalb in abgelehnter Form: Einfügungen fehlen, Löschungen stehen noch da,
-// Ersetzungen zeigen den alten Text. Kommentare und Hervorhebungen bleiben stehen.
-//
-// **Nicht für Wege, die schreiben oder vergleichen** (Stand für die Prüfung, Anhängen, Überarbeiten mit `markRevision`): die brauchen den rohen Text. Wer das Ergebnis von hier zurückschreibt,
-// nimmt die offenen Vorschläge aus der Notiz.
-//
-// ## Regeln
-//
-// - Gelesen wird wie geschrieben: das Frontmatter nach `frontmatterEnd` bleibt unangetastet, der Rest ohne eigene Frontmatter-Regel (wie `markProposal`). Code bleibt Code.
-// - Ohne offene Änderung kommt der Text unverändert zurück (dieselbe Zeichenfolge).
-// - Ausschnitte (`machineReadRange`, `machineReadLines`) werden aus der ganzen Notiz gelesen: ein Ausschnitt kann eine Marke durchschneiden, auf dem Ausschnitt allein wäre sie nicht zu erkennen.
-//
-// Pure: kein I/O.
+// vendored from code-kit@0.109.0, src/ts/pure/machine-read.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+/** Read a note the way a machine reader must: with every open CriticMarkup change rejected.
+ *
+ *  An unaccepted proposal must not steer anything. Standing as CriticMarkup in a note, a human sees it as an open change, a program would read it as text. Whoever reads a
+ *  note by machine (an agent's tool, context, search, skill, memory, a crew's task) therefore reads it in rejected form: insertions are gone, deletions are still there,
+ *  substitutions show the old text. Comments and highlights stay.
+ *
+ *  **Not for paths that write or compare** (the state for a review, appending, revising with `markRevision`): they need the raw text. Writing the result of this module
+ *  back removes the open proposals from the note.
+ *
+ *  Rules: read as written (the front matter up to `frontmatterEnd` stays untouched, the rest without a front-matter rule of its own, like `markProposal`); code stays code.
+ *  Without an open change the text comes back unchanged (the same string). Ranges (`machineReadRange`, `machineReadLines`) are read from the whole note: a range can cut
+ *  through a mark, which on the range alone could not be recognised.
+ *
+ *  Origin: obsidian-kit `src/pure/machine-read.ts` (wave 42, Opus review of koda-agent B4), lifted here before its first tag because it imports nothing from Obsidian and
+ *  assumes no vault. Counterpart of the write path "review in the note" (obsidian-kit `in-note-review`, `critic-proposal`). First consumer: koda-agent. Pure: no I/O. */
 import { parseCritic, type CriticMark } from "./critic-markup";
 import { frontmatterEnd } from "./critic-review";
 
 interface Change { start: number; end: number; oldStart: number; oldEnd: number }
 
-/** Die offenen Änderungen als Stellen in der ganzen Notiz, aufsteigend und ohne Überlappung; `oldStart`/`oldEnd` ist der Text, der beim Ablehnen bleibt (leer bei einer Einfügung). */
+/** The open changes as spans of the whole note, ascending and without overlap; `oldStart`/`oldEnd` is the text that stays when the change is rejected (empty for an insertion). */
 function openChanges(note: string): Change[] {
   if (!note.includes("{")) return [];
   const head = frontmatterEnd(note);
@@ -47,21 +44,21 @@ function slice(note: string, changes: readonly Change[], from: number, to: numbe
   return out + note.slice(pos, Math.max(pos, to));
 }
 
-/** Der Ausschnitt `[from, to)` der Notiz (Zeichen-Offsets im rohen Text, geklemmt) in abgelehnter Form. */
+/** The range `[from, to)` of the note (character offsets into the raw text, clamped) in rejected form. */
 export function machineReadRange(note: string, from: number, to: number): string {
   const a = Math.max(0, Math.min(from, note.length));
   const b = Math.max(a, Math.min(to, note.length));
   return slice(note, openChanges(note), a, b);
 }
 
-/** Die ganze Notiz in abgelehnter Form. */
+/** The whole note in rejected form. */
 export function machineReadText(note: string): string {
   const changes = openChanges(note);
   return changes.length === 0 ? note : slice(note, changes, 0, note.length);
 }
 
-/** Die Zeilen `first` bis `last` (0-basiert, einschließlich, geklemmt) in abgelehnter Form, ohne Zeilenende. Die Zeilennummern bleiben die der rohen Notiz: eine Zeile, die ganz im Vorschlag
- *  liegt, ist leer. */
+/** Lines `first` to `last` (0-based, inclusive, clamped) in rejected form, without line endings. Line numbers stay those of the raw note: a line that lies wholly inside a proposal
+ *  is empty. */
 export function machineReadLines(note: string, first: number, last: number): string[] {
   const changes = openChanges(note);
   const out: string[] = [];

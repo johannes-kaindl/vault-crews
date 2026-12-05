@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "6d60a3e3"
+      "ref": "0.131.0"
     },
     "code-kit": {
-      "ref": "0.108.0"
+      "ref": "0.109.0"
     }
   },
   "targets": [
@@ -71,7 +71,8 @@
         "critic-review",
         "code-spans",
         "clip-context",
-        "text-anchor"
+        "text-anchor",
+        "machine-read"
       ]
     },
     {
@@ -92,7 +93,6 @@
         "vault-path",
         "vault-write-guard",
         "block-writer",
-        "machine-read",
         "link-retarget"
       ],
       "rewrite": [

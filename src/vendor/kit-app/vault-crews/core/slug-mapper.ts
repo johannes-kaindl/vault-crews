@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/slug-mapper.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/slug-mapper.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Slug-Mapping (Spec §2.5.3): Das Modell sieht und produziert NUR ASCII-Slugs;
  *  der Executor mappt byte-genau auf die Original-Werte zurück. Kein Tokenizer-Roulette
  *  mit Emojis, keine hartkodierten Wertemengen — Tabellen entstehen pro Lauf aus Ist-Werten. */

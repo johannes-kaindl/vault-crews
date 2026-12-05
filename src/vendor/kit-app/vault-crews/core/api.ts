@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Plugin-API v1: ein Objekt mit zwei Kit-Verträgen, `vault-crews-source` (Nachbar-Plugins: auflisten, starten, warten, abbrechen) und
  *  `tool-provider` (Koda: `list_crews`, `run_crew`). Dünner Adapter über der Lauf-Schlange: weder Plugin-Objekt noch Orchestrator gehen nach
  *  außen. Ein Aufrufer bestimmt, WANN eine Crew läuft und welche Notizen sie liest; was sie schreiben darf, kommt allein aus der Crew-Datei und

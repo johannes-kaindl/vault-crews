@@ -1,7 +1,7 @@
 {
   "source": "obsidian-kit",
-  "version": "0.130.0",
-  "sha": "6d60a3e",
+  "version": "0.131.0",
+  "sha": "69c04ad",
   "vendored": "kit-css.ts, linear-probe.ts, obsidian-mock.ts, window-timers.ts, filename-sanitizer-source.types.test.ts",
   "license": "AGPL-3.0-or-later"
 }

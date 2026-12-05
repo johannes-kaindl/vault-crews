@@ -12,19 +12,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - **Undo uses the shared restore dialog.** One row per file with what will happen; files changed since the run are listed but not selected. A run stays available after it was undone and ages out with the configured undo depth. New runs are stored under `snapshots/by-run/` in the plugin folder; runs made up to 0.34.0 stay under `undo/`, can still be undone and are never rewritten.
 - **Open suggestions are read as rejected.** Where a note carries unaccepted CriticMarkup changes, crews read the text as it would be without them, and a tag that only a suggestion adds does not widen the set of tags a crew may use. Frontmatter is read as written.
-- A `note.move` of a note that is not valid UTF-8 now fails instead of moving it without a saved copy (moving can rewrite links inside it).
-- The plugin's code now lives in the shared building blocks (obsidian-kit 0.128.0 app `vault-crews`, code-kit 0.106.1) and is copied into the plugin. No change in behaviour, commands, command line actions, plugin API or look.
+- A `note.move` of a note that is not valid UTF-8 now fails instead of moving it (see Fixed).
+- The plugin's code now lives in the shared building blocks (obsidian-kit 0.131.0 app `vault-crews`, code-kit 0.109.0) and is copied into the plugin. The move itself changed no behaviour; what changes in this release is listed here. Commands at the command line and the plugin API (version 1) answer as before.
 
 ### Fixed
 
-- **Undo no longer overwrites changes made while a crew was running.** If you or sync edit a note a run had already written, undo lists it as changed and leaves it unselected. A note you delete during the run is no longer recreated without asking.
-- **`note.append` and `section.replace` never write into an open suggestion.** A heading that exists only in an unaccepted CriticMarkup change counts as missing; if the insertion point or the crew block lies inside a change, highlight or comment, the action fails and the note stays untouched. A suggestion inside the crew block is no longer replaced away: `section.replace` fails until you accept or reject it.
-- **Undo works for a run that moved notes and also touched notes linking to them.** The links Obsidian rewrites while moving back no longer count as a change by someone else.
-- **Restoring a move of a note that is not valid UTF-8 keeps its bytes.** Moving it back into a folder of a different depth could rewrite it as UTF-8; the bytes are now put back, or the row reports the failure and names a copy kept in the run folder.
+- **Data loss, 0.2.0 to 0.34.0: undo overwrote changes made while a crew was running.** If you or sync edited a note a run had already written, undo counted that edit as the crew's own result and restored the old text without a warning. Such a note is now listed as changed and left unselected. A note you delete during the run is no longer recreated without asking.
+- **Data loss, 0.27.0 to 0.34.0: moving a note that is not valid UTF-8 (for example Latin-1) could destroy its non-ASCII characters.** Obsidian rewrites a relative link inside the note when it changes folder depth, reading the file as UTF-8, and a move saved no copy. Such a `note.move` now fails and the note stays where it is.
+- **Data loss, 0.27.0 to 0.34.0: undoing a move of such a note into a folder of a different depth could rewrite it as UTF-8.** This concerns runs made with those versions. The bytes are now put back, or the row reports the failure and names a copy kept in the run folder.
+- **Data loss, 0.1.0 to 0.34.0: `section.replace` replaced an open suggestion inside the crew block** without asking, so the suggestion and your decision on it were gone. The action now fails until you accept or reject it.
+- **`note.append` and `section.replace` never write into an open suggestion (`section.replace` affected 0.1.0 to 0.34.0, `note.append` 0.27.0 to 0.34.0).** Text written there disappeared when you rejected the suggestion. A heading that exists only in an unaccepted CriticMarkup change now counts as missing; if the insertion point or a border of the crew block lies inside a change, highlight or comment, the action fails and the note stays untouched.
 
 ### Known limits
 
 - Moving a note can damage a linking note that is not valid UTF-8: Obsidian rewrites it while updating the link, and the undo snapshot does not hold it. This also happens when you rename a file by hand.
+- Going back to 0.34.0 or older, runs made with this version cannot be undone there: older versions do not read `snapshots/by-run/`.
 
 ## [0.34.0] — 2026-12-05
 

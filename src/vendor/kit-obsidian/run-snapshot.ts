@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.130.0, src/obsidian/run-snapshot.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.131.0, src/obsidian/run-snapshot.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: obsidian-transmute `src/obsidian/snapshot-io.ts:21` (`writeSnapshot`, `finalizeSnapshot`, `restoreSnapshot`, `rotateSnapshots`; bestes Exemplar), settings-assistant
 // `src/obsidian/snapshots.ts:34` (`beginSnapshot` mit `existed`, `pruneSnapshots` mit `protect`, `freeDirName`), vault-crews `src/obsidian/snapshot-store.ts:19` (`capture` je Schreibvorgang,
 // `captureMove`, `finalize`, GFS mit `keepNewest`). Divergenz-Lauf 2026-11-25, Task „Schnappschuss je Lauf mit Manifest und Rückholen“, gebaut Welle 39 (kw39c). Der reine Teil (Format,
@@ -150,6 +150,9 @@ export interface RunHandle {
    * Ohne `left` werden die Dateien gelesen. Bytes, die kein UTF-8 sind, bekommen einen Hash über die Bytes (`sha256:…`), UTF-8-Bytes zählen als ihr Text.
    */
   finish(left?: ReadonlyMap<string, string | ArrayBuffer | null>): Promise<{ dropped: string[]; pruneError?: string }>;
+  /** Verwirft den Lauf samt Ordner: für einen Lauf, der nichts bewirkt hat (das Schreiben danach scheiterte). Ein solcher Lauf nähme sonst beim Ausdünnen einem echten den Platz.
+   *  Danach tut `finish` nichts. Wirft, wenn der Ordner nicht zu entfernen ist. */
+  discard(): Promise<void>;
   manifest(): RunManifest;
   /** Je Dateipfad, was dieser Lauf vor der ersten Änderung gesehen hat (`null`: dort war keine Datei). Für `restoreRun({ secured })`: nur über genau diesem Stand wird geschrieben. */
   secured(): ReadonlyMap<string, string | null>;
@@ -453,6 +456,11 @@ export async function startRunSnapshot(
       await persist(recordRunMove(manifest, from, to, saved));
       note(to, null);
     })),
+    discard: () => serial(async () => {
+      if (removed) return;
+      await adapter.rmdir(dir, true);
+      removed = true;
+    }),
     finish: (left) => serial(async () => {
       if (removed) return { dropped: [] };
       await persist(finished(left === undefined ? await diskState() : await leftState(left)));
