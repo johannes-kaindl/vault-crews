@@ -123,13 +123,16 @@ const P_SW_UNDO_ORDNER = "Schreiben — Rückgängig bei gelöschtem alten Ordne
 const P_SW_TITEL_PUNKT = "Schreiben — notes.create: Titel mit führendem Punkt und Sonderzeichen gehen durch die Namensrichtlinie, nichts bleibt unsichtbar liegen";
 const P_SW_TITEL_EMOJI = "Schreiben — notes.create: ein Titel nur aus Emoji wird abgelehnt (invalid_output), es entsteht keine Notiz";
 const P_SW_APPEND_HEADING = "Schreiben — text.append mit heading: der Text steht unter der Überschrift, Rückgängig stellt das Original her";
+const P_SW_MARKE = "Schreiben — text.append unter offener Änderungsmarke: Überschrift nur im Vorschlag oder Einfügestelle in einer Marke, die Notiz bleibt byte-gleich";
+const P_SW_FREMD = "Schreiben — fremde Änderung während des Laufs: im Rückgängig-Dialog ohne Haken, nach dem Zurückholen steht sie noch da";
+const P_SW_NACHZUG = "Schreiben — Verschieben nach dem Schreiben einer verlinkenden Notiz: beide Zeilen angehakt, Rückgängig stellt beide Originale her";
 const P_SW_PERNOTE_TAGS = "Schreiben — per_note mit values/add_to: bestehende Tags bleiben, die Tags stehen im MetadataCache";
 const P_SW_STATUS_AN = "Schreiben — Statusleiste an: der Lauf-Zähler erscheint während eines Laufs";
 const P_SW_STATUS_AUS = "Schreiben — Statusleiste aus: der Eintrag ist abgehängt und erscheint auch im Lauf nicht, an: wieder da";
 const P_SW_EINGANG = "Schreiben — Beispiel-Crew „Eingangsordner einsortieren“ mit acht Notizen und lokalem Modell";
 const P_SW_MESSUNG = "Schreiben — Messung: dieselbe Crew mehrfach auf acht Notizen mit bekanntem Soll-Ziel (Zahlen in docs/internal/decisions.md)";
 const P_SW_ENDE = "Schreiben — Abschnitt lief bis zum Ende";
-const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_ENDE] as const;
+const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_MARKE, P_SW_FREMD, P_SW_NACHZUG, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_ENDE] as const;
 
 // Plugin-API v1 (Welle 40): die Punkte stehen in `API_PUNKTE`, damit `--nur-api` sie als eigene Soll-Liste führen kann.
 const P_API_FLAECHE = "API — Fläche: genau die zehn Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
@@ -2834,19 +2837,21 @@ async function swLauf(cdp: Cdp, id: string, maxMs = 120_000, waehrend?: () => Pr
   return { info, state: gelesen.state ? JSON.parse(gelesen.state) : null, runMd: gelesen.runMd, dateien: gelesen.dateien, notice };
 }
 
-interface SwUndo { dialog: string; notice: string; undoable: boolean | null; geklickt: boolean }
+interface SwZeile { name: string; haken: boolean | null; desc: string }
+interface SwUndo { dialog: string; notice: string; undoable: boolean | null; geklickt: boolean; zeilen: SwZeile[] }
 
 /** Rückgängig über den echten Weg (Befehl, Bestätigungsdialog, Klick auf den Bestätigen-Knopf). */
 async function swRueckgaengig(cdp: Cdp, teamId: string): Promise<SwUndo> {
   await clearNotices(cdp);
   await cdp.evaluate(`${PLUGIN}.undoLastRun(); return true;`);
   const dialog = await pollUntil<string>(cdp, `return document.querySelector(".modal-container .modal-button-container") ? document.querySelector(".modal-container .modal")?.innerText ?? "" : null;`, 10_000, 250);
-  if (dialog === null) return { dialog: "", notice: await notices(cdp), undoable: null, geklickt: false };
+  if (dialog === null) return { dialog: "", notice: await notices(cdp), undoable: null, geklickt: false, zeilen: [] };
+  const zeilen = await cdp.evaluate<SwZeile[]>(`return [...document.querySelectorAll(".modal-container .modal .setting-item")].map((z) => { const t = z.querySelector(".checkbox-container"); return { name: z.querySelector(".setting-item-name")?.textContent ?? "", haken: t ? t.classList.contains("is-enabled") : null, desc: z.querySelector(".setting-item-description")?.textContent ?? "" }; });`);
   const geklickt = await cdp.evaluate<boolean>(`
     const b = [...document.querySelectorAll(".modal-container .modal-button-container button")].find((x) => /^(Restore \\d+ files?|\\d+ Dateien? zurückholen)$/.test(x.textContent.trim()));
     if (!b) return false; b.click(); return true;`);
   if (geklickt) await new Promise((r) => setTimeout(r, 2500));
-  return { dialog, notice: await notices(cdp), undoable: await cdp.evaluate<boolean | null>(`return ${PLUGIN}.lastRuns[${JSON.stringify(teamId)}]?.undoable ?? null;`), geklickt };
+  return { dialog, notice: await notices(cdp), undoable: await cdp.evaluate<boolean | null>(`return ${PLUGIN}.lastRuns[${JSON.stringify(teamId)}]?.undoable ?? null;`), geklickt, zeilen };
 }
 
 async function swSchliesseDialoge(cdp: Cdp): Promise<void> {
@@ -3077,6 +3082,92 @@ async function swAnhaengen(cdp: Cdp, stub: LlmStub): Promise<void> {
   record(P_SW_APPEND_HEADING, lauf.info !== null && unterLog && u.undoable === false && zurueck,
     `Status ${lauf.info?.status ?? "kein Ergebnis"} · Eintrag steht unter ## Log vor ## Ideen: ${String(unterLog)} · Rückgängig stellt das Original her: ${String(zurueck)} (Notice „${swKurz(u.notice, 60)}") · ${fehlt}`);
   stub.setzeAntwort(undefined);
+}
+
+/** Zwei Schreibschritte; der zweite Modellaufruf antwortet spät, damit sich dazwischen etwas an der ersten Notiz ändern lässt. */
+function swZweiSchritte(name: string, scope: string, quelle: string, erstes: string, zweites: string[]): string {
+  return swTeam({ name, scope: [scope], maxWrites: 4,
+    tasks: ["  - id: collect", "    kind: collector", "    collector: vault.read", "    params:", `      paths: [${quelle}]`,
+      "  - id: t1", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Ergänze eine Zeile.", "    output:", "      family: text.append", "    on_error: abort",
+      "  - id: a1", "    kind: actions", "    inputs: [t1]", "    allowed_actions: [note.append]", `    target: ${erstes}`,
+      ...zweites] });
+}
+
+/** c2) note.append schreibt nie in eine offene Marke (Opus B6). */
+async function swMarke(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const faelle = [
+    { id: "zz-sw-marke-ende", pfad: "SwMarke/a.md", text: "# J\n\n## Log\n- alt\n{--\n## Ideen\n--}\n- rest\n", erwartet: /offene/ },
+    { id: "zz-sw-marke-vorschlag", pfad: "SwMarke/b.md", text: "# J\n{++\n## Log\n- neu\n++}\n", erwartet: /nicht gefunden/ },
+  ];
+  await swSchreibe(cdp, Object.fromEntries(faelle.map((f) => [f.pfad, f.text])));
+  await swCacheBereit(cdp, faelle.map((f) => f.pfad));
+  stub.setzeAntwort(() => "- angehängt");
+  const bericht: string[] = []; let ok = true;
+  for (const f of faelle) {
+    const team = swTeam({ name: `ZZ ${f.id}`, scope: ["SwMarke/**/*.md"], maxWrites: 2,
+      tasks: ["  - id: collect", "    kind: collector", "    collector: vault.read", "    params:", `      paths: [${f.pfad}]`,
+        "  - id: txt", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Schreibe einen Logeintrag.", "    output:", "      family: text.append", "      heading: Log", "    on_error: abort",
+        "  - id: apply", "    kind: actions", "    inputs: [txt]", "    allowed_actions: [note.append]", `    target: ${f.pfad}`] });
+    const problem = await swCrew(cdp, f.id, team);
+    if (problem) { unmeasured(P_SW_MARKE, `Crew ungültig: ${problem}`); stub.setzeAntwort(undefined); return; }
+    const lauf = await swLauf(cdp, f.id, 60_000);
+    const aus = lauf.state?.tasks.flatMap((t) => t.outcomes ?? []) ?? [];
+    const gleich = (await swLies(cdp, f.pfad)) === f.text;
+    const gut = aus.length === 1 && aus[0]?.result === "failed" && f.erwartet.test(aus[0]?.reason ?? "") && gleich;
+    ok &&= gut;
+    bericht.push(`${f.pfad}: Status ${lauf.info?.status ?? "kein Ergebnis"}, ${aus.map((o) => `${o.result} (${swKurz(o.reason ?? "", 90)})`).join(";")}, byte-gleich ${String(gleich)}`);
+  }
+  stub.setzeAntwort(undefined);
+  record(P_SW_MARKE, ok, bericht.join(" · "));
+}
+
+/** c3) Was während des Laufs jemand anders an einer schon geschriebenen Notiz ändert, zählt nicht als Ergebnis des Laufs (Opus B4). */
+async function swFremd(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-sw-fremd";
+  await swSchreibe(cdp, { "SwFremd/a.md": "# A\n", "SwFremd/b.md": "# B\n" });
+  await swCacheBereit(cdp, ["SwFremd/a.md", "SwFremd/b.md"]);
+  let n = 0;
+  stub.setzeAntwort(() => (n++ === 0 ? "- vom Lauf" : { text: "## Z\n- zweiter Schritt", verzoegerungMs: 5000 }));
+  const problem = await swCrew(cdp, id, swZweiSchritte("ZZ SW Fremd", "SwFremd/**/*.md", "SwFremd/a.md", "SwFremd/a.md",
+    ["  - id: t2", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Fasse zusammen.", "    output:", "      family: section.write", "    on_error: abort",
+      "  - id: a2", "    kind: actions", "    inputs: [t2]", "    allowed_actions: [section.replace]", "    target: SwFremd/b.md"]));
+  if (problem) { unmeasured(P_SW_FREMD, `Crew ungültig: ${problem}`); stub.setzeAntwort(undefined); return; }
+  let waehrendLauf = false;
+  const lauf = await swLauf(cdp, id, 60_000, async () => {
+    const da = await pollUntil<boolean>(cdp, `const f = app.vault.getAbstractFileByPath("SwFremd/a.md"); return (await app.vault.read(f)).includes("vom Lauf") ? true : null;`, 20_000, 150);
+    if (!da) return;
+    waehrendLauf = await cdp.evaluate<boolean>(`const f = app.vault.getAbstractFileByPath("SwFremd/a.md"); await app.vault.modify(f, (await app.vault.read(f)) + "NUTZERZEILE\\n"); return ${PLUGIN}.queue.isBusy();`);
+  });
+  stub.setzeAntwort(undefined);
+  if (!lauf.info || !waehrendLauf) { unmeasured(P_SW_FREMD, `Änderung nicht während des Laufs möglich (Status ${lauf.info?.status ?? "kein Ergebnis"}, während ${String(waehrendLauf)})`); return; }
+  const u = await swRueckgaengig(cdp, id);
+  const a = (await swLies(cdp, "SwFremd/a.md")) ?? ""; const b = (await swLies(cdp, "SwFremd/b.md")) ?? "";
+  const za = u.zeilen.find((z) => z.name === "SwFremd/a.md"); const zb = u.zeilen.find((z) => z.name === "SwFremd/b.md");
+  record(P_SW_FREMD, lauf.info.status === "ok" && za?.haken === false && zb?.haken === true && a.includes("NUTZERZEILE") && a.includes("vom Lauf") && b === "# B\n",
+    `Status ${lauf.info.status} · Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)} (${z.desc})`).join("; ")} · a behält Nutzerzeile ${String(a.includes("NUTZERZEILE"))} · b wie vorher ${String(b === "# B\n")} · Notice „${swKurz(u.notice, 80)}"`);
+}
+
+/** c4) Gegenprobe zu c3 im echten Obsidian: den Verweis, den der eigene Zug nachzieht, hält das Rückgängig nicht für eine fremde Änderung. */
+async function swNachzug(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-sw-nachzug";
+  await swLoesche(cdp, ["SwNach"]);
+  await swSchreibe(cdp, { "SwNach/Inbox/a.md": "# Rechnung\n", "SwNach/index.md": "Liste:\n" });
+  await swOrdner(cdp, ["SwNach/Ziel"]);
+  await swCacheBereit(cdp, ["SwNach/Inbox/a.md", "SwNach/index.md"]);
+  let n = 0;
+  stub.setzeAntwort(() => (n++ === 0 ? "- [[SwNach/Inbox/a]]" : "```json\n{\"items\":[{\"path\":\"SwNach/Inbox/a.md\",\"to\":\"SwNach/Ziel\"}]}\n```"));
+  const problem = await swCrew(cdp, id, swZweiSchritte("ZZ SW Nachzug", "SwNach/**/*.md", "SwNach/Inbox/a.md", "SwNach/index.md",
+    ["  - id: t2", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Lege die Notiz ab.", "    output:", "      family: note.file", "      destinations:", "        - { folder: SwNach/Ziel }", "    on_error: abort",
+      "  - id: a2", "    kind: actions", "    inputs: [t2]", "    allowed_actions: [note.move]"]));
+  if (problem) { unmeasured(P_SW_NACHZUG, `Crew ungültig: ${problem}`); stub.setzeAntwort(undefined); return; }
+  const lauf = await swLauf(cdp, id, 60_000);
+  stub.setzeAntwort(undefined);
+  const nach = (await swLies(cdp, "SwNach/index.md")) ?? "";
+  if (!lauf.info || (await swLies(cdp, "SwNach/Ziel/a.md")) === null) { unmeasured(P_SW_NACHZUG, `nicht verschoben (Status ${lauf.info?.status ?? "kein Ergebnis"}, ${swKurz(JSON.stringify(lauf.state?.tasks.map((t) => t.outcomes) ?? []), 200)})`); return; }
+  const u = await swRueckgaengig(cdp, id);
+  const index = await swLies(cdp, "SwNach/index.md"); const zurueck = (await swLies(cdp, "SwNach/Inbox/a.md")) === "# Rechnung\n";
+  record(P_SW_NACHZUG, lauf.info.status === "ok" && !nach.includes("Inbox/a") && u.zeilen.length === 2 && u.zeilen.every((z) => z.haken === true) && index === "Liste:\n" && zurueck,
+    `Status ${lauf.info.status} · index nach dem Lauf „${swKurz(nach, 80)}" · Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)} (${z.desc})`).join("; ")} · index wie vorher ${String(index === "Liste:\n")} · a zurück ${String(zurueck)}`);
 }
 
 /** d) per_note mit values { tags: { from: tags } } und add_to: [tags]: bestehende Tags bleiben, die Tags stehen im MetadataCache. */
@@ -3373,6 +3464,9 @@ async function abschnittSchreiben(cdp: Cdp): Promise<void> {
     stub.setzeAntwort(undefined);
     await einProbe(P_SW_TITEL_PUNKT, () => swTitel(cdp, stub));
     await einProbe(P_SW_APPEND_HEADING, () => swAnhaengen(cdp, stub));
+    await einProbe(P_SW_MARKE, () => swMarke(cdp, stub));
+    await einProbe(P_SW_FREMD, () => swFremd(cdp, stub));
+    await einProbe(P_SW_NACHZUG, () => swNachzug(cdp, stub));
     await einProbe(P_SW_PERNOTE_TAGS, () => swTags(cdp, stub));
     await einProbe(P_SW_STATUS_AN, () => swStatusleiste(cdp, stub));
     // Punkte, die nur zusammen mit ihrem Partner gemessen werden, aber ausfielen: nichts gemessen statt stiller Lücke

@@ -17,6 +17,7 @@ import { fnv1a } from './collectors';
 import { isAlwaysOnThinker } from './model-info';
 import { resolveTaskModel } from './model-resolution';
 import { buildCrewParams } from './crew-request';
+import { escapeRegExp } from '../../../kit/regexp-escape';
 import { redactKeysInValue } from '../../../kit/redact';
 import { errorMessage as errMsg } from '../../../kit/error-message';
 import { gzipText } from '../../../kit/gzip-text';
@@ -120,6 +121,14 @@ interface CallLogContext { kontext: string; versuch: { n: number }; }
 interface CallFailure { ok: false; kind: ErrorKind; message: string; aborted: boolean; promptHash: string | null; }
 type CallResult = { ok: true; value: ValidatedOutput; promptHash: string | null } | CallFailure;
 
+/** Verweist `text` auf die Notiz unter `path` (Wikilink `[[…name]]` oder Markdown-Link `](…name.md)`; `%20` für Leerzeichen, Groß/klein und Unicode-Form egal)? */
+function linksToNote(text: string, path: string): boolean {
+	const plain = (s: string): string => s.replace(/%20/g, ' ').normalize('NFC').toLowerCase();
+	const name = escapeRegExp(plain(path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '')));
+	// Die Pfadklasse schließt Klammern `[` `]` aus: so endet jede Suche am nächsten Linkanfang und bleibt linear.
+	return new RegExp(`(\\[\\[|\\]\\(<?)([^\\[\\]\\n]*/)?${name}(\\.md)?([\\]|#^)>]| ["'])`).test(plain(text));
+}
+
 export function executeRun(teamPath: string, deps: RunDeps): Promise<RunResult> {
 	return new RunFsm(teamPath, deps).run();
 }
@@ -139,6 +148,11 @@ class RunFsm {
 	private readonly artifacts = new Map<string, Artifact>();
 	/** Pfad → fnv1a des Stands, den dieser Lauf zuletzt selbst geschrieben hat (Stale-Schutz späterer Schritte). */
 	private readonly ownHashes = new Map<string, string>();
+	/** Je geschriebenem Pfad der Text, den der Lauf selbst hinterlassen hat. Er wird beim Schreiben festgehalten, nicht am Laufende von der Platte gelesen: sonst zählte, was Nutzer oder Sync
+	 *  während des Laufs ändern, als Ergebnis des Laufs, und das Rückgängig überschriebe es mit Haken. */
+	private readonly runTexts = new Map<string, string>();
+	/** Pfade, in die während des Laufs jemand anderes geschrieben hat. Ihr Stand in `runTexts` bleibt der davor, auch wenn der Lauf sie danach noch einmal schreibt (beim Rückgängig: geändert). */
+	private readonly foreign = new Set<string>();
 	/** Collector-Task-Id → Quelle, fuer Collectors, die 0 Notizen fanden. */
 	private readonly emptyCollectors = new Map<string, string>();
 	private readonly agents = new Map<string, AgentDef>();
@@ -705,13 +719,18 @@ class RunFsm {
 			// Copy-on-Write: Pre-Image sichern, BEVOR der Executor schreibt (first-write-wins
 			// macht der Store). Ein Throw hier → Aktion failed, nie Write ohne Sicherheitsnetz.
 			preWrite: async (path) => {
+				await this.noticeForeign(path);
 				await this.deps.snapshot.capture(this.state.runId, this.state.teamId, this.state.startedAt, path);
 			},
+			postWrite: (path, text) => this.keepRunText(path, text),
 			// Verschiebung: den Zug write-ahead erfassen, BEVOR rename läuft (Throw → Aktion failed, Notiz bleibt). Ein früher gesicherter
 			// Vorab-Inhalt der Quelle wandert mit auf den neuen Pfad; finalize trägt den Hash am neuen Pfad aus dem Schreibregister nach.
 			preMove: async (from, to) => {
+				// Obsidian zieht beim Zug Verweise in anderen Notizen nach: vorher bei allen geschriebenen prüfen, damit `postMove` nur den eigenen Zug als Laufstand übernimmt.
+				for (const path of this.runTexts.keys()) await this.noticeForeign(path);
 				await this.deps.snapshot.captureMove(this.state.runId, this.state.teamId, this.state.startedAt, from, to);
 			},
+			postMove: (from, to) => this.keepAfterMove(from, to),
 		};
 		const { outcomes, writes, moves, taskFailed } = await executeActions(actions, ctx, this.deps.vault);
 		rec.outcomes = outcomes;
@@ -723,14 +742,6 @@ class RunFsm {
 			const at = this.state.writeRegister.indexOf(m.from);
 			if (at !== -1) this.state.writeRegister[at] = m.to;
 			if (!this.state.writeRegister.includes(m.to)) this.state.writeRegister.push(m.to);
-			this.ownHashes.delete(m.from);
-		}
-		// Eigener Schreibstand: ein späterer Schritt darf auf diese Notizen schreiben, ohne am eigenen Stand als stale zu scheitern.
-		for (const w of writes) {
-			try { this.ownHashes.set(w, fnv1a(await this.deps.vault.read(w))); } catch { this.ownHashes.delete(w); /* seither entfernt */ }
-		}
-		for (const m of moves) {
-			try { this.ownHashes.set(m.to, fnv1a(await this.deps.vault.read(m.to))); } catch { this.ownHashes.delete(m.to); }
 		}
 
 		if (taskFailed) {
@@ -738,6 +749,51 @@ class RunFsm {
 			return this.failTask(task.id, rec, kind, `Aktions-Task fehlgeschlagen (${kind})`);
 		}
 		return 'ok';
+	}
+
+	/** Liegt unter `path` nicht mehr, was der Lauf dort hinterlassen hat (oder ist es nicht lesbar), war jemand anderes dran. */
+	private async noticeForeign(path: string): Promise<void> {
+		const own = this.runTexts.get(path);
+		if (own === undefined || this.foreign.has(path)) return;
+		let now: string | null = null;
+		try { now = await this.deps.vault.read(path); } catch { /* weg oder nicht lesbar */ }
+		if (now !== own) this.foreign.add(path);
+	}
+
+	/** Hält fest, was der Lauf eben geschrieben hat. `ownHashes` ist der eigene Schreibstand: ein späterer Schritt darf auf die Notiz schreiben, ohne daran als stale zu scheitern. */
+	private async keepRunText(path: string, written: string | null): Promise<void> {
+		let text = written;
+		if (text === null) try { text = await this.deps.vault.read(path); } catch { /* seither entfernt */ }
+		if (text === null) {
+			// Unbekannt: nichts behaupten. Beim Rückgängig gilt dann der Vorabstand, jede Abweichung davon als Änderung.
+			this.ownHashes.delete(path);
+			if (!this.foreign.has(path)) this.runTexts.delete(path);
+			this.foreign.add(path);
+			return;
+		}
+		this.ownHashes.set(path, fnv1a(text));
+		if (!this.foreign.has(path)) this.runTexts.set(path, text);
+	}
+
+	private async keepAfterMove(from: string, to: string): Promise<void> {
+		const own = this.runTexts.get(from);
+		const wasForeign = this.foreign.delete(from);
+		this.runTexts.delete(from);
+		this.ownHashes.delete(from);
+		if (wasForeign) {
+			this.foreign.add(to);
+			if (own !== undefined) this.runTexts.set(to, own);
+		} else {
+			this.foreign.delete(to);
+			await this.keepRunText(to, null);
+		}
+		// Verweise, die der Zug in schon geschriebenen Notizen nachgezogen hat, gehören zum Stand des Laufs. Nur eine Notiz mit Verweis auf die verschobene kann der Zug umgeschrieben
+		// haben; jede andere Abweichung ist fremd. Im Zweifel fremd (beim Rückgängig: geändert ohne Haken).
+		for (const [path, before] of [...this.runTexts]) {
+			if (path === to || this.foreign.has(path)) continue;
+			if (linksToNote(before, from)) await this.keepRunText(path, null);
+			else await this.noticeForeign(path);
+		}
 	}
 
 	// ── COMMITTING ─────────────────────────────────────────────────────────────
@@ -759,13 +815,15 @@ class RunFsm {
 		}
 	}
 
-	/** Was der Lauf je geschriebenem Pfad hinterlassen hat, für die Erkennung späterer Änderungen beim Rückgängig. Ein seither entfernter Pfad ist `null`; ein nicht lesbarer bleibt ungenannt (gilt als unverändert, eine Abweichung also als Änderung). */
+	/** Was der Lauf je geschriebenem Pfad hinterlassen hat (`runTexts`), für die Erkennung späterer Änderungen beim Rückgängig. Ein Pfad ohne festgehaltenen Stand bleibt ungenannt (gilt als
+	 *  unverändert gegenüber dem Vorabstand, eine Abweichung also als Änderung). */
 	private async sealSnapshot(): Promise<void> {
 		const written = this.uniqueWrites();
 		if (written.length === 0) return;
 		const left = new Map<string, string | null>();
 		for (const p of written) {
-			try { left.set(p, (await this.deps.vault.exists(p)) ? await this.deps.vault.read(p) : null); } catch { /* nicht lesbar */ }
+			const text = this.runTexts.get(p);
+			if (text !== undefined) left.set(p, text);
 		}
 		await this.deps.snapshot.finalize(this.state.runId, left, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
 	}

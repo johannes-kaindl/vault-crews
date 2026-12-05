@@ -11,6 +11,9 @@ import { globMatch, isDenied, normalizeVaultPath } from './paths';
 import { fnv1a } from './collectors';
 import { foldCase } from '../../../kit/fold-case';
 import { errorMessage } from '../../../kit/error-message';
+import { machineReadLines } from '../../../kit/machine-read';
+import { parseCritic } from '../../../kit/critic-markup';
+import { frontmatterEnd } from '../../../kit/critic-review';
 
 export interface ExecutorContext {
 	team: TeamDef;
@@ -32,6 +35,11 @@ export interface ExecutorContext {
 	/** Wie `preWrite`, aber für `note.move`: vor dem Verschieben mit altem und neuem Pfad aufgerufen (`preWrite` läuft für eine Verschiebung nicht).
 	 *  Ein Throw heißt: die Aktion ist `failed`, die Notiz bleibt liegen. Optional: Tests/Läufe ohne Undo lassen ihn weg. */
 	preMove?: (from: string, to: string) => Promise<void>;
+	/** Direkt nach einem gelungenen Schreiben: `text` ist genau das, was die Aktion geschrieben hat; `null`, wenn Obsidian den Inhalt bildet (`frontmatter.patch`) und er von der Platte zu
+	 *  lesen ist. Darf nicht werfen (die Aktion ist angewandt). */
+	postWrite?: (path: string, text: string | null) => Promise<void>;
+	/** Direkt nach einer gelungenen Verschiebung; Obsidian kann dabei Verweise in der Notiz selbst und in anderen Notizen nachgezogen haben. Darf nicht werfen. */
+	postMove?: (from: string, to: string) => Promise<void>;
 	/** Bringt den Dateinamen (das letzte Segment, kein Pfad) einer vom Modell vorgeschlagenen neuen Notiz in die Namensrichtlinie des Vaults
 	 *  (main.ts: `safeFileName` des Kits, erst die API des Plugins `filename-sanitizer`, sonst die Kit-Regeln). Läuft VOR Denylist und
 	 *  write_scope, die also den bereinigten Pfad sehen. Optional: Tests und Umgebungen ohne Verdrahtung lassen ihn weg. Nur `note.create`
@@ -66,6 +74,24 @@ function outcomeOf(
 	action: Action, result: 'rejected' | 'stale' | 'failed', reason: string, code?: ActionOutcome['code'],
 ): ActionOutcome {
 	return code === undefined ? { action, result, reason } : { action, result, reason, code };
+}
+
+/** Die Schreibstelle liegt in einer CriticMarkup-Marke: mit der Entscheidung über den Vorschlag ginge der Text der Crew (oder der Vorschlag) verloren. */
+class OpenMarkError extends Error {
+	constructor() { super('offene Änderung oder Kommentar an der Schreibstelle — zuerst entscheiden'); }
+}
+
+/** Wirft, wenn eine Marke (auch Kommentar und Hervorhebung) eine der Stellen `points` in `text` umschließt. Gelesen wie `machineReadText`: das Frontmatter zählt nicht. */
+function assertOutsideMarks(text: string, points: readonly number[]): void {
+	const head = frontmatterEnd(text);
+	for (const m of parseCritic(text.slice(head), { skipFrontmatter: false }).marks) {
+		if (points.some((p) => head + m.start < p && head + m.end > p)) throw new OpenMarkError();
+	}
+}
+
+/** Die Zeilen in abgelehnter Form (offene Vorschläge steuern nicht, wo die Crew schreibt). */
+function readableLines(text: string): string[] {
+	return machineReadLines(text, 0, text.split('\n').length - 1);
 }
 
 function findHeadingLine(lines: string[], heading: string): number {
@@ -223,12 +249,15 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 			v.outcome = outcomeOf(action, 'rejected', `content überschreitet maxNoteBytes (${ctx.limits.maxNoteBytes})`);
 			return v;
 		}
-		if (action.heading !== null) {
-			const current = await vault.read(v.path);
-			if (findHeadingLine(current.split('\n'), action.heading) === -1) {
-				v.outcome = outcomeOf(action, 'failed', `Heading '${action.heading}' nicht gefunden in ${v.path}`);
-				return v;
-			}
+		const current = await vault.read(v.path);
+		if (action.heading !== null && findHeadingLine(readableLines(current), action.heading) === -1) {
+			v.outcome = outcomeOf(action, 'failed', `Heading '${action.heading}' nicht gefunden in ${v.path}`);
+			return v;
+		}
+		const blocked = openMarkReason(() => appendContent(current, action.heading, action.content), v.path);
+		if (blocked !== null) {
+			v.outcome = outcomeOf(action, 'failed', blocked);
+			return v;
 		}
 	} else {
 		// section.replace
@@ -244,6 +273,14 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		if (byteLength(action.content) > ctx.limits.maxNoteBytes) {
 			v.outcome = outcomeOf(action, 'rejected', `content überschreitet maxNoteBytes (${ctx.limits.maxNoteBytes})`);
 			return v;
+		}
+		if (await vault.exists(v.path)) {
+			const current = await vault.read(v.path);
+			const blocked = openMarkReason(() => replaceSection(current, ctx.team.id, action.content), v.path);
+			if (blocked !== null) {
+				v.outcome = outcomeOf(action, 'failed', blocked);
+				return v;
+			}
 		}
 	}
 	// 5. Stale-Guard: nur wo die Datei im Quellmaterial liegt; note.create ausgenommen
@@ -268,24 +305,39 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 	return v;
 }
 
+/** Probe vor dem Sichern: der Grund, wenn die Schreibstelle in einer Marke läge. Andere Fehler (beschädigte Crew-Marker) meldet erst das Anwenden. */
+function openMarkReason(write: () => string, path: string): string | null {
+	try { write(); } catch (e) { if (e instanceof OpenMarkError) return `${e.message}: ${path}`; }
+	return null;
+}
+
 function appendContent(current: string, heading: string | null, content: string): string {
 	const block = content.endsWith('\n') ? content : `${content}\n`;
 	if (heading === null) {
 		const base = current === '' || current.endsWith('\n') ? current : `${current}\n`;
-		return base + block;
+		const next = base + block;
+		assertOutsideMarks(next, [base.length, next.length]);
+		return next;
 	}
+	// Überschrift und Abschnittsende zählen nur außerhalb offener Änderungen; eingefügt wird in den rohen Text.
 	const lines = current.split('\n');
-	const start = findHeadingLine(lines, heading);
+	const seen = readableLines(current);
+	const start = findHeadingLine(seen, heading);
+	if (start === -1) throw new Error(`Heading '${heading}' nicht gefunden`);
 	let end = lines.length;
 	for (let i = start + 1; i < lines.length; i++) {
-		if (/^#{1,6}\s/.test(lines[i] ?? '')) {
+		if (/^#{1,6}\s/.test(seen[i] ?? '')) {
 			end = i;
 			break;
 		}
 	}
 	let insertAt = end;
 	while (insertAt > start + 1 && (lines[insertAt - 1] ?? '').trim() === '') insertAt -= 1;
-	return [...lines.slice(0, insertAt), ...content.split('\n'), ...lines.slice(insertAt)].join('\n');
+	const before = lines.slice(0, insertAt).join('\n');
+	const next = [...lines.slice(0, insertAt), ...content.split('\n'), ...lines.slice(insertAt)].join('\n');
+	const at = before.length + 1;
+	assertOutsideMarks(next, [at, at + content.length]);
+	return next;
 }
 
 function replaceSection(current: string, teamId: string, content: string): string {
@@ -298,7 +350,9 @@ function replaceSection(current: string, teamId: string, content: string): strin
 			throw new Error(`Crew-Marker beschädigt (start=${si}, end=${strayEnd}) — Block manuell reparieren`);
 		}
 		const base = current === '' || current.endsWith('\n') ? current : `${current}\n`;
-		return `${base}\n${start}\n${content}\n${end}\n`;
+		const next = `${base}\n${start}\n${content}\n${end}\n`;
+		assertOutsideMarks(next, [base.length, next.length]);
+		return next;
 	}
 	// End-Marker NACH dem Start suchen — verhindert, dass ein in den content
 	// eingebetteter (bei validateAction abgelehnter, aber defense-in-depth
@@ -307,10 +361,17 @@ function replaceSection(current: string, teamId: string, content: string): strin
 	if (ei === -1) {
 		throw new Error(`Crew-Marker beschädigt (start=${si}, end=${ei}) — Block manuell reparieren`);
 	}
-	return `${current.slice(0, si + start.length)}\n${content}\n${current.slice(ei)}`;
+	const from = si + start.length;
+	// Beide Fassungen: ein Vorschlag, der in den Block hineinragt, verlöre durch das Ersetzen seine eine Klammer (nur alt sichtbar); der neue Text darf keinen aufmachen (nur neu sichtbar).
+	// Die Marken selbst müssen frei stehen: eine Marke um Start- oder Endmarke schlösse sonst auch die Grenze des Blocks ein.
+	assertOutsideMarks(current, [si, from, ei, ei + end.length]);
+	const next = `${current.slice(0, from)}\n${content}\n${current.slice(ei)}`;
+	assertOutsideMarks(next, [si, from, from + content.length + 2, from + content.length + 2 + end.length]);
+	return next;
 }
 
-async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: VaultPort): Promise<void> {
+/** Schreibt die Aktion. Liefert den geschriebenen Text, `null`, wo Obsidian ihn bildet (Frontmatter, Verschiebung). */
+async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: VaultPort): Promise<string | null> {
 	const action = v.action;
 	if (action.type === 'frontmatter.patch') {
 		if (v.mappedAdd !== null) await vault.patchFrontmatter(v.path, v.mappedSet ?? {}, action.remove, v.mappedAdd);
@@ -321,21 +382,28 @@ async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: Vaul
 		const slash = v.path.lastIndexOf('/');
 		if (slash > 0) await vault.mkdir(v.path.slice(0, slash)); // wie bei section.replace: mkdir ist idempotent + rekursiv (VaultPort); Wurzelziele legen keinen Ordner an
 		await vault.create(v.path, action.content);
+		return action.content;
 	} else if (action.type === 'note.append') {
 		const current = await vault.read(v.path);
-		await vault.modify(v.path, appendContent(current, action.heading, action.content));
+		const next = appendContent(current, action.heading, action.content);
+		await vault.modify(v.path, next);
+		return next;
 	} else {
 		if (!(await vault.exists(v.path))) {
 			const slash = v.path.lastIndexOf('/');
 			if (slash > 0) await vault.mkdir(v.path.slice(0, slash)); // mkdir ist idempotent + rekursiv (VaultPort)
 			// replaceSection('') erzeugt einen führenden Zeilenumbruch (Append-Semantik) —
 			// im frisch angelegten File unerwünscht, daher strippen.
-			await vault.create(v.path, replaceSection('', ctx.team.id, action.content).replace(/^\n/, ''));
-			return;
+			const fresh = replaceSection('', ctx.team.id, action.content).replace(/^\n/, '');
+			await vault.create(v.path, fresh);
+			return fresh;
 		}
 		const current = await vault.read(v.path);
-		await vault.modify(v.path, replaceSection(current, ctx.team.id, action.content));
+		const next = replaceSection(current, ctx.team.id, action.content);
+		await vault.modify(v.path, next);
+		return next;
 	}
+	return null;
 }
 
 export async function executeActions(
@@ -408,7 +476,9 @@ export async function executeActions(
 			// Pre-Image sichern, BEVOR geschrieben wird; eine Verschiebung hat ihren eigenen Haken (altes und neues Ziel).
 			if (v.action.type === 'note.move') await ctx.preMove?.(v.path, v.to);
 			else await ctx.preWrite?.(v.path);
-			await applyAction(v, ctx, vault);
+			const written = await applyAction(v, ctx, vault);
+			if (v.action.type === 'note.move') await ctx.postMove?.(v.path, v.to);
+			else await ctx.postWrite?.(v.path, written);
 			if (!writes.includes(v.path)) writes.push(v.path);
 			if (v.action.type === 'note.move') moves.push({ from: v.path, to: v.to });
 			outcomes.push({ action: v.action, result: 'applied', reason: null });

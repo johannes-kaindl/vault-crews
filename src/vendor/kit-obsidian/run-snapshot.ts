@@ -74,7 +74,8 @@
 //
 // Mit `bareBinaryMoves` holt das Zurückholen einen REINEN Zug einer Binärdatei durch Umbenennen auf einen freien Platz zurück (Welle 42, Altläufe von vault-crews). Neu erfasst wird ein
 // solcher Zug nicht: `fileManager.renameFile` kann die Datei beim Verschieben neu schreiben (nachgezogener Link, gemessen an 1.15.1), ohne Vorab-Abbild wären die Bytes verloren.
-// Nur der Sicherungslauf davor hält den Zug fest (`holdBareMoves`).
+// Nur der Sicherungslauf davor hält den Zug fest (`holdBareMoves`). Beim Zurückholen selbst gilt dasselbe (zurück in einen tieferen Ordner mit relativem Link): die Bytes werden vor dem
+// Umbenennen gelesen und als Kopie in den Lauf-Ordner gelegt, danach verglichen und bei Abweichung zurückgeschrieben. Gelingt das nicht, steht der Eintrag in `failed` und nennt die Kopie.
 //
 // Grenzen: Gesichert und verglichen wird Text, Binärdateien nur als vom Lauf angelegte und rein verschobene (s. o.). Ein Rückholen ist selbst kein Lauf; wer es rückgängig machen will, startet davor einen eigenen Lauf über dieselben Pfade
 // (wie settings-assistant mit `origin: "restore:<id>"`).
@@ -221,6 +222,35 @@ async function binaryHash(adapter: DataAdapter, path: string): Promise<string | 
 async function readState(adapter: DataAdapter, io: RunSnapshotIo, path: string): Promise<{ state: string | null; bytes: string | null }> {
   const bytes = await binaryHash(adapter, path);
   return { state: bytes === null ? await io.read(path) : binaryToken(bytes), bytes };
+}
+
+/**
+ * Verschiebt eine Binärdatei und stellt sicher, dass ihre Bytes danach dieselben sind: `fileManager.renameFile` liest eine Notiz als UTF-8 und schreibt sie neu, wenn es einen Verweis in ihr
+ * nachzieht (gemessen an 1.15.1). Die Kopie in `runDir` liegt, bevor verschoben wird (ohne sie keine Verschiebung), und bleibt liegen, wenn die Bytes nicht zurückkommen.
+ */
+async function moveKeepingBytes(app: App, io: RunSnapshotIo, runDir: string, from: string, to: string): Promise<void> {
+  const adapter = app.vault.adapter;
+  const bytes = await adapter.readBinary(from);
+  const hash = bytesHash(bytes);
+  const copy = `${runDir}/kept-${hash.slice(BYTES_HASH.length, BYTES_HASH.length + 16)}.bak`;
+  await adapter.writeBinary(copy, bytes);
+  try {
+    await io.rename(from, to);
+  } catch (error) {
+    if (await binaryHash(adapter, from) === hash) await adapter.remove(copy).catch(() => undefined);
+    throw error;
+  }
+  try {
+    if (bytesHash(await adapter.readBinary(to)) !== hash) {
+      const file = app.vault.getFileByPath(to);
+      if (file) await app.vault.modifyBinary(file, bytes);
+      else await adapter.writeBinary(to, bytes);
+      if (bytesHash(await adapter.readBinary(to)) !== hash) throw new Error("the bytes differ after writing them back");
+    }
+  } catch (error) {
+    throw new Error(`${to} was moved, but its original bytes could not be written back (${errorMessage(error)}); a copy lies at ${copy}`);
+  }
+  await adapter.remove(copy).catch(() => undefined);
 }
 
 /** Die Vorgabe für `io`: Vault-API für Dateien im Index, Adapter für alles andere (etwa unter `configDir`). */
@@ -629,7 +659,8 @@ export async function restoreRun(
           if (a.op === "move") {
             await still(a.from);
             await still(a.to);
-            await io.rename(a.from, a.to);
+            if (bareMove && expectedBytes.has(a.from)) await moveKeepingBytes(app, io, dir, a.from, a.to);
+            else await io.rename(a.from, a.to);
             expected.set(a.to, expected.get(a.from) ?? null);
             expected.set(a.from, null);
             expectedBytes.delete(a.to);
