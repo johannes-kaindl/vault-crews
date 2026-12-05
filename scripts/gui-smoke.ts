@@ -663,16 +663,27 @@ async function w36Bilder(cdp: Cdp): Promise<void> {
   }
 }
 
-/** Der zweite Dialog „Lauf verwerfen“ (Paket 2): über `performUndo` mit einem Plan, dessen Einträge sich nicht wiederherstellen lassen, auf eine
- *  ausgedachte Lauf-Id (es gibt keinen Snapshot, den ein Klick verwerfen könnte). Gemessen wird der Dialog selbst, Abbrechen und die Notice danach;
- *  mit `SMOKE_SHOT_DIR` ein Bild zum Ansehen. Der echte Weg bis zum Plan (Verschieben, Notiz löschen, Rückgängig) ist der Handteil in docs/SMOKE.md. */
+/** Der zweite Dialog „Lauf verwerfen“ (Paket 2): ein Lauf im Altformat (`undo/<runId>/`, wie vault-crews ihn bis 0.34.0 schrieb), dessen Einträge sich nicht zurückschreiben lassen
+ *  (alter Pfad belegt; Pfad im Konfigurationsordner gesperrt). „Letzten Lauf rückgängig machen“ fragt dann gleich nach dem Verwerfen. Gemessen wird der Dialog, Abbrechen und die Notice
+ *  danach; mit `SMOKE_SHOT_DIR` ein Bild zum Ansehen. Der echte Weg bis zum Plan (Verschieben, Notiz löschen, Rückgängig) ist der Handteil in docs/SMOKE.md. */
 async function w36Verwerfen(cdp: Cdp): Promise<void> {
   const runId = "zz-w36-verwerfen-0000";
   await clearNotices(cdp);
   await cdp.evaluate(`
-    const plan = { moves: [], restores: [], deletes: [], conflicts: ["Ziel/a.md", "Ziel/b.md"], skipped: ["Ziel/a.md", "Ziel/b.md"],
-      unrestored: ["Ziel/a.md", "Ziel/b.md"], unrestoredWhy: { "Ziel/a.md": "gone", "Ziel/b.md": "taken" } };
-    window.__w36Verwerfen = ${PLUGIN}.performUndo(${JSON.stringify(runId)}, "zz-w36-verwerfen", plan).then(() => "fertig", (e) => String(e));
+    const a = app.vault.adapter;
+    const dir = app.vault.configDir + "/plugins/vault-crews/undo/${runId}";
+    for (const o of [app.vault.configDir + "/plugins/vault-crews/undo", dir, dir + "/blobs", "Ziel", "Inbox"]) if (!(await a.exists(o))) await a.mkdir(o);
+    await a.write("Ziel/a.md", "NEU"); await a.write("Inbox/a.md", "fremd");
+    await a.write(dir + "/blobs/0.snapshot", "ALT"); await a.write(dir + "/blobs/1.snapshot", "ALT");
+    const gesperrt = app.vault.configDir + "/zz-w36.md";
+    const entries = [
+      { path: "Ziel/a.md", movedFrom: "Inbox/a.md", existedBefore: true, preHash: null, postHash: null, blob: "0.snapshot" },
+      { path: gesperrt, existedBefore: true, preHash: null, postHash: null, blob: "1.snapshot" },
+    ];
+    await a.write(dir + "/manifest.json", JSON.stringify({ runId: ${JSON.stringify(runId)}, teamId: "zz-w36-verwerfen", createdAt: Date.now(), entries }));
+    window.__w36LastRuns = { ...${PLUGIN}.lastRuns };
+    ${PLUGIN}.lastRuns["zz-w36-verwerfen"] = { status: "ok", when: Date.now() + 60000, runId: ${JSON.stringify(runId)}, undoable: true, writes: 2, durationS: 1, errorKind: null };
+    window.__w36Verwerfen = ${PLUGIN}.startUndo().then(() => "fertig", (e) => String(e));
     return true;`);
   const dialog = await pollUntil<{ text: string; knopf: string; warnung: boolean }>(cdp, `
     const m = [...document.querySelectorAll(".modal-container .modal")].find((x) => /Discard run|Lauf verwerfen/.test(x.innerText));
@@ -692,14 +703,21 @@ async function w36Verwerfen(cdp: Cdp): Promise<void> {
     if (!b) return false; b.click(); return true;`);
   const ende = await pollUntil<string>(cdp, `return window.__w36Verwerfen && (await Promise.race([window.__w36Verwerfen, new Promise((r) => setTimeout(() => r(null), 200))]));`, 5_000, 250).catch(() => null);
   const notice = await notices(cdp);
-  const ok = /Ziel\/a\.md — (no longer exists|nicht mehr vorhanden)/.test(dialog.text)
-    && /Ziel\/b\.md — (old path is taken|alter Pfad belegt)/.test(dialog.text)
+  const ok = /Ziel\/a\.md — (old path is taken|alter Pfad belegt)/.test(dialog.text)
+    && /zz-w36\.md — (its path must not be written|sein Pfad darf nicht beschrieben werden)/.test(dialog.text)
     && /pre-run copies|Vorab-Abbilder/.test(dialog.text)
     && dialog.warnung && abgebrochen && ende === "fertig"
     && /stays undoable|rückgängig-fähig/.test(notice) && !/Run discarded|Lauf verworfen/.test(notice);
   record(P_VERWERFEN, ok,
-    `Dialog: „${swKurz(dialog.text, 260)}“ · Knopf „${dialog.knopf}“ ${dialog.warnung ? "zerstörend (mod-destructive/mod-warning)" : "OHNE mod-destructive und mod-warning"} · Abbrechen ${abgebrochen ? "geklickt" : "NICHT gefunden"} · performUndo: ${ende ?? "hängt"} · Notice: „${swKurz(notice, 160)}“${dir ? ` · Bild ${dir}/dialog-lauf-verwerfen.png` : ""}`);
-  await cdp.evaluate(`delete window.__w36Verwerfen; return true;`).catch(() => undefined);
+    `Dialog: „${swKurz(dialog.text, 260)}“ · Knopf „${dialog.knopf}“ ${dialog.warnung ? "zerstörend (mod-destructive/mod-warning)" : "OHNE mod-destructive und mod-warning"} · Abbrechen ${abgebrochen ? "geklickt" : "NICHT gefunden"} · startUndo: ${ende ?? "hängt"} · Notice: „${swKurz(notice, 160)}“${dir ? ` · Bild ${dir}/dialog-lauf-verwerfen.png` : ""}`);
+  await cdp.evaluate(`
+    delete window.__w36Verwerfen;
+    delete ${PLUGIN}.lastRuns["zz-w36-verwerfen"];
+    const a = app.vault.adapter;
+    await a.rmdir(app.vault.configDir + "/plugins/vault-crews/undo/${runId}", true);
+    for (const p of ["Ziel/a.md", "Inbox/a.md"]) if (await a.exists(p)) await a.remove(p);
+    delete window.__w36LastRuns;
+    return true;`).catch(() => undefined);
 }
 
 async function abschnittWelle36(cdp: Cdp): Promise<void> {
@@ -2825,7 +2843,7 @@ async function swRueckgaengig(cdp: Cdp, teamId: string): Promise<SwUndo> {
   const dialog = await pollUntil<string>(cdp, `return document.querySelector(".modal-container .modal-button-container") ? document.querySelector(".modal-container .modal")?.innerText ?? "" : null;`, 10_000, 250);
   if (dialog === null) return { dialog: "", notice: await notices(cdp), undoable: null, geklickt: false };
   const geklickt = await cdp.evaluate<boolean>(`
-    const b = [...document.querySelectorAll(".modal-container .modal-button-container button")].find((x) => /^(Undo|Rückgängig machen)$/.test(x.textContent.trim()));
+    const b = [...document.querySelectorAll(".modal-container .modal-button-container button")].find((x) => /^(Restore \\d+ files?|\\d+ Dateien? zurückholen)$/.test(x.textContent.trim()));
     if (!b) return false; b.click(); return true;`);
   if (geklickt) await new Promise((r) => setTimeout(r, 2500));
   return { dialog, notice: await notices(cdp), undoable: await cdp.evaluate<boolean | null>(`return ${PLUGIN}.lastRuns[${JSON.stringify(teamId)}]?.undoable ?? null;`), geklickt };
