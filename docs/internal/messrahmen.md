@@ -6,12 +6,12 @@ Der Messrahmen misst, wie zuverlässig der Ablauf einer Crew mit einem lokalen M
 
 ## Aufbau
 
-Der Ablauf einer Crew läuft in Node ohne Obsidian: der Kern ist rein und bekommt seine Ports injiziert. Der Läufer ruft `executeRun` aus `src/core/orchestrator.ts` mit denselben Bausteinen wie das Plugin (Parser, Prompt, Validierung mit Reparatur-Runde, Executor, `state.json`, `run.md`, `calls.jsonl.gz`); ersetzt sind nur die Ports.
+Der Ablauf einer Crew läuft in Node ohne Obsidian: der Kern ist rein und bekommt seine Ports injiziert. Der Läufer ruft `executeRun` aus `src/vendor/kit-app/vault-crews/core/orchestrator.ts` mit denselben Bausteinen wie das Plugin (Parser, Prompt, Validierung mit Reparatur-Runde, Executor, `state.json`, `run.md`, `calls.jsonl.gz`); ersetzt sind nur die Ports.
 
 | Datei unter `scripts/messrahmen/` | Aufgabe |
 |---|---|
 | `laeufer.ts` | ein Lauf: Vault aus dem Fixture bauen, `executeRun`, Vault samt Lauf-Ordner und `lauf.json` ablegen |
-| `speicher-vault.ts` | VaultPort und MetadataPort im Speicher, Semantik nach `src/obsidian/vault-port.ts`, Frontmatter über das Paket `yaml` |
+| `speicher-vault.ts` | VaultPort und MetadataPort im Speicher, Semantik nach `src/vendor/kit-app/vault-crews/obsidian/vault-port.ts`, Frontmatter über das Paket `yaml` |
 | `netz.ts` | fetch statt XHR und `requestUrl`: Stream-Transport, JSON-Transport, Kit-`CapabilityFetch`, Uhr für Node |
 | `arme.ts` | die Arme und die Schema-Hülle für den Arm `schema` |
 | `pruefer.ts` | bewertet einen Lauf gegen `soll.json`, jede Bewertung mit Gründen |

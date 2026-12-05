@@ -4,11 +4,12 @@ Aufbau und Grenzen des Plugins, zum Nachschlagen. Was beim Arbeiten beißt, steh
 
 ## Schichten
 
-- `src/core/` ist rein: kein `obsidian`-Import, Ports werden injiziert (`src/core/ports.ts`). Hier laufen die Pipeline (`orchestrator.ts`: collector → llm → actions), die Pfad-Guards (`paths.ts`), der Executor (`action-executor.ts`), die Validierung (`output-validator.ts`, `schemas.ts`), die Anfrage (`crew-request.ts`), der Lauf-Log (`run-log.ts`) und der Undo-Plan (`undo-plan.ts`).
-- `src/obsidian/` sind die Adapter: Vault-Port, Panel, Settings, Snapshot-Store (git-freies Undo), Wiederherstellung nach einem Absturz, Transporte. `src/main.ts` verdrahtet beides.
-- `src/vendor/` sind Kopien aus code-kit (`kit/`, rein) und obsidian-kit (`kit/`, `kit-obsidian/`). Nicht von Hand ändern; Pins und Quelle in `src/vendor/kit/VENDOR.json` und `tools/kit-sync.json`.
-- `src/i18n/` hält die Wörterbücher (EN und DE).
-- Gate `check:pure` bewacht die Reinheit von `src/core`, `src/vendor` und `src/obsidian/panel-view-model.ts`.
+- Seit Welle 42 liegt der ganze Code im obsidian-kit (App `src/apps/vault-crews/`, Fachtests `tests/apps/vault-crews/`), hier vendort nach `src/vendor/kit-app/vault-crews/`. Eigen sind `src/main.ts` (montiert die App), `styles.css` als Kopie der App-Konstante (`npm run styles`), die Beispiele unter `assets/examples/` (ein Test hält sie byte-gleich zur App), GUI-Smoke, README-Aufnahme, Messrahmen und Verdrahtungstests. Verhalten ändert man im Kit.
+- `src/vendor/kit-app/vault-crews/core/` ist rein: kein `obsidian`-Import, Ports werden injiziert (`src/vendor/kit-app/vault-crews/core/ports.ts`). Hier laufen die Pipeline (`orchestrator.ts`: collector → llm → actions), die Pfad-Guards (`paths.ts`), der Executor (`action-executor.ts`), die Validierung (`output-validator.ts`, `schemas.ts`), die Anfrage (`crew-request.ts`), der Lauf-Log (`run-log.ts`) und der Undo-Plan (`undo-plan.ts`).
+- `src/vendor/kit-app/vault-crews/obsidian/` sind die Adapter: Vault-Port, Panel, Settings, Snapshot-Store (git-freies Undo), Wiederherstellung nach einem Absturz, Transporte. `src/vendor/kit-app/vault-crews/obsidian/app.ts` verdrahtet beides.
+- `src/vendor/` sind Kopien aus code-kit (`kit/`, rein) und obsidian-kit (`kit/`, `kit-obsidian/`, `kit-app/`). Nicht von Hand ändern; Pins und Quelle in `src/vendor/kit/VENDOR.json` und `tools/kit-sync.json`.
+- `src/vendor/kit-app/vault-crews/strings.ts` hält die Wörterbücher (EN und DE).
+- Gate `check:pure` bewacht die Reinheit von `src/vendor`, ausgenommen `src/vendor/kit-obsidian/`, `src/vendor/kit-app/vault-crews/obsidian/` und `src/vendor/kit-app/vault-crews/index.ts`; der pure Kern der App ist damit erfasst.
 
 ## Ausgabe-Familien und Schreibwege (Schritt 1 der Crew-Fähigkeiten)
 
@@ -19,9 +20,9 @@ Aufbau und Grenzen des Plugins, zum Nachschlagen. Was beim Arbeiten beißt, steh
 
 ## Startweg, Lauf-Schlange und Plugin-API
 
-- Jeder Lauf geht über `RunQueue` (`src/core/run-queue.ts`) und trägt ein Ticket und einen Aufrufer: Seitenleiste, Befehl und Intervall rufen `startNow` (`vault-crews:panel`/`:command`/`:interval`, nie eingereiht), nur die Plugin-API ruft `submit` (FIFO, höchstens 20 wartende). `main.ts` liefert der Schlange `execute`, `queueClosed` (eine zusammengefasste Notice bei `endpoint_unreachable` oder Lauf-Sperre `io`) und `changed` (Anzeige der Wartenden).
-- `src/core/crew-run.ts` ist die Naht zum Orchestrator: `inspectCrew` liest die eine Crew-Datei frisch (Prüfung bei der Annahme), `runJob` führt den Lauf mit `RunDeps.input` und meldet je Aufgabenbeginn den Fortschritt.
-- `src/core/api.ts` baut das eine API-Objekt für die Kit-Verträge `vault-crews-source` und `tool-provider`. Die Nutzer-Referenz ist `docs/API.md`.
+- Jeder Lauf geht über `RunQueue` (`src/vendor/kit-app/vault-crews/core/run-queue.ts`) und trägt ein Ticket und einen Aufrufer: Seitenleiste, Befehl und Intervall rufen `startNow` (`vault-crews:panel`/`:command`/`:interval`, nie eingereiht), nur die Plugin-API ruft `submit` (FIFO, höchstens 20 wartende). `obsidian/app.ts` der App liefert der Schlange `execute`, `queueClosed` (eine zusammengefasste Notice bei `endpoint_unreachable` oder Lauf-Sperre `io`) und `changed` (Anzeige der Wartenden).
+- `src/vendor/kit-app/vault-crews/core/crew-run.ts` ist die Naht zum Orchestrator: `inspectCrew` liest die eine Crew-Datei frisch (Prüfung bei der Annahme), `runJob` führt den Lauf mit `RunDeps.input` und meldet je Aufgabenbeginn den Fortschritt.
+- `src/vendor/kit-app/vault-crews/core/api.ts` baut das eine API-Objekt für die Kit-Verträge `vault-crews-source` und `tool-provider`. Die Nutzer-Referenz ist `docs/API.md`.
 - Übergebene Notizen liest der Collector `input.notes`; Aufrufer und Pfade stehen in `state.json` und `run.md` und laufen damit durch `persist()`.
 
 ## Historische Spezifikation (eingefroren, weiter gültig als Referenz)
@@ -39,5 +40,5 @@ Kurzfassung von README.md „V1 limitations" — bei Rückfragen dort das Detail
 - Kein Mid-Run-Transport-Retry/Endpoint-Re-Resolve (V2) — ein fehlgeschlagener Lauf ist immer sicher (Snapshot + Log) und dank `section.replace`-Idempotenz + Overwrite-Verweigerung billig wiederholbar.
 - Crash-Recovery geht von EINEM Gerät aus; zwei gleichzeitig laufende Obsidian-Desktops auf demselben gesyncten Vault sind out of scope (Spec §10 Risiko 8).
 - „Fehlerstelle ansehen" öffnet `run.md` am Dateianfang (kein Ephemeral-Scroll zum fehlgeschlagenen Task).
-- Endpunkt- und Timeout-Änderungen wirken mit dem nächsten Lauf: `executeRunFor()` baut den `LlmClient` am Start jedes Laufs frisch aus den aktuellen Settings (`buildLlmClient`, `src/main.ts`); ein Plugin-Reload ist nicht nötig (gemessen am Code 2026-09-26, vorher stand hier das Gegenteil).
+- Endpunkt- und Timeout-Änderungen wirken mit dem nächsten Lauf: `executeRunFor()` baut den `LlmClient` am Start jedes Laufs frisch aus den aktuellen Settings (`buildLlmClient`, `src/vendor/kit-app/vault-crews/obsidian/app.ts`); ein Plugin-Reload ist nicht nötig (gemessen am Code 2026-09-26, vorher stand hier das Gegenteil).
 - Abbruch ist kooperativ (greift an Task-Grenzen + im LLM-Stream). Schnelle Läufe (1–2 s, MoE) können durch sein, bevor der Klick einen Checkpoint trifft → Lauf endet `ok` — das ist *korrekt* (Arbeit war fertig), kein verlorener Klick. Das Panel ist darüber ehrlich (Run-Panel-UI-Überarbeitung, `feat/run-panel-ui`): Statuszeile zeigt „Abbruch angefordert …", und wenn der Lauf zuerst fertig wurde, sagt die Ergebnis-Karte „Lauf war schon fertig, bevor der Abbruch griff — nichts abgebrochen". Bewusst KEIN Mechanismus, der fertig gerechnete Arbeit verwirft.

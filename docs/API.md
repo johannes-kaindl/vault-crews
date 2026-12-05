@@ -2,7 +2,7 @@
 
 Vault Crews offers other Obsidian plugins a narrow, versioned API: list the crews, run one (with or without handed-over notes), watch it, wait for the result and cancel it. The same object also offers two tools for hosts with an agent loop (Koda). What a crew may write comes from its crew file and the Vault Crews settings alone; no caller can widen it.
 
-Implementation: `src/core/api.ts` (`createVaultCrewsApi`) on top of the run queue `src/core/run-queue.ts`. The contract is frozen in obsidian-kit, module `vault-crews-source` (types, constants, `isVaultCrewsApi`); changes are additive or a new `apiVersion`.
+Implementation: `src/vendor/kit-app/vault-crews/core/api.ts` (`createVaultCrewsApi`) on top of the run queue `src/vendor/kit-app/vault-crews/core/run-queue.ts`. The contract is frozen in obsidian-kit, module `vault-crews-source` (types, constants, `isVaultCrewsApi`); changes are additive or a new `apiVersion`.
 
 ## Access
 

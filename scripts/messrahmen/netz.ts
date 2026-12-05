@@ -3,7 +3,7 @@
 import type { SseTransport } from '../../src/vendor/kit/chat-client';
 import type { CapabilityFetch } from '../../src/vendor/kit/capabilities';
 import type { ClockPort } from '../../src/vendor/kit/clock';
-import type { JsonTransport } from '../../src/core/ports';
+import type { JsonTransport } from '../../src/vendor/kit-app/vault-crews/core/ports';
 
 /** Streamender Transport: reicht die Rohstücke des Antwortkörpers weiter und gibt den HTTP-Status zurück (auch bei 4xx/5xx mit Körper). */
 export const fetchSseTransport: SseTransport = {

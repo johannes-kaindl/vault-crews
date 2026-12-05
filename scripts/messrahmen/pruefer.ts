@@ -6,9 +6,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { parse as parseYaml } from 'yaml';
-import { globMatch } from '../../src/core/paths';
+import { globMatch } from '../../src/vendor/kit-app/vault-crews/core/paths';
 import { locateFrontmatter } from '../../src/vendor/kit/frontmatter';
-import type { RunState } from '../../src/core/types';
+import type { RunState } from '../../src/vendor/kit-app/vault-crews/core/types';
 import type { Crew, LaufMeta } from './laeufer';
 
 type Stichworte = string[][];

@@ -1,6 +1,6 @@
 /** Messrahmen: ein Crew-Lauf in Node, ohne Obsidian.
  *
- *  Der Ablauf ist der des Plugins: `executeRun` aus `src/core/orchestrator.ts` mit denselben Kern-Bausteinen (Parser, Prompt, Validierung mit
+ *  Der Ablauf ist der des Plugins: `executeRun` aus `src/vendor/kit-app/vault-crews/core/orchestrator.ts` mit denselben Kern-Bausteinen (Parser, Prompt, Validierung mit
  *  Reparatur-Runde, Executor, `state.json`, `run.md`, `calls.jsonl.gz`). Ersetzt sind nur die Ports: Vault im Speicher (`speicher-vault.ts`),
  *  Netz über fetch (`netz.ts`), Familie aus dem Modellnamen (Kit `describeModel`, ohne LLM Endpoint Manager), Backend per Kit-Probe oder per Argument.
  *  Jeder Lauf beginnt auf einem frisch aus dem Fixture gebauten Vault; danach wird der ganze Vault samt Lauf-Ordner unter `ausDir` abgelegt.
@@ -8,10 +8,10 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { executeRun, type RunDeps } from '../../src/core/orchestrator';
-import { LocalLlmClient } from '../../src/core/local-llm-client';
-import { createCallRecorder } from '../../src/core/call-log';
-import type { RequestPort, SnapshotManifest, SnapshotStore } from '../../src/core/ports';
+import { executeRun, type RunDeps } from '../../src/vendor/kit-app/vault-crews/core/orchestrator';
+import { LocalLlmClient } from '../../src/vendor/kit-app/vault-crews/core/local-llm-client';
+import { createCallRecorder } from '../../src/vendor/kit-app/vault-crews/core/call-log';
+import type { RequestPort, SnapshotManifest, SnapshotStore } from '../../src/vendor/kit-app/vault-crews/core/ports';
 import { recordingTransport } from '../../src/vendor/kit/recording-transport';
 import { describeModel } from '../../src/vendor/kit/endpoint-source';
 import { createBackendProbe } from '../../src/vendor/kit/backend-probe';
@@ -30,7 +30,7 @@ export const FAMILIE: Record<Crew, Familie> = {
 };
 
 const CREW_ROOT = '_crews';
-/** Grenzen wie die Standardwerte des Plugins (`DEFAULT_SETTINGS`, `MAX_LLM_CALLS_CEILING`, `MAX_NOTE_BYTES` in `src/main.ts`). */
+/** Grenzen wie die Standardwerte des Plugins (`DEFAULT_SETTINGS`, `MAX_LLM_CALLS_CEILING`, `MAX_NOTE_BYTES` in `src/vendor/kit-app/vault-crews/obsidian/app.ts`). */
 const LIMITS = { maxWrites: 10, maxLlmCalls: 64, wallClockMs: 10 * 60_000, maxNoteBytes: 65_536, callTimeoutMs: 300_000, stallTimeoutMs: 60_000 };
 
 export interface LaufOptionen {

@@ -1,13 +1,13 @@
 ---
 paths:
-  - "src/core/endpoint-settings.ts"
-  - "src/core/model-resolution.ts"
-  - "src/core/local-llm-client.ts"
-  - "src/obsidian/settings.ts"
-  - "src/main.ts"
-  - "tests/core/endpoint-settings.test.ts"
-  - "tests/core/redact.test.ts"
+  - "src/vendor/kit-app/vault-crews/core/endpoint-settings.ts"
+  - "src/vendor/kit-app/vault-crews/core/model-resolution.ts"
+  - "src/vendor/kit-app/vault-crews/core/local-llm-client.ts"
+  - "src/vendor/kit-app/vault-crews/obsidian/settings.ts"
+  - "src/vendor/kit-app/vault-crews/obsidian/app.ts"
 ---
+
+Der Code liegt seit Welle 42 im obsidian-kit (App `src/apps/vault-crews/`, Fachtests `tests/apps/vault-crews/`). Die Pfade hier zeigen auf die vendorte Kopie; geändert wird im Kit.
 
 # Endpunkte und Schlüssel
 

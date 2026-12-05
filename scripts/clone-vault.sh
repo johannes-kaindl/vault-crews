@@ -20,7 +20,7 @@
 #
 #   SOURCE_VAULT  Default: ~/Archive/vaults/Y3_ProtoVault
 #                 (kleiner, sauberer Proto-Vault, der die Beispiel-Crew-Struktur
-#                  spiegelt: 10_Aufgaben, 30_Chronos/10_Tage, _types/_status/
+#                  spiegelt: Aufgaben- und Tagesordner, _types/_status/
 #                  _priority — die mitgelieferten Crews laufen darauf out-of-the-box.
 #                  Für einen realistischeren Klon einen echten Vault als $1 übergeben.)
 #   DEST_DIR      Default: ~/Work/StagingVaults/vault-crews-smoke

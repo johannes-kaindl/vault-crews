@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.126.0"
+      "ref": "92500415"
     },
     "code-kit": {
-      "ref": "0.105.0"
+      "ref": "0.106.0"
     }
   },
   "targets": [
@@ -199,6 +199,119 @@
           "../../../src/vendor/kit/"
         ]
       ]
+    },
+    {
+      "dir": "src/vendor/kit-app/vault-crews",
+      "source": "obsidian-kit",
+      "from": "src/apps/vault-crews",
+      "modules": [
+        "index",
+        "strings",
+        "css"
+      ],
+      "rewrite": [
+        [
+          "../../vendor/code-kit/pure/",
+          "../../kit/"
+        ],
+        [
+          "../../vendor/code-kit/web/",
+          "../../kit/"
+        ],
+        [
+          "../../pure/",
+          "../../kit/"
+        ],
+        [
+          "../../obsidian/clock",
+          "../../kit/clock"
+        ],
+        [
+          "../../obsidian/chat-client",
+          "../../kit/chat-client"
+        ],
+        [
+          "../../obsidian/recording-transport",
+          "../../kit/recording-transport"
+        ],
+        [
+          "../../obsidian/",
+          "../../kit-obsidian/"
+        ]
+      ],
+      "vendorJson": "src/vendor/kit-app"
+    },
+    {
+      "dir": "src/vendor/kit-app/vault-crews/core",
+      "source": "obsidian-kit",
+      "fromDir": "src/apps/vault-crews/core",
+      "rewrite": [
+        [
+          "../../../vendor/code-kit/pure/",
+          "../../../kit/"
+        ],
+        [
+          "../../../vendor/code-kit/web/",
+          "../../../kit/"
+        ],
+        [
+          "../../../pure/",
+          "../../../kit/"
+        ],
+        [
+          "../../../obsidian/clock",
+          "../../../kit/clock"
+        ],
+        [
+          "../../../obsidian/chat-client",
+          "../../../kit/chat-client"
+        ],
+        [
+          "../../../obsidian/recording-transport",
+          "../../../kit/recording-transport"
+        ],
+        [
+          "../../../obsidian/",
+          "../../../kit-obsidian/"
+        ]
+      ],
+      "vendorJson": false
+    },
+    {
+      "dir": "src/vendor/kit-app/vault-crews/obsidian",
+      "source": "obsidian-kit",
+      "fromDir": "src/apps/vault-crews/obsidian",
+      "rewrite": [
+        [
+          "../../../vendor/code-kit/pure/",
+          "../../../kit/"
+        ],
+        [
+          "../../../vendor/code-kit/web/",
+          "../../../kit/"
+        ],
+        [
+          "../../../pure/",
+          "../../../kit/"
+        ],
+        [
+          "../../../obsidian/clock",
+          "../../../kit/clock"
+        ],
+        [
+          "../../../obsidian/chat-client",
+          "../../../kit/chat-client"
+        ],
+        [
+          "../../../obsidian/recording-transport",
+          "../../../kit/recording-transport"
+        ],
+        [
+          "../../../obsidian/",
+          "../../../kit-obsidian/"
+        ]
+      ],
+      "vendorJson": false
     }
   ]
 }

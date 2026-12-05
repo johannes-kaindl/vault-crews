@@ -6,11 +6,11 @@
 import { installDomHelpers } from './obsidian-shim';
 installDomHelpers();
 
-import { RunPanelView } from '../../src/obsidian/panel';
+import { RunPanelView } from '../../src/vendor/kit-app/vault-crews/obsidian/panel';
 import { setLang } from '../../src/vendor/kit/i18n';
-import { registerI18n } from '../../src/i18n/strings';
-import type { PanelHost, PanelTeam } from '../../src/obsidian/panel';
-import type { RunEvent } from '../../src/core/ports';
+import { registerI18n } from '../../src/vendor/kit-app/vault-crews/strings';
+import type { PanelHost, PanelTeam } from '../../src/vendor/kit-app/vault-crews/obsidian/panel';
+import type { RunEvent } from '../../src/vendor/kit-app/vault-crews/core/ports';
 
 registerI18n();
 setLang('de');

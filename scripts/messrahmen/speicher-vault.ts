@@ -1,6 +1,6 @@
 /** Messrahmen: VaultPort und MetadataPort im Speicher, für Crew-Läufe in Node ohne Obsidian.
  *
- *  Nachgebaut nach `src/obsidian/vault-port.ts` (gleiche Semantik, wo sie für den Lauf zählt): `listMarkdownFiles` und `recentNoteNames` rekursiv über
+ *  Nachgebaut nach `src/vendor/kit-app/vault-crews/obsidian/vault-port.ts` (gleiche Semantik, wo sie für den Lauf zählt): `listMarkdownFiles` und `recentNoteNames` rekursiv über
  *  Kit `pathsInFolder`, `create` verlangt einen vorhandenen Elternordner und einen freien Pfad, `rename` verlangt einen vorhandenen Zielordner, `patchFrontmatter`
  *  setzt, entfernt und vereinigt wie `processFrontMatter`. Frontmatter liest das Paket `yaml` (Obsidians metadataCache liest volles YAML, auch die
  *  verschachtelten Team-Definitionen); geschrieben wird mit `yaml.stringify`, das ist nicht Byte für Byte Obsidians Ausgabe.
@@ -10,8 +10,8 @@
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { locateFrontmatter } from '../../src/vendor/kit/frontmatter';
 import { pathsInFolder } from '../../src/vendor/kit/folder-scope';
-import type { MetadataPort, VaultPort } from '../../src/core/ports';
-import type { FmValue } from '../../src/core/types';
+import type { MetadataPort, VaultPort } from '../../src/vendor/kit-app/vault-crews/core/ports';
+import type { FmValue } from '../../src/vendor/kit-app/vault-crews/core/types';
 
 function parentOf(path: string): string {
 	const i = path.lastIndexOf('/');

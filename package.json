@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node esbuild.config.mjs",
+    "styles": "node scripts/styles.mjs",
     "build": "tsc --noEmit && node esbuild.config.mjs --production",
     "typecheck": "tsc --noEmit",
     "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
