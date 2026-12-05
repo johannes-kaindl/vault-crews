@@ -1,7 +1,7 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "7d5d97e7"
+      "ref": "d79454c3"
     },
     "code-kit": {
       "ref": "0.108.0"
@@ -92,7 +92,8 @@
         "vault-path",
         "vault-write-guard",
         "block-writer",
-        "machine-read"
+        "machine-read",
+        "link-retarget"
       ],
       "rewrite": [
         [

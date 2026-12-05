@@ -82,6 +82,7 @@
 
 import type { App, DataAdapter } from "obsidian";
 import { TFile } from "obsidian";
+import { isLinkRetarget, linksToFile } from "../kit/link-retarget";
 import { isValidPluginId } from "../kit/plugin-id";
 import { isVaultContentPath } from "../kit/vault-write-guard";
 import { errorMessage } from "../kit/error-message";
@@ -89,7 +90,7 @@ import { ensureDir } from "../kit/ensure-dir";
 import { DEFAULT_GFS_POLICY, type GfsCalendar, type GfsPolicy, selectGfsRetention, stampedName } from "../kit/rotation";
 import { sha256Hex, sha256HexUtf8 } from "../kit/sha256";
 import {
-  type LegacyRunFormat, type RunManifest, type RunRestoreStep, RUN_MANIFEST_VERSION, finishRunManifest, isRestorable, isSafeRunPath, parseRunManifest,
+  type LegacyRunFormat, type RunManifest, type RunRestoreStep, RUN_MANIFEST_VERSION, finishRunManifest, isRestorable, isSafeRunPath, matchesStoredHash, parseRunManifest,
   planRunRestore, readLegacyRunManifest, recordRunMove, runTextHash, serializeRunManifest,
 } from "../kit/run-manifest";
 import { RUN_TREE, strictText } from "./file-snapshot";
@@ -641,6 +642,30 @@ export async function restoreRun(
     const now = await readState(adapter, io, path);
     if (now.state !== (expected.get(path) ?? null) || now.bytes !== (expectedBytes.get(path) ?? null)) throw new Error(`${path} changed after the restore plan was made`);
   };
+  // Obsidian zieht beim Verschieben die Verweise nach, auch in Dateien, deren Schritt noch aussteht. Übernommen wird als neuer erwarteter Stand nur, was unmittelbar vor dem Zug
+  // dem erwarteten entsprach und sich danach ausschließlich in Verweisen auf die verschobene Datei unterscheidet (`isLinkRetarget`); alles andere bleibt eine fremde Änderung.
+  const linkingAsExpected = async (from: string, to: string): Promise<[string, string][]> => {
+    const out: [string, string][] = [];
+    for (const [path, state] of expected) {
+      if (path === from || path === to || state === null || expectedBytes.has(path) || !linksToFile(state, from)) continue;
+      const now = await readState(adapter, io, path);
+      if (now.bytes === null && now.state === state) out.push([path, state]);
+    }
+    return out;
+  };
+  const followLinks = async (linking: readonly [string, string][], from: string, to: string): Promise<void> => {
+    for (const [path, before] of linking) {
+      const now = await readState(adapter, io, path);
+      if (now.bytes === null && now.state !== null && isLinkRetarget(before, now.state, from, to)) expected.set(path, now.state);
+    }
+  };
+  // Hat der Lauf eine verschobene Datei inhaltlich nicht geändert, stellt der Zug allein sie her. Ihr Vorabstand wird dann nicht zurückgeschrieben: er kann Verweise in der Form
+  // tragen, die ein früherer Zug desselben Laufs hinterlassen hat, und überschriebe damit den Nachzug beim Zurückschieben.
+  const moveAlone = new Set(todo.filter((s) => {
+    const e = manifest.entries.find((x) => x.path === s.path);
+    const text = e?.saved == null ? undefined : saved.get(e.saved);
+    return s.decision === "restore" && s.actions.some((a) => a.op === "move") && e?.afterHash != null && text !== undefined && matchesStoredHash(e.afterHash, text);
+  }).map((s) => s.path));
   const broken = new Set<string>();
   const ran = new Map<string, number>();
   let halted = false;
@@ -650,6 +675,7 @@ export async function restoreRun(
       if (broken.has(step.path)) continue;
       for (const a of step.actions) {
         if (a.op !== op) continue;
+        if (op === "write" && moveAlone.has(step.path)) { ran.set(step.path, (ran.get(step.path) ?? 0) + 1); continue; }
         try {
           // Vor dem ersten Schritt eines Eintrags: liegt an einem seiner Orte eine Binärdatei, geschieht gar nichts davon (kein halber Schritt). Einzige Ausnahme: das Löschen
           // einer vom Lauf angelegten Binärdatei, deren Bytes der Plan als unverändert gesehen hat; `still` prüft die Bytes unmittelbar davor noch einmal.
@@ -659,8 +685,10 @@ export async function restoreRun(
           if (a.op === "move") {
             await still(a.from);
             await still(a.to);
+            const linking = await linkingAsExpected(a.from, a.to);
             if (bareMove && expectedBytes.has(a.from)) await moveKeepingBytes(app, io, dir, a.from, a.to);
             else await io.rename(a.from, a.to);
+            await followLinks(linking, a.from, a.to);
             expected.set(a.to, expected.get(a.from) ?? null);
             expected.set(a.from, null);
             expectedBytes.delete(a.to);

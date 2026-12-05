@@ -90,6 +90,16 @@ function assertOutsideMarks(text: string, points: readonly number[]): void {
 }
 
 /** Die Zeilen in abgelehnter Form (offene Vorschläge steuern nicht, wo die Crew schreibt). */
+/** Wirft, wenn eine offene Änderung (Einfügung, Löschung, Ersetzung) ganz oder teilweise in `[from, to)` liegt: wer den Bereich ersetzt, verwürfe sie unentschieden (Opus B7).
+ *  Kommentare und Hervorhebungen im Crew-Block sind sein Inhalt und gehen mit. */
+function assertNoChangeIn(text: string, from: number, to: number): void {
+	const head = frontmatterEnd(text);
+	for (const m of parseCritic(text.slice(head), { skipFrontmatter: false }).marks) {
+		const change = m.kind === 'insertion' || m.kind === 'deletion' || m.kind === 'substitution';
+		if (change && head + m.start < to && head + m.end > from) throw new OpenMarkError();
+	}
+}
+
 function readableLines(text: string): string[] {
 	return machineReadLines(text, 0, text.split('\n').length - 1);
 }
@@ -365,6 +375,7 @@ function replaceSection(current: string, teamId: string, content: string): strin
 	// Beide Fassungen: ein Vorschlag, der in den Block hineinragt, verlöre durch das Ersetzen seine eine Klammer (nur alt sichtbar); der neue Text darf keinen aufmachen (nur neu sichtbar).
 	// Die Marken selbst müssen frei stehen: eine Marke um Start- oder Endmarke schlösse sonst auch die Grenze des Blocks ein.
 	assertOutsideMarks(current, [si, from, ei, ei + end.length]);
+	assertNoChangeIn(current, from, ei);
 	const next = `${current.slice(0, from)}\n${content}\n${current.slice(ei)}`;
 	assertOutsideMarks(next, [si, from, from + content.length + 2, from + content.length + 2 + end.length]);
 	return next;

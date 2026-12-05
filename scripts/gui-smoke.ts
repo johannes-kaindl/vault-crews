@@ -125,7 +125,7 @@ const P_SW_TITEL_EMOJI = "Schreiben — notes.create: ein Titel nur aus Emoji wi
 const P_SW_APPEND_HEADING = "Schreiben — text.append mit heading: der Text steht unter der Überschrift, Rückgängig stellt das Original her";
 const P_SW_MARKE = "Schreiben — text.append unter offener Änderungsmarke: Überschrift nur im Vorschlag oder Einfügestelle in einer Marke, die Notiz bleibt byte-gleich";
 const P_SW_FREMD = "Schreiben — fremde Änderung während des Laufs: im Rückgängig-Dialog ohne Haken, nach dem Zurückholen steht sie noch da";
-const P_SW_NACHZUG = "Schreiben — Verschieben nach dem Schreiben einer verlinkenden Notiz: beide Zeilen angehakt, Rückgängig stellt beide Originale her";
+const P_SW_NACHZUG = "Schreiben — Verschieben nach dem Schreiben verlinkender Notizen (auch einer mitverschobenen): alle Zeilen angehakt, Rückgängig stellt alle Originale her";
 const P_SW_PERNOTE_TAGS = "Schreiben — per_note mit values/add_to: bestehende Tags bleiben, die Tags stehen im MetadataCache";
 const P_SW_STATUS_AN = "Schreiben — Statusleiste an: der Lauf-Zähler erscheint während eines Laufs";
 const P_SW_STATUS_AUS = "Schreiben — Statusleiste aus: der Eintrag ist abgehängt und erscheint auch im Lauf nicht, an: wieder da";
@@ -3151,12 +3151,13 @@ async function swFremd(cdp: Cdp, stub: LlmStub): Promise<void> {
 async function swNachzug(cdp: Cdp, stub: LlmStub): Promise<void> {
   const id = "zz-sw-nachzug";
   await swLoesche(cdp, ["SwNach"]);
-  await swSchreibe(cdp, { "SwNach/Inbox/a.md": "# Rechnung\n", "SwNach/index.md": "Liste:\n" });
+  await swSchreibe(cdp, { "SwNach/Inbox/a.md": "# Rechnung\n", "SwNach/Inbox/b.md": "siehe [[SwNach/Inbox/a]]\n", "SwNach/index.md": "Liste:\n" });
   await swOrdner(cdp, ["SwNach/Ziel"]);
-  await swCacheBereit(cdp, ["SwNach/Inbox/a.md", "SwNach/index.md"]);
+  await swCacheBereit(cdp, ["SwNach/Inbox/a.md", "SwNach/Inbox/b.md", "SwNach/index.md"]);
+  await pollUntil(cdp, `return (app.metadataCache.resolvedLinks["SwNach/Inbox/b.md"] ?? {})["SwNach/Inbox/a.md"] ? true : null;`, 6000, 250);
   let n = 0;
-  stub.setzeAntwort(() => (n++ === 0 ? "- [[SwNach/Inbox/a]]" : "```json\n{\"items\":[{\"path\":\"SwNach/Inbox/a.md\",\"to\":\"SwNach/Ziel\"}]}\n```"));
-  const problem = await swCrew(cdp, id, swZweiSchritte("ZZ SW Nachzug", "SwNach/**/*.md", "SwNach/Inbox/a.md", "SwNach/index.md",
+  stub.setzeAntwort(() => (n++ === 0 ? "- [[SwNach/Inbox/a]]" : "```json\n{\"items\":[{\"path\":\"SwNach/Inbox/a.md\",\"to\":\"SwNach/Ziel\"},{\"path\":\"SwNach/Inbox/b.md\",\"to\":\"SwNach/Ziel\"}]}\n```"));
+  const problem = await swCrew(cdp, id, swZweiSchritte("ZZ SW Nachzug", "SwNach/**/*.md", "SwNach/Inbox/a.md, SwNach/Inbox/b.md", "SwNach/index.md",
     ["  - id: t2", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Lege die Notiz ab.", "    output:", "      family: note.file", "      destinations:", "        - { folder: SwNach/Ziel }", "    on_error: abort",
       "  - id: a2", "    kind: actions", "    inputs: [t2]", "    allowed_actions: [note.move]"]));
   if (problem) { unmeasured(P_SW_NACHZUG, `Crew ungültig: ${problem}`); stub.setzeAntwort(undefined); return; }
@@ -3165,9 +3166,9 @@ async function swNachzug(cdp: Cdp, stub: LlmStub): Promise<void> {
   const nach = (await swLies(cdp, "SwNach/index.md")) ?? "";
   if (!lauf.info || (await swLies(cdp, "SwNach/Ziel/a.md")) === null) { unmeasured(P_SW_NACHZUG, `nicht verschoben (Status ${lauf.info?.status ?? "kein Ergebnis"}, ${swKurz(JSON.stringify(lauf.state?.tasks.map((t) => t.outcomes) ?? []), 200)})`); return; }
   const u = await swRueckgaengig(cdp, id);
-  const index = await swLies(cdp, "SwNach/index.md"); const zurueck = (await swLies(cdp, "SwNach/Inbox/a.md")) === "# Rechnung\n";
-  record(P_SW_NACHZUG, lauf.info.status === "ok" && !nach.includes("Inbox/a") && u.zeilen.length === 2 && u.zeilen.every((z) => z.haken === true) && index === "Liste:\n" && zurueck,
-    `Status ${lauf.info.status} · index nach dem Lauf „${swKurz(nach, 80)}" · Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)} (${z.desc})`).join("; ")} · index wie vorher ${String(index === "Liste:\n")} · a zurück ${String(zurueck)}`);
+  const index = await swLies(cdp, "SwNach/index.md"); const zurueck = (await swLies(cdp, "SwNach/Inbox/a.md")) === "# Rechnung\n"; const b = await swLies(cdp, "SwNach/Inbox/b.md");
+  record(P_SW_NACHZUG, lauf.info.status === "ok" && !nach.includes("Inbox/a") && u.zeilen.length === 3 && u.zeilen.every((z) => z.haken === true) && index === "Liste:\n" && zurueck && b === "siehe [[SwNach/Inbox/a]]\n",
+    `Status ${lauf.info.status} · index nach dem Lauf „${swKurz(nach, 80)}" · Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)} (${z.desc})`).join("; ")} · index wie vorher ${String(index === "Liste:\n")} · a zurück ${String(zurueck)} · b „${swKurz(b ?? "fehlt", 60)}" · Notice „${swKurz(u.notice, 160)}"`);
 }
 
 /** d) per_note mit values { tags: { from: tags } } und add_to: [tags]: bestehende Tags bleiben, die Tags stehen im MetadataCache. */
@@ -3850,10 +3851,10 @@ async function main(): Promise<void> {
   );
   // Ein frisch gebauter Staging-Vault startet im Restricted Mode (und ein frisches Profil fragt
   // „Dem Ersteller vertrauen"): `bereiteInstanzVor` der zentralen Brücke bestätigt den Dialog und
-  // schaltet frei — aber NUR im eigenen Staging-Vault (heißt wie das Repo, `nurVault`); in einem
+  // schaltet frei — aber NUR im eigenen Staging-Vault (heißt wie das Repo oder `<repo>-<sitzung>`, `nurVault`); in einem
   // fremden Vault wäre das ein Eingriff in den Wirt, dort bleibt es beim Abbruch mit Ansage.
   if (!aktiv) {
-    const r = await bereiteInstanzVor(cdp, { pluginIds: [PLUGIN_ID], nurVault: PLUGIN_ID, sprache: "en" });
+    const r = await bereiteInstanzVor(cdp, { pluginIds: [PLUGIN_ID], nurVault: VAULT?.startsWith(`${PLUGIN_ID}-`) ? VAULT : PLUGIN_ID, sprache: "en" });
     console.log(`Instanz vorbereitet: ${r.hinweis}`);
     aktiv = r.plugins[PLUGIN_ID] === "geladen";
   }

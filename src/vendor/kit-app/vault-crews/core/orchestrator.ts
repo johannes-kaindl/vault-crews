@@ -17,7 +17,7 @@ import { fnv1a } from './collectors';
 import { isAlwaysOnThinker } from './model-info';
 import { resolveTaskModel } from './model-resolution';
 import { buildCrewParams } from './crew-request';
-import { escapeRegExp } from '../../../kit/regexp-escape';
+import { isLinkRetarget } from '../../../kit/link-retarget';
 import { redactKeysInValue } from '../../../kit/redact';
 import { errorMessage as errMsg } from '../../../kit/error-message';
 import { gzipText } from '../../../kit/gzip-text';
@@ -120,14 +120,6 @@ interface NoteCall {
 interface CallLogContext { kontext: string; versuch: { n: number }; }
 interface CallFailure { ok: false; kind: ErrorKind; message: string; aborted: boolean; promptHash: string | null; }
 type CallResult = { ok: true; value: ValidatedOutput; promptHash: string | null } | CallFailure;
-
-/** Verweist `text` auf die Notiz unter `path` (Wikilink `[[…name]]` oder Markdown-Link `](…name.md)`; `%20` für Leerzeichen, Groß/klein und Unicode-Form egal)? */
-function linksToNote(text: string, path: string): boolean {
-	const plain = (s: string): string => s.replace(/%20/g, ' ').normalize('NFC').toLowerCase();
-	const name = escapeRegExp(plain(path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '')));
-	// Die Pfadklasse schließt Klammern `[` `]` aus: so endet jede Suche am nächsten Linkanfang und bleibt linear.
-	return new RegExp(`(\\[\\[|\\]\\(<?)([^\\[\\]\\n]*/)?${name}(\\.md)?([\\]|#^)>]| ["'])`).test(plain(text));
-}
 
 export function executeRun(teamPath: string, deps: RunDeps): Promise<RunResult> {
 	return new RunFsm(teamPath, deps).run();
@@ -787,12 +779,14 @@ class RunFsm {
 			this.foreign.delete(to);
 			await this.keepRunText(to, null);
 		}
-		// Verweise, die der Zug in schon geschriebenen Notizen nachgezogen hat, gehören zum Stand des Laufs. Nur eine Notiz mit Verweis auf die verschobene kann der Zug umgeschrieben
-		// haben; jede andere Abweichung ist fremd. Im Zweifel fremd (beim Rückgängig: geändert ohne Haken).
+		// Verweise, die der Zug in schon geschriebenen Notizen nachgezogen hat, gehören zum Stand des Laufs. Nur eine Abweichung, die ausschließlich Verweise auf die verschobene
+		// betrifft, hat der Zug gemacht; jede andere ist fremd (beim Rückgängig: geändert ohne Haken).
 		for (const [path, before] of [...this.runTexts]) {
 			if (path === to || this.foreign.has(path)) continue;
-			if (linksToNote(before, from)) await this.keepRunText(path, null);
-			else await this.noticeForeign(path);
+			let now: string | null = null;
+			try { now = await this.deps.vault.read(path); } catch { /* weg oder nicht lesbar */ }
+			if (now !== null && isLinkRetarget(before, now, from, to)) await this.keepRunText(path, now);
+			else if (now !== before) this.foreign.add(path);
 		}
 	}
 

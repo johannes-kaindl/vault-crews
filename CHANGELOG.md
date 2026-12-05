@@ -18,7 +18,8 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - **Undo no longer overwrites changes made while a crew was running.** If you or sync edit a note a run had already written, undo lists it as changed and leaves it unselected. A note you delete during the run is no longer recreated without asking.
-- **`note.append` and `section.replace` never write into an open suggestion.** A heading that exists only in an unaccepted CriticMarkup change counts as missing; if the insertion point or the crew block lies inside a change, highlight or comment, the action fails and the note stays untouched.
+- **`note.append` and `section.replace` never write into an open suggestion.** A heading that exists only in an unaccepted CriticMarkup change counts as missing; if the insertion point or the crew block lies inside a change, highlight or comment, the action fails and the note stays untouched. A suggestion inside the crew block is no longer replaced away: `section.replace` fails until you accept or reject it.
+- **Undo works for a run that moved notes and also touched notes linking to them.** The links Obsidian rewrites while moving back no longer count as a change by someone else.
 - **Restoring a move of a note that is not valid UTF-8 keeps its bytes.** Moving it back into a folder of a different depth could rewrite it as UTF-8; the bytes are now put back, or the row reports the failure and names a copy kept in the run folder.
 
 ### Known limits
