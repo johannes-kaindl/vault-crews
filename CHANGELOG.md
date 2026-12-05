@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.35.0] — 2026-12-05
+
 ### Added
 
 - **Versions of this file.** A new command lists the states vault-crews saved for the open note, compares one with today and restores the whole run it belongs to.
