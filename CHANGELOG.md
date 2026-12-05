@@ -4,8 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- **Versions of this file.** A new command lists the states vault-crews saved for the open note, compares one with today and restores the whole run it belongs to.
+
 ### Changed
 
+- **Undo uses the shared restore dialog.** One row per file with what will happen; files changed since the run are listed but not selected. A run stays available after it was undone and ages out with the configured undo depth. New runs are stored under `snapshots/by-run/` in the plugin folder; runs made up to 0.34.0 stay under `undo/`, can still be undone and are never rewritten.
+- **Open suggestions are read as rejected.** Where a note carries unaccepted CriticMarkup changes, crews read the text as it would be without them, and a tag that only a suggestion adds does not widen the set of tags a crew may use. Frontmatter is read as written.
+- A `note.move` of a note that is not valid UTF-8 now fails instead of moving it without a saved copy (moving can rewrite links inside it).
 - The plugin's code now lives in the shared building blocks (obsidian-kit 0.128.0 app `vault-crews`, code-kit 0.106.1) and is copied into the plugin. No change in behaviour, commands, command line actions, plugin API or look.
 
 ## [0.34.0] — 2026-12-05
