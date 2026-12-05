@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - **`note.append` and `section.replace` never write into an open suggestion.** A heading that exists only in an unaccepted CriticMarkup change counts as missing; if the insertion point or the crew block lies inside a change, highlight or comment, the action fails and the note stays untouched.
 - **Restoring a move of a note that is not valid UTF-8 keeps its bytes.** Moving it back into a folder of a different depth could rewrite it as UTF-8; the bytes are now put back, or the row reports the failure and names a copy kept in the run folder.
 
+### Known limits
+
+- Moving a note can damage a linking note that is not valid UTF-8: Obsidian rewrites it while updating the link, and the undo snapshot does not hold it. This also happens when you rename a file by hand.
+
 ## [0.34.0] — 2026-12-05
 
 ### Added
