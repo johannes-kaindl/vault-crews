@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.116.0"
+      "ref": "0.126.0"
     },
     "code-kit": {
-      "ref": "0.97.0"
+      "ref": "0.105.0"
     }
   },
   "targets": [
@@ -55,18 +55,12 @@
         "filename-policy",
         "num",
         "ensure-dir",
-        {
-          "name": "is-record",
-          "ref": "0.103.0"
-        },
+        "is-record",
         "regexp-escape",
         "jsonl",
         "fnv1a",
         "debounce",
-        {
-          "name": "cli-contract",
-          "ref": "0.103.0"
-        }
+        "cli-contract"
       ]
     },
     {
@@ -152,10 +146,7 @@
         "resolve-link",
         "plugin-language",
         "watch-folder",
-        {
-          "name": "cli-actions",
-          "ref": "0.121.0"
-        }
+        "cli-actions"
       ],
       "rewrite": [
         [
@@ -187,10 +178,7 @@
       "modules": [
         "kit-css",
         "linear-probe",
-        {
-          "name": "obsidian-mock",
-          "ref": "0.121.0"
-        },
+        "obsidian-mock",
         "window-timers"
       ]
     },
