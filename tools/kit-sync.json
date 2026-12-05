@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.128.0"
+      "ref": "bb98d328"
     },
     "code-kit": {
-      "ref": "0.106.1"
+      "ref": "0.108.0"
     }
   },
   "targets": [
@@ -60,7 +60,18 @@
         "jsonl",
         "fnv1a",
         "debounce",
-        "cli-contract"
+        "cli-contract",
+        "format-bytes",
+        "word-diff",
+        "run-manifest",
+        "bytes-equal",
+        "sha256",
+        "text-window",
+        "critic-markup",
+        "critic-review",
+        "code-spans",
+        "clip-context",
+        "text-anchor"
       ]
     },
     {
@@ -75,7 +86,13 @@
         "filename-sanitizer-source",
         "link-target",
         "vault-crews-source",
-        "tool-provider"
+        "tool-provider",
+        "note-edit",
+        "plugin-id",
+        "vault-path",
+        "vault-write-guard",
+        "block-writer",
+        "machine-read"
       ],
       "rewrite": [
         [
@@ -146,7 +163,16 @@
         "resolve-link",
         "plugin-language",
         "watch-folder",
-        "cli-actions"
+        "cli-actions",
+        "redline",
+        "redline-strings",
+        "snapshot-browser",
+        "file-snapshot",
+        "run-restore-modal",
+        "run-snapshot",
+        "snapshot-strings",
+        "version-list",
+        "write-ports"
       ],
       "rewrite": [
         [

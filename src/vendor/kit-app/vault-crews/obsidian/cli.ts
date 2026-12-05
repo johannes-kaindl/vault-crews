@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // The plugin's actions at the Obsidian CLI (`vault-crews:<name>`), under the contract of the kit (`cli-actions`).
 // Each action translates what the plugin already does into an answer; the work stays in `main.ts` and the core. No action starts a
 // run, calls a model or shows an endpoint address or a key. The answers are English and do not go through the plugin's i18n.
@@ -159,9 +159,10 @@ async function previewUndo(host: CrewsCliHost): Promise<CliOutcome> {
   }
   if (prepared.kind === "nothing") return { summary: "There is no run to undo.", effect: "unchanged", data: { run_id: null } };
   const { plan, runId, teamId } = prepared;
+  if (plan.unreadable.length > 0) throw new Error(`the saved state of ${plan.unreadable.join(", ")} cannot be read`);
   const deletes: string[] = [];
   for (const path of plan.deletes) if (await host.fileExists(path)) deletes.push(path);
-  const touched = [...plan.moves.flatMap((m) => [m.from, m.to]), ...plan.restores.map((r) => r.path), ...deletes];
+  const touched = [...plan.moves.flatMap((m) => [m.from, m.to]), ...plan.restores, ...deletes];
   // With an entry it cannot restore, the app asks a second question before it closes the run; the log is marked only then.
   const log = runLogPath(host.settings().crewRoot, runId);
   if (plan.unrestored.length === 0 && (await host.fileExists(log))) touched.push(log);
@@ -171,7 +172,7 @@ async function previewUndo(host: CrewsCliHost): Promise<CliOutcome> {
     summary: `Undo of the last run (${runId}, crew ${teamId}): move back ${plan.moves.length}, restore ${plan.restores.length}, put into the trash ${deletes.length}.`,
     details: [
       ...plan.moves.map((m) => `move back: ${m.from} -> ${m.to}`),
-      ...plan.restores.map((r) => `restore: ${r.path}`),
+      ...plan.restores.map((p) => `restore: ${p}`),
       ...deletes.map((p) => `trash: ${p}`),
       ...plan.conflicts.map((p) => `changed since the run: ${p}`),
       ...plan.skipped.map((p) => `left untouched: ${p}`),
@@ -180,7 +181,7 @@ async function previewUndo(host: CrewsCliHost): Promise<CliOutcome> {
     paths,
     needsReview: plan.unrestored,
     data: {
-      run_id: runId, crew_id: teamId, moves: plan.moves, restores: plan.restores.map((r) => r.path), deletes,
+      run_id: runId, crew_id: teamId, moves: plan.moves, restores: plan.restores, deletes,
       changed_since_run: plan.conflicts, left_untouched: plan.skipped, cannot_restore: plan.unrestored,
     },
   };

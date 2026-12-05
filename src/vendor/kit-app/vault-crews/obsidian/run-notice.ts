@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/obsidian/run-notice.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/obsidian/run-notice.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Notice mit einem Klick-Weg. Obsidian nimmt fuer eine Notice ein DocumentFragment an;
  *  ohne DOM (Unit-Tests) faellt sie auf den reinen Text zurueck. */
 export const NOTICE_WITH_LINK_MS = 12_000;

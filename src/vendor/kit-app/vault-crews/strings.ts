@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // UI-Strings des Plugins (EN kanonisch, DE Übersetzung) — registriert die vendorte
 // i18n-Engine (src/vendor/kit/i18n.ts). main.ts (Task 16b) ruft registerI18n() +
 // setLang(pickLang(getLanguage())) einmalig im onload auf, VOR addCommand/
@@ -99,7 +99,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
     "Plugin-wide maximum runtime for a single run. The run is aborted once this is exceeded, regardless of the team file.",
   "settings.safety.undoHistoryDepth.name": "Undo history depth",
   "settings.safety.undoHistoryDepth.desc":
-    "How many runs of the current day keep an undo snapshot. Older days thin out automatically: one snapshot per day for a week, then per week and per month, and after six months none. Snapshots live in a hidden plugin folder, not in your notes.",
+    "How many runs of the current day keep an undo snapshot. Restoring a run saves the state before it as a snapshot of its own, which counts too. Older days thin out automatically: one snapshot per day for a week, then per week and per month, and after six months none. Snapshots live in a hidden plugin folder, not in your notes.",
 
   // --- Settings — Advanced -------------------------------------------------
   "settings.advanced.heading": "Advanced",
@@ -163,24 +163,16 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   // --- Undo confirmation modal (Snapshot-Undo: Team, Zeitpunkt, Dateien) ------
   "common.cancel": "Cancel",
   "undo.title": "Undo last run?",
-  "undo.field.team": "Team",
-  "undo.field.time": "Time",
-  "undo.field.files": "Files",
-  "undo.warnDiscard": "Changed notes revert to their pre-run state and notes the run created are moved to trash — later unsaved edits are discarded.",
-  "undo.warnConflict": "{0} file(s) were changed after the run — roll back anyway?",
-  "undo.field.moves": "Moved back",
-  "undo.warnSkipped": "{0} moved note(s) stay where they are, because the note is no longer at the new path or the old path is taken again: {1}",
-  "undo.confirmButton": "Undo",
   "undo.logMarker": "> [!warning] This run was undone.",
   "notice.undo.ok": "Undo complete — restored {0} file(s) to the state before the run.",
   "notice.undo.okSkipped": "Undo complete — restored {0} file(s); {1} moved note(s) were left where they are.",
-  "notice.undo.partial": "Undo partly done — restored {0} file(s); {1} note(s) could not be restored, the run stays undoable.",
+  "notice.undo.partial": "Undo partly done — restored {0} file(s); {1} note(s) were not restored, the run stays undoable.",
   "undo.discard.title": "Discard run?",
   "undo.discard.intro": "{0} note(s) of this run cannot be restored:",
   "undo.discard.entry": "{0} — {1}",
-  "undo.discard.reason.gone": "no longer exists",
   "undo.discard.reason.changed": "not at its new path; the old path holds a different file or version",
   "undo.discard.reason.taken": "old path is taken, restorable once it is cleared",
+  "undo.discard.reason.blocked": "its path must not be written",
   "undo.discard.warn": "If you discard the run, the pre-run copies of these notes are lost and the run can no longer be undone. Otherwise it stays undoable until its snapshot expires.",
   "undo.discard.confirmButton": "Discard run",
   "notice.undo.discarded": "Run discarded — restored {0} file(s); {1} note(s) could not be restored, their pre-run copies are gone.",
@@ -415,7 +407,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
     "Plugin-weite Höchstlaufzeit für einen einzelnen Lauf. Der Lauf wird abgebrochen, sobald sie überschritten ist — unabhängig von der Team-Datei.",
   "settings.safety.undoHistoryDepth.name": "Undo-Verlauf-Tiefe",
   "settings.safety.undoHistoryDepth.desc":
-    "Wie viele Läufe des heutigen Tages einen Undo-Snapshot behalten. Ältere Tage dünnen automatisch aus: eine Sicherung je Tag eine Woche lang, danach je Woche und je Monat, nach sechs Monaten keine mehr. Snapshots liegen in einem versteckten Plugin-Ordner, nicht in deinen Notizen.",
+    "Wie viele Läufe des heutigen Tages einen Undo-Snapshot behalten. Jedes Zurückholen sichert den Stand davor als eigenen Snapshot, der mitzählt. Ältere Tage dünnen automatisch aus: eine Sicherung je Tag eine Woche lang, danach je Woche und je Monat, nach sechs Monaten keine mehr. Snapshots liegen in einem versteckten Plugin-Ordner, nicht in deinen Notizen.",
 
   // --- Settings — Advanced -------------------------------------------------
   "settings.advanced.heading": "Erweitert",
@@ -478,24 +470,16 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   // --- Undo-Bestätigungs-Modal (Snapshot-Undo: Team, Zeitpunkt, Dateien) ------
   "common.cancel": "Abbrechen",
   "undo.title": "Letzten Lauf rückgängig machen?",
-  "undo.field.team": "Team",
-  "undo.field.time": "Zeitpunkt",
-  "undo.field.files": "Dateien",
-  "undo.warnDiscard": "Geänderte Notizen werden auf den Stand vor dem Lauf zurückgesetzt und vom Lauf erzeugte Notizen in den Papierkorb verschoben — spätere ungespeicherte Änderungen gehen verloren.",
-  "undo.warnConflict": "{0} Datei(en) wurden nach dem Lauf geändert — trotzdem zurückrollen?",
-  "undo.field.moves": "Zurückverschoben",
-  "undo.warnSkipped": "{0} verschobene Notiz(en) bleiben, wo sie sind, weil die Notiz nicht mehr am neuen Pfad liegt oder der alte Pfad wieder belegt ist: {1}",
-  "undo.confirmButton": "Rückgängig machen",
   "undo.logMarker": "> [!warning] Dieser Lauf wurde rückgängig gemacht.",
   "notice.undo.ok": "Rückgängig gemacht — {0} Datei(en) auf den Stand vor dem Lauf zurückgesetzt.",
   "notice.undo.okSkipped": "Rückgängig gemacht — {0} Datei(en) zurückgesetzt; {1} verschobene Notiz(en) blieben, wo sie sind.",
-  "notice.undo.partial": "Rückgängig teilweise — {0} Datei(en) zurückgesetzt; {1} Notiz(en) konnten nicht wiederhergestellt werden, der Lauf bleibt rückgängig-fähig.",
+  "notice.undo.partial": "Rückgängig teilweise — {0} Datei(en) zurückgesetzt; {1} Notiz(en) wurden nicht zurückgesetzt, der Lauf bleibt rückgängig-fähig.",
   "undo.discard.title": "Lauf verwerfen?",
   "undo.discard.intro": "{0} Notiz(en) dieses Laufs können nicht wiederhergestellt werden:",
   "undo.discard.entry": "{0} — {1}",
-  "undo.discard.reason.gone": "nicht mehr vorhanden",
   "undo.discard.reason.changed": "nicht mehr am neuen Pfad; am alten Pfad liegt eine andere Datei oder Fassung",
   "undo.discard.reason.taken": "alter Pfad belegt, nach dem Freiräumen wiederherstellbar",
+  "undo.discard.reason.blocked": "sein Pfad darf nicht beschrieben werden",
   "undo.discard.warn": "Verwirfst du den Lauf, sind die Vorab-Abbilder dieser Notizen verloren und der Lauf lässt sich nicht mehr rückgängig machen. Sonst bleibt er rückgängig-fähig, bis sein Snapshot ausläuft.",
   "undo.discard.confirmButton": "Lauf verwerfen",
   "notice.undo.discarded": "Lauf verworfen — {0} Datei(en) zurückgesetzt; {1} Notiz(en) konnten nicht wiederhergestellt werden, ihre Vorab-Abbilder sind verloren.",

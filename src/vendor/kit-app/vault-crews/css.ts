@@ -1,14 +1,17 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/css.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/css.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — das CSS des Plugins (Welle 42): die eigenen Regeln zwischen den Kit-Konstanten der Bausteine, die Lauf-Panel, Modale und Einstellungs-Tab zeichnen. Das Kit injiziert kein CSS: das Plugin kopiert
 // `VAULT_CREWS_CSS` mit Kopf in seine `styles.css` (`npm run styles`); der Verdrahtungstest des Plugins vergleicht beide. Die Reihenfolge entspricht der bisherigen `styles.css` (Kaskade). Nur Theme-Variablen (UI-STANDARD §3).
 import { COLLAPSIBLE_CSS } from "../../kit-obsidian/collapsible";
 import { COPY_BUTTON_CSS } from "../../kit-obsidian/copy-button";
 import { ENDPOINT_LIST_CSS } from "../../kit-obsidian/endpoint-list";
 import { HUB_CSS } from "../../kit-obsidian/hub";
+import { REDLINE_CSS } from "../../kit-obsidian/redline";
 import { REQUEST_SECTION_CSS } from "../../kit-obsidian/request-section";
 import { SETTING_BODY_HOST_CSS } from "../../kit-obsidian/setting-body-host";
+import { SNAPSHOT_BROWSER_CSS } from "../../kit-obsidian/snapshot-browser";
 import { STATUS_INDICATOR_CSS } from "../../kit-obsidian/status-indicator";
 import { STREAM_AREA_CSS } from "../../kit-obsidian/stream-area";
+import { VERSION_LIST_CSS } from "../../kit-obsidian/version-list";
 
 const OWN_0 = `/* Vault Crews — Run-Panel (UI-STANDARD §3).
    Ein Präfix (vault-crews-), nur Obsidian-Theme-Variablen, kein !important,
@@ -319,4 +322,4 @@ const OWN_8 = `
 
 export const VAULT_CREWS_OWN_CSS = [OWN_0, OWN_1, OWN_2, OWN_3, OWN_4, OWN_5, OWN_6, OWN_7, OWN_8].join("");
 
-export const VAULT_CREWS_CSS = [OWN_0, HUB_CSS, OWN_1, STATUS_INDICATOR_CSS.trim(), OWN_2, COPY_BUTTON_CSS.trim(), OWN_3, STREAM_AREA_CSS.trim(), OWN_4, ENDPOINT_LIST_CSS.trim(), OWN_5, COLLAPSIBLE_CSS, OWN_6, REQUEST_SECTION_CSS.trim(), OWN_7, SETTING_BODY_HOST_CSS.trim(), OWN_8].join("");
+export const VAULT_CREWS_CSS = [OWN_0, HUB_CSS, OWN_1, STATUS_INDICATOR_CSS.trim(), OWN_2, COPY_BUTTON_CSS.trim(), OWN_3, STREAM_AREA_CSS.trim(), OWN_4, ENDPOINT_LIST_CSS.trim(), OWN_5, COLLAPSIBLE_CSS, OWN_6, REQUEST_SECTION_CSS.trim(), OWN_7, SETTING_BODY_HOST_CSS.trim(), OWN_8, VERSION_LIST_CSS, REDLINE_CSS, SNAPSHOT_BROWSER_CSS].join("");

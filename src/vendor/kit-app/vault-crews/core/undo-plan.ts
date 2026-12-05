@@ -1,98 +1,73 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/undo-plan.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
-/** Purer Undo-Planer (Design-Spec §4): berechnet aus einem SnapshotManifest + den
- *  aktuellen Inhalten die Rollback-Operationen. Reiner pure/obsidian-Split —
- *  I/O macht der Aufrufer (main.ts über VaultPort + SnapshotStore), hier lebt nur Logik.
- *  Import von obsidian ist verboten (check:pure). */
-import { fnv1a } from './collectors';
-import type { SnapshotManifest } from './ports';
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/undo-plan.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+/** Was „Letzten Lauf rückgängig machen“ täte, aus dem Rückhol-Plan des Kit-Laufs (code-kit `run-manifest`) in der Gliederung, die CLI-Vorschau und Verwerfen-Frage zeigen.
+ *  Rein: Lesen und Schreiben macht der Aufrufer. Import von obsidian ist verboten (check:pure). */
+import type { RunEntry, RunManifest, RunRestoreStep } from '../../../kit/run-manifest';
 
 export interface UndoPlan {
-	moves: { from: string; to: string }[];          // movedFrom gesetzt → Notiz vom neuen zurück an den alten Pfad (läuft vor restores)
-	skipped: string[];                              // Zug nicht ausführbar (Teilmenge von conflicts): Eintrag bleibt unberührt
-	restores: { path: string; content: string }[]; // existedBefore=true → Pre-Image zurückschreiben
-	deletes: string[];                              // existedBefore=false → in Papierkorb
-	conflicts: string[];                            // Warn-Overlay (Teilmenge von restores/deletes)
-	unrestored: string[];                           // Teilmenge von skipped: Eintrag trägt ein Vorab-Abbild (Blob), das nicht zurückgeschrieben wird
+	moves: { from: string; to: string }[];          // Notiz vom neuen zurück an den alten Pfad (läuft vor den Restores)
+	restores: string[];                             // Vorab-Stand zurückschreiben
+	deletes: string[];                              // vom Lauf angelegt → in Papierkorb
+	conflicts: string[];                            // seit dem Lauf geändert oder entfernt, dazu die übersprungenen
+	skipped: string[];                              // Rückholen nicht möglich: Eintrag bleibt unberührt
+	unrestored: string[];                           // Teilmenge von skipped: Eintrag trägt einen Vorab-Stand, der nicht zurückgeschrieben wird
 	unrestoredWhy: Record<string, UnrestoredReason>; // Pfad aus `unrestored` → Grund (für den Dialog „Lauf verwerfen“)
+	pending: string[];                              // Einträge, bei denen der Dialog noch etwas zurückholen kann
+	unreadable: string[];                           // Einträge, deren Vorab-Stand sich nicht lesen lässt
 }
 
 /** Ergebnis der ersten Hälfte von „Letzten Lauf rückgängig machen“ (lesen und planen, nichts schreiben): Dialog und CLI-Vorschau bauen darauf auf.
- *  `busy`: ein Lauf oder ein Rückgängig ist aktiv; `nothing`: kein rückgängig-fähiger Lauf mit Abbildern. */
+ *  `busy`: ein Lauf oder ein Rückgängig ist aktiv; `nothing`: kein rückgängig-fähiger Lauf mit Ständen. `id` ist die Kennung des Kit-Laufs. */
 export type UndoPreparation =
 	| { kind: 'busy' }
 	| { kind: 'nothing' }
-	| { kind: 'ready'; runId: string; teamId: string; when: number; files: string[]; plan: UndoPlan };
+	| { kind: 'ready'; runId: string; id: string; teamId: string; when: number; files: string[]; plan: UndoPlan };
 
-/** `gone`: an keinem der beiden Pfade liegt etwas. `changed`: die Notiz liegt nicht am neuen Pfad, der alte Pfad ist belegt
- *  (etwa von Hand zurückgeschoben und bearbeitet). `taken`: sie liegt noch am neuen Pfad, aber der alte Pfad ist belegt;
- *  nach dem Freiräumen des alten Pfads ist der Eintrag wiederherstellbar. */
-export type UnrestoredReason = 'gone' | 'changed' | 'taken';
+/** `taken`: die Notiz liegt noch am neuen Pfad, aber der alte ist belegt (nach dem Freiräumen wiederherstellbar). `changed`: sie liegt nicht am neuen Pfad, der alte ist belegt
+ *  (etwa von Hand zurückgeschoben und bearbeitet). `blocked`: der Pfad darf nicht beschrieben werden. */
+export type UnrestoredReason = 'taken' | 'changed' | 'blocked';
+
+export interface UndoState {
+	/** Pfad (`path` und `movedFrom`) → aktueller Text (`null`: keine Datei). */
+	current: ReadonlyMap<string, string | null>;
+	/** Vorab-Stände, Schlüssel `entry.saved`. */
+	saved: ReadonlyMap<string, string>;
+}
 
 /**
- * @param currentContents Pfad → aktueller Inhalt (null = existiert nicht mehr).
- * @param blobs           Blob-Name → Pre-Image-Inhalt.
- * conflict gdw. postHash!=null && (current===null || fnv1a(current) !== postHash) —
- * die Note wurde seit dem Lauf editiert/entfernt. postHash===null (Crash) → nie conflict.
- *
- * Ein Eintrag mit `movedFrom` (path = neuer Pfad) erzeugt einen Zug zurück und, nur bei `blob !== null`, das Zurückschreiben
- * des Vorab-Inhalts am alten Pfad. Liegt die Notiz nicht am neuen Pfad (`current[path] === null`), gilt: Liegt sie schon am alten Pfad
- * (`rename` scheiterte nach `captureMove`, oder ein erster Rücknahmeversuch zog sie zurück und scheiterte am Restore), trägt der
- * Eintrag einen Blob und ist `postHash` null oder gleich dem Hash des Inhalts am alten Pfad, wird der Blob ohne Zug dort
- * zurückgeschrieben. Jeder andere Fall ohne Notiz am neuen Pfad oder mit belegtem alten Pfad kommt ohne Zug und ohne Zurückschreiben
- * in `skipped` und `conflicts`: nie eine fremde Datei überschreiben. Trägt ein solcher Eintrag einen Blob, steht er zusätzlich
- * in `unrestored`; der Aufrufer verwirft den Snapshot dann nicht.
- * Liegt am alten Pfad schon genau der Vorab-Inhalt (`old === blobs[e.blob]`, etwa nach einem teilweisen Rückgängig, das die Notiz
- * zurückschob), ist der Eintrag erledigt: kein Zug, kein Zurückschreiben, weder in `skipped` noch in `unrestored`.
- * Ein Eintrag mit `movedFrom` und `existedBefore: false` kann nicht entstehen (die Quelle eines `note.move` lag vor dem Lauf im
- * Sammelmaterial); er bekäme hier nur den Zug zurück und kein Löschen.
+ * @param steps Der Rückhol-Plan (`restoreRun` mit `dryRun`). Ein Eintrag ohne Schritt ist gesperrt (Pfadregel).
+ * Ein Zug, dessen Vorab-Stand schon dem heutigen Inhalt gleicht, zählt nur als Zug: das Zurückschreiben änderte nichts.
  */
-export function buildUndoPlan(
-	manifest: SnapshotManifest,
-	currentContents: Record<string, string | null>,
-	blobs: Record<string, string>,
-): UndoPlan {
-	const restores: { path: string; content: string }[] = [];
-	const deletes: string[] = [];
-	const conflicts: string[] = [];
-	const moves: { from: string; to: string }[] = [];
-	const skipped: string[] = [];
-	const unrestored: string[] = [];
-	const unrestoredWhy: Record<string, UnrestoredReason> = {};
-	const at = (path: string): string | null => (path in currentContents ? currentContents[path] ?? null : null);
-
+export function buildUndoPlan(manifest: RunManifest, steps: readonly RunRestoreStep[], state: UndoState): UndoPlan {
+	const plan: UndoPlan = { moves: [], restores: [], deletes: [], conflicts: [], skipped: [], unrestored: [], unrestoredWhy: {}, pending: [], unreadable: [] };
+	const byPath = new Map(steps.map((s) => [s.path, s]));
+	const stuck = (e: RunEntry, why: UnrestoredReason): void => {
+		plan.skipped.push(e.path);
+		plan.conflicts.push(e.path);
+		if (e.saved === null) return;
+		plan.unrestored.push(e.path);
+		plan.unrestoredWhy[e.path] = why;
+	};
 	for (const e of manifest.entries) {
-		const current = at(e.path);
-		if (e.movedFrom !== undefined) {
-			const old = at(e.movedFrom);
-			if (current === null && old !== null && e.blob !== null && old === blobs[e.blob]) continue;
-			if (current === null && old !== null && e.blob !== null && (e.postHash === null || fnv1a(old) === e.postHash)) {
-				restores.push({ path: e.movedFrom, content: blobs[e.blob] ?? '' });
-				continue;
-			}
-			if (current === null || old !== null) {
-				skipped.push(e.path);
-				conflicts.push(e.path);
-				if (e.blob !== null) {
-					unrestored.push(e.path);
-					unrestoredWhy[e.path] = current !== null ? 'taken' : old === null ? 'gone' : 'changed';
-				}
-				continue;
-			}
-			if (e.postHash !== null && fnv1a(current) !== e.postHash) conflicts.push(e.path);
-			moves.push({ from: e.path, to: e.movedFrom });
-			if (e.blob !== null) restores.push({ path: e.movedFrom, content: blobs[e.blob] ?? '' });
+		const step = byPath.get(e.path);
+		if (step === undefined) { stuck(e, 'blocked'); continue; }
+		if (step.decision === 'done') {
+			// Vom Lauf angelegt und seither entfernt: nichts zu holen, aber eine Änderung seit dem Lauf.
+			if (!e.existed && e.afterHash !== null) plan.conflicts.push(e.path);
 			continue;
 		}
-		if (e.postHash !== null) {
-			const changed = current === null || fnv1a(current) !== e.postHash;
-			if (changed) conflicts.push(e.path);
+		if (step.decision === 'taken' || step.decision === 'missing') {
+			stuck(e, step.decision === 'taken' && (state.current.get(e.path) ?? null) !== null ? 'taken' : 'changed');
+			continue;
 		}
-		if (e.existedBefore) {
-			const content = e.blob !== null ? (blobs[e.blob] ?? '') : '';
-			restores.push({ path: e.path, content });
-		} else {
-			deletes.push(e.path);
+		plan.pending.push(e.path);
+		if (e.saved !== null && !state.saved.has(e.saved)) plan.unreadable.push(e.path);
+		if (step.decision === 'changed' || (step.decision === 'gone' && e.afterHash !== null)) plan.conflicts.push(e.path);
+		const moves = step.actions.some((a) => a.op === 'move');
+		for (const a of step.actions) {
+			if (a.op === 'move') plan.moves.push({ from: a.from, to: a.to });
+			else if (a.op === 'delete') plan.deletes.push(a.path);
+			else if (!(moves && state.saved.get(a.saved) === state.current.get(e.path))) plan.restores.push(a.path);
 		}
 	}
-	return { moves, restores, deletes, conflicts, skipped, unrestored, unrestoredWhy };
+	return plan;
 }

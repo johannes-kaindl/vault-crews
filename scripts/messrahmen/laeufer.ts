@@ -11,7 +11,7 @@ import { parse as parseYaml } from 'yaml';
 import { executeRun, type RunDeps } from '../../src/vendor/kit-app/vault-crews/core/orchestrator';
 import { LocalLlmClient } from '../../src/vendor/kit-app/vault-crews/core/local-llm-client';
 import { createCallRecorder } from '../../src/vendor/kit-app/vault-crews/core/call-log';
-import type { RequestPort, SnapshotManifest, SnapshotStore } from '../../src/vendor/kit-app/vault-crews/core/ports';
+import type { RequestPort, SnapshotStore } from '../../src/vendor/kit-app/vault-crews/core/ports';
 import { recordingTransport } from '../../src/vendor/kit/recording-transport';
 import { describeModel } from '../../src/vendor/kit/endpoint-source';
 import { createBackendProbe } from '../../src/vendor/kit/backend-probe';
@@ -95,24 +95,11 @@ function agentOf(teamMd: string): string {
 	return agent;
 }
 
-/** Snapshot-Store im Speicher: der Messrahmen misst kein Rückgängig, der Orchestrator braucht den Store trotzdem (write-ahead vor jedem Schreiben). */
+/** Snapshot-Store ohne Ablage: der Messrahmen misst kein Rückgängig, der Orchestrator braucht den Store trotzdem (write-ahead vor jedem Schreiben). */
 class SpeicherSnapshot implements SnapshotStore {
-	private readonly manifests = new Map<string, SnapshotManifest>();
-	async capture(runId: string, teamId: string, createdAt: number, path: string, existedBefore: boolean): Promise<void> {
-		const m = this.manifests.get(runId) ?? { runId, teamId, createdAt, entries: [] };
-		if (!m.entries.some((x) => x.path === path)) m.entries.push({ path, existedBefore, preHash: null, postHash: null, blob: null });
-		this.manifests.set(runId, m);
-	}
-	async captureMove(runId: string, teamId: string, createdAt: number, from: string, to: string): Promise<void> {
-		const m = this.manifests.get(runId) ?? { runId, teamId, createdAt, entries: [] };
-		m.entries.push({ path: to, movedFrom: from, existedBefore: true, preHash: null, postHash: null, blob: null });
-		this.manifests.set(runId, m);
-	}
+	async capture(): Promise<void> { /* nichts zu halten */ }
+	async captureMove(): Promise<void> { /* nichts zu halten */ }
 	async finalize(): Promise<void> { /* nichts zu halten */ }
-	async load(runId: string): Promise<SnapshotManifest | null> { return this.manifests.get(runId) ?? null; }
-	async readBlob(): Promise<string> { return ''; }
-	async discard(runId: string): Promise<void> { this.manifests.delete(runId); }
-	async list(): Promise<string[]> { return [...this.manifests.keys()]; }
 }
 
 /** Führt einen Lauf aus und legt Vault und `lauf.json` unter `laufDir(...)` ab. Ein Arm, der für die Familie nicht gilt, wirft. */

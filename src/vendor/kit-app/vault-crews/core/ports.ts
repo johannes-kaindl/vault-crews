@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Port-Interfaces (Dependency-Inversion): der pure-Layer kennt nur diese Verträge;
  *  Obsidian-/Node-Implementierungen leben in src/obsidian/. Quelle: Interface-Skelett (bindend). */
 import type { ActionOutcome, FmValue, RunResult } from './types';
@@ -34,6 +34,7 @@ export interface VaultPort {
 export interface MetadataPort {
 	listMarkdownFiles(folder: string): Promise<string[]>;
 	getFrontmatter(path: string): Promise<Record<string, unknown> | null>;
+	/** Text nach dem Frontmatter, wie ein Programm ihn liest: offene Änderungsmarken in abgelehnter Form (`pure/machine-read`). Nie zurückschreiben. */
 	getBody(path: string): Promise<string>;
 	/** Alle Tags des Vaults (ohne `#`) mit der Zahl der Notizen, die sie tragen; Reihenfolge unbestimmt. */
 	listTags(): Promise<{ tag: string; count: number }[]>;
@@ -125,40 +126,14 @@ export interface JsonTransport {
 	postJson(url: string, body: unknown, headers?: Record<string, string>): Promise<unknown>;
 }
 
-// ── Snapshot-Undo (Design-Spec 2026-07-06 §4): git-freies Sicherheitsnetz über die
-//    Obsidian-Adapter-API. buildUndoPlan (undo-plan.ts) rechnet damit; AdapterSnapshotStore
-//    (obsidian/) implementiert den Store. ──────────────────────────────────────────────
-export interface SnapshotEntry {
-	/** Pfad nach dem Lauf; bei einer verschobenen Notiz der NEUE Pfad (`movedFrom` trägt den alten). */
-	path: string;
-	/** Alter Pfad einer im Lauf verschobenen Notiz (`note.move`). Fehlt bei allen anderen Einträgen und in Manifesten vor dem Verschieben. */
-	movedFrom?: string;
-	existedBefore: boolean;
-	preHash: string | null;   // fnv1a des Pre-Image (null gdw. !existedBefore)
-	postHash: string | null;  // fnv1a des Post-Run-Inhalts (finalize; null nach Crash)
-	blob: string | null;      // Blob-Dateiname (null gdw. !existedBefore)
-}
-export interface SnapshotManifest {
-	runId: string;
-	teamId: string;
-	createdAt: number;
-	entries: SnapshotEntry[];
-}
+/** Der Stand vor dem Lauf, je Lauf (`runId`): die App legt ihn über den Kit-Baustein `run-snapshot` ab (`obsidian/snapshot-store.ts`), gelesen und zurückgeholt wird er dort. */
 export interface SnapshotStore {
-	/** Pre-Image erfassen; first-write-wins (no-op, wenn Pfad im Lauf schon erfasst).
-	 *  Persistiert Blob + Manifest write-ahead. */
-	capture(runId: string, teamId: string, createdAt: number, path: string, existedBefore: boolean, preContent: string | null): Promise<void>;
-	/** Verschiebung erfassen, BEVOR `rename` läuft (write-ahead). Gibt es schon einen Eintrag für `from` (die Notiz wurde vorher im Lauf geändert),
-	 *  bekommt er `path = to` und `movedFrom = from` und behält sein Pre-Image; sonst entsteht ein Nur-Zug-Eintrag ohne Blob.
-	 *  Ein Eintrag mit `movedFrom` und `existedBefore: false` kann nicht entstehen: die Quelle eines `note.move` liegt im Sammelmaterial,
-	 *  existierte also vor dem Lauf. Wiederholung desselben Paars ist ein No-op. */
+	/** Vorab-Stand von `path` sichern, BEVOR geschrieben wird (write-ahead); je Pfad nur beim ersten Mal. Wirft, wenn er sich nicht sichern lässt: dann wird nicht geschrieben. */
+	capture(runId: string, teamId: string, createdAt: number, path: string): Promise<void>;
+	/** Verschiebung erfassen, BEVOR `rename` läuft. Wurde die Quelle im Lauf schon gesichert, wandert ihr Vorab-Stand mit; eine Wiederholung ändert nichts. */
 	captureMove(runId: string, teamId: string, createdAt: number, from: string, to: string): Promise<void>;
-	/** Post-Run-Hashes nachtragen + Retention nach Kit-GFS (keepLast = Tiefe für den laufenden Tag) prunen. */
-	finalize(runId: string, postHashes: Record<string, string>, keepLast: number, now: number): Promise<void>;
-	load(runId: string): Promise<SnapshotManifest | null>;
-	readBlob(runId: string, blob: string): Promise<string>;
-	discard(runId: string): Promise<void>;
-	list(): Promise<string[]>;
+	/** Abschluss des Laufs: `left` ist, was er je Pfad hinterlassen hat (`null`: die Datei fehlt; nicht genannte gelten als unverändert). Danach dünnt die Aufbewahrung aus (`keepLast` = Tiefe für den laufenden Tag). */
+	finalize(runId: string, left: ReadonlyMap<string, string | null>, keepLast: number, now: number): Promise<void>;
 }
 
 export type RunEvent =

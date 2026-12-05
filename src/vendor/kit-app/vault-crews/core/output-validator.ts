@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/output-validator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/output-validator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Constrain-then-verify, Stufe 1 (Spec §3.4): Jede LLM-Ausgabe ist feindlicher Input.
  *  Extraktion ist tolerant (letzter Fence, Repair-Pass), Validierung ist hart (Schema,
  *  Quellbindung, Slug-Wertemengen). Die JSON-Suche liefert das Kit-Modul `llm-json`. */

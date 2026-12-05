@@ -1,10 +1,11 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { normalizePath, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
 import type { MetadataPort, VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
 import { ensureDir } from "../../../kit/ensure-dir";
 import { reservePath } from "../../../kit-obsidian/path-reservation";
+import { machineReadRange, machineReadText } from "../../../kit/machine-read";
 
 /**
  * Dünner VaultPort-Adapter über app.vault / app.fileManager.
@@ -191,8 +192,9 @@ export class ObsidianMetadataPort implements MetadataPort {
     if (!f) throw new Error(`vault-crews: Datei nicht gefunden: ${normalizePath(path)}`);
     const raw = await this.app.vault.cachedRead(f);
     const pos = this.app.metadataCache.getFileCache(f)?.frontmatterPosition;
-    if (!pos) return raw;
+    // Der Body wird Systemprompt: gelesen in abgelehnter Form (offene Änderungsmarken steuern nichts), aus der ganzen Notiz.
+    if (!pos) return machineReadText(raw);
     // Alles nach dem End-Offset der schließenden `---`, plus den folgenden Zeilenumbruch:
-    return raw.slice(pos.end.offset).replace(/^\r?\n/, "");
+    return machineReadRange(raw, pos.end.offset, raw.length).replace(/^\r?\n/, "");
   }
 }

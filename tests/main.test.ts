@@ -18,7 +18,7 @@ describe("Verdrahtung", () => {
     const plugin = new VaultCrewsPlugin(makeFakeApp() as App, MANIFEST);
     await plugin.onload();
     const mock = plugin as unknown as Mock;
-    expect(mock.commands.map((c) => c.id)).toEqual(["run-crew", "abort-current-run", "undo-last-run", "open-crews-panel", "open-last-run-log", "show-crew-folder", "install-example-crews"]);
+    expect(mock.commands.map((c) => c.id)).toEqual(["run-crew", "abort-current-run", "undo-last-run", "file-versions", "open-crews-panel", "open-last-run-log", "show-crew-folder", "install-example-crews"]);
     expect(Object.keys(mock.views)).toEqual(["vault-crews-panel"]);
     expect(mock.settingTabs).toHaveLength(1);
     expect(Object.keys(mock.cliHandlers)).toEqual(["status", "list-crews", "last-run", "undo", "abort"].map((n) => `${MANIFEST.id}:${n}`));

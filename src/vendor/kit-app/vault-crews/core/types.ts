@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Geteilte Datentypen des pure-Layers — Quelle: Interface-Skelett
  *  Cockpit _SDD/2026-07-02-vault-crews-v1-interfaces.md (bindend). */
 

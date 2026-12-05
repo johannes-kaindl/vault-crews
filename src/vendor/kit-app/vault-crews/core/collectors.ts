@@ -1,10 +1,11 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministische Kontext-Beschaffung (Spec §3.2/§4.2): Collectors laufen im Plugin,
  *  nie im LLM. Sie normalisieren YAML-Pathologien ([null]-Listen, fehlende Keys) und
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
 import { fnv1a32Hex } from '../../../kit/fnv1a';
 import { summarizeList } from '../../../kit/list-summary';
 import { parseFrontmatter } from '../../../kit/frontmatter';
+import { machineReadText } from '../../../kit/machine-read';
 import { isDenied, normalizeVaultPath } from './paths';
 import { buildSlugTable, isEnumField } from './slug-mapper';
 import type { MetadataPort, VaultPort } from './ports';
@@ -137,7 +138,8 @@ async function readNotes(
 		const path = normalizeVaultPath(raw);
 		if (isDenied(path, deps.denylist) || !(await deps.vault.exists(path))) continue;
 		const full = await deps.vault.read(path);
-		const capped = capContent(full, total);
+		// Zum Modell geht die abgelehnte Form (offene Änderungsmarken steuern nichts); der Vergleichsstand `contentHash` bleibt roh.
+		const capped = capContent(machineReadText(full), total);
 		total = capped.total;
 		if (capped.cut !== null) truncated[path] = capped.cut;
 		files.push({
@@ -222,7 +224,7 @@ async function tasknotesQuery(def: CollectorTaskDef, deps: CollectorDeps): Promi
 		}
 		let content: string | null = null;
 		if (includeContent) {
-			const capped = capContent(e.raw, contentTotal);
+			const capped = capContent(machineReadText(e.raw), contentTotal);
 			content = capped.content;
 			contentTotal = capped.total;
 			if (capped.cut !== null) truncated[e.path] = capped.cut;

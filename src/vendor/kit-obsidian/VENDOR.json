@@ -1,8 +1,8 @@
 {
   "source": "obsidian-kit",
-  "version": "0.128.0",
-  "sha": "3f19ab3",
-  "vendored": "chat-transport.ts, confirm.ts, endpoint-list.ts, model-picker.ts, settings_walker.ts, folder-suggest.ts, folder-hide.ts, stream-area.ts, endpoint-source.ts, help-setting.ts, hub.ts, clipboard.ts, collapsible.ts, request-section.ts, request-session.ts, backend-probe.ts, endpoint-secrets.ts, endpoint-status-text.ts, llm-connection-strings.ts, secrets.ts, shortcuts-bridge.ts, plugin-api.ts, status-indicator.ts, safe-file-name.ts, status-bar-item.ts, setting-body-host.ts, copy-button.ts, plugin-settings.ts, path-reservation.ts, open-note.ts, resolve-link.ts, plugin-language.ts, watch-folder.ts, cli-actions.ts",
+  "version": "0.130.0",
+  "sha": "bb98d32",
+  "vendored": "chat-transport.ts, confirm.ts, endpoint-list.ts, model-picker.ts, settings_walker.ts, folder-suggest.ts, folder-hide.ts, stream-area.ts, endpoint-source.ts, help-setting.ts, hub.ts, clipboard.ts, collapsible.ts, request-section.ts, request-session.ts, backend-probe.ts, endpoint-secrets.ts, endpoint-status-text.ts, llm-connection-strings.ts, secrets.ts, shortcuts-bridge.ts, plugin-api.ts, status-indicator.ts, safe-file-name.ts, status-bar-item.ts, setting-body-host.ts, copy-button.ts, plugin-settings.ts, path-reservation.ts, open-note.ts, resolve-link.ts, plugin-language.ts, watch-folder.ts, cli-actions.ts, redline.ts, redline-strings.ts, snapshot-browser.ts, file-snapshot.ts, run-restore-modal.ts, run-snapshot.ts, snapshot-strings.ts, version-list.ts, write-ports.ts",
   "note": "Verbatim snapshot. Never hand-edit. Pins in tools/kit-sync.json, re-vendor via tools/sync-kit.sh (zentrales kit-sync im Dach). endpoint-list.ts, model-picker.ts und endpoint-source.ts tragen EINE mechanische Abweichung: kit-interne Importe ../vendor/code-kit/{pure,web}/ sind auf ../kit/ umgeschrieben (Vendor-Layout). Bei jedem Re-Vendoring reproduzieren; sonst darf nichts abweichen. stream-area.ts ist verbatim (keine Kit-internen Importe). chat-transport.ts traegt zusaetzlich eine zweite Abweichung: ./chat-client → ../kit/chat-client (das Nachbarmodul liegt in der pure-Ablage).",
   "license": "AGPL-3.0-or-later"
 }

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -705,9 +705,7 @@ class RunFsm {
 			// Copy-on-Write: Pre-Image sichern, BEVOR der Executor schreibt (first-write-wins
 			// macht der Store). Ein Throw hier → Aktion failed, nie Write ohne Sicherheitsnetz.
 			preWrite: async (path) => {
-				const existed = await this.deps.vault.exists(path);
-				const pre = existed ? await this.deps.vault.read(path) : null;
-				await this.deps.snapshot.capture(this.state.runId, this.state.teamId, this.state.startedAt, path, existed, pre);
+				await this.deps.snapshot.capture(this.state.runId, this.state.teamId, this.state.startedAt, path);
 			},
 			// Verschiebung: den Zug write-ahead erfassen, BEVOR rename läuft (Throw → Aktion failed, Notiz bleibt). Ein früher gesicherter
 			// Vorab-Inhalt der Quelle wandert mit auf den neuen Pfad; finalize trägt den Hash am neuen Pfad aus dem Schreibregister nach.
@@ -761,16 +759,15 @@ class RunFsm {
 		}
 	}
 
-	/** Post-Run-Hashes je geschriebenem Pfad für die Konflikt-Erkennung beim Undo
-	 *  (Note nach dem Lauf manuell editiert?). Ein seither entfernter Pfad → kein postHash. */
+	/** Was der Lauf je geschriebenem Pfad hinterlassen hat, für die Erkennung späterer Änderungen beim Rückgängig. Ein seither entfernter Pfad ist `null`; ein nicht lesbarer bleibt ungenannt (gilt als unverändert, eine Abweichung also als Änderung). */
 	private async sealSnapshot(): Promise<void> {
 		const written = this.uniqueWrites();
 		if (written.length === 0) return;
-		const postHashes: Record<string, string> = {};
+		const left = new Map<string, string | null>();
 		for (const p of written) {
-			try { postHashes[p] = fnv1a(await this.deps.vault.read(p)); } catch { /* seither entfernt */ }
+			try { left.set(p, (await this.deps.vault.exists(p)) ? await this.deps.vault.read(p) : null); } catch { /* nicht lesbar */ }
 		}
-		await this.deps.snapshot.finalize(this.state.runId, postHashes, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
+		await this.deps.snapshot.finalize(this.state.runId, left, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
 	}
 
 	// ── Terminierung ────────────────────────────────────────────────────────

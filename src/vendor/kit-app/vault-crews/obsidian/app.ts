@@ -1,9 +1,9 @@
-// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.130.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
 // Reihenfolge in `load` (PROF-OBS-07): registerI18n() + Sprache ZUERST, vor addCommand/addRibbonIcon/addSettingTab — sonst rendern die t()-Aufrufe die Keys.
-// Netzwerk nur über die injizierten Transports (nie globales fetch); das Undo-Netz läuft git-frei über den AdapterSnapshotStore (app.vault.adapter).
+// Netzwerk nur über die injizierten Transports (nie globales fetch); das Undo-Netz läuft git-frei über den Kit-Lauf `run-snapshot` (app.vault.adapter).
 import {
   FuzzySuggestModal,
   Notice,
@@ -73,7 +73,11 @@ import { requestUrlTransport, xhrSseTransport } from "../../../kit-obsidian/chat
 import type { SseTransport } from "../../../kit/chat-client";
 import { recordingTransport } from "../../../kit/recording-transport";
 import { createCallRecorder, type CallRecorder } from "../core/call-log";
-import { AdapterSnapshotStore } from "./snapshot-store";
+import { CREW_RUNS, RunSnapshotStore, discardCrewRun, findCrewRun } from "./snapshot-store";
+import { listRuns, readCheckedRun, restorePathRule, restoreRun, vaultRunIo, type RunInfo, type RunSnapshotIo } from "../../../kit-obsidian/run-snapshot";
+import { openRunRestoreModal, restoreRunInteractive } from "../../../kit-obsidian/run-restore-modal";
+import { addSnapshotBrowserCommand } from "../../../kit-obsidian/snapshot-browser";
+import type { RunRestoreStringsOverride } from "../../../kit-obsidian/snapshot-strings";
 import { LocalLlmClient } from "../core/local-llm-client";
 import { createVaultCrewsApi, type VaultCrewsPluginApi } from "../core/api";
 import { inspectCrew, runJob } from "../core/crew-run";
@@ -472,7 +476,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private initPorts(): void {
     this.vault = new ObsidianVaultPort(this.app);
     this.meta = new ObsidianMetadataPort(this.app);
-    this.snapshot = new AdapterSnapshotStore(this.app);
+    this.snapshot = new RunSnapshotStore(this.app);
     this.clock = realClock;
     this.llm = this.buildLlmClient();
   }
@@ -515,6 +519,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     this.plugin.addCommand({ id: "run-crew", name: t("cmd.runCrew"), callback: () => { this.openTeamPicker(); } });
     this.plugin.addCommand({ id: "abort-current-run", name: t("cmd.abortRun"), callback: () => { this.abortCurrentRun(); } });
     this.plugin.addCommand({ id: "undo-last-run", name: t("cmd.undoLastRun"), callback: () => { this.undoLastRun(); } });
+    this.registerSnapshotBrowser();
     this.plugin.addCommand({ id: "open-crews-panel", name: t("cmd.openPanel"), callback: () => { void this.activatePanel(); } });
     this.plugin.addCommand({ id: "open-last-run-log", name: t("cmd.openLastRunLog"), callback: () => { this.openLog(); } });
     this.plugin.addCommand({ id: "show-crew-folder", name: t("cmd.showCrewFolder"), callback: () => { this.showCrewFolder(); } });
@@ -1034,99 +1039,94 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     const recent = this.mostRecentRun();
     if (recent === null || !recent.info.undoable) return { kind: "nothing" };
     const runId = recent.info.runId;
-    const manifest = await this.snapshot.load(runId);
-    if (manifest === null || manifest.entries.length === 0) return { kind: "nothing" };
-
-    // Aktuelle Inhalte + Pre-Image-Blobs einsammeln, dann den reinen Planer entscheiden lassen.
-    const currentContents: Record<string, string | null> = {};
-    const blobs: Record<string, string> = {};
-    for (const e of manifest.entries) {
-      // Bei einer verschobenen Notiz zählt auch der alte Pfad: ist er wieder belegt, bewegt das Undo nichts.
-      for (const path of e.movedFrom !== undefined ? [e.path, e.movedFrom] : [e.path]) {
-        currentContents[path] = (await this.vault.exists(path)) ? await this.vault.read(path) : null;
-      }
-      if (e.blob !== null) blobs[e.blob] = await this.snapshot.readBlob(runId, e.blob);
-    }
-    const plan = buildUndoPlan(manifest, currentContents, blobs);
-    return { kind: "ready", runId, teamId: recent.teamId, when: recent.info.when, files: manifest.entries.map((e) => e.path), plan };
+    const run = await findCrewRun(this.app, runId);
+    if (run === null || run.manifest.entries.length === 0) return { kind: "nothing" };
+    const plan = await this.planUndo(run.id);
+    return { kind: "ready", runId, id: run.id, teamId: recent.teamId, when: recent.info.when, files: run.manifest.entries.map((e) => e.path), plan };
   }
 
-  private async startUndo(): Promise<void> {
-    const prepared = await this.prepareUndo();
-    if (prepared.kind !== "ready") {
-      new Notice(t(prepared.kind === "busy" ? "notice.run.inProgress" : "notice.run.noLastRun"));
-      return;
+  /** Der Rückhol-Plan eines Laufs (`id` aus `listRuns`) nach dem heutigen Stand. Gesperrte Pfade (Pfadregel des Kits) werden nicht gelesen. */
+  private async planUndo(id: string): Promise<UndoPlan> {
+    const allow = restorePathRule(this.app, { pluginId: CREW_RUNS.pluginId, id });
+    const checked = await readCheckedRun(this.app, { ...CREW_RUNS, id, allow });
+    const { steps } = await restoreRun(this.app, { ...CREW_RUNS, id, checked, dryRun: true });
+    const io = vaultRunIo(this.app);
+    const current = new Map<string, string | null>();
+    for (const e of checked.manifest.entries) {
+      for (const path of e.movedFrom !== undefined ? [e.path, e.movedFrom] : [e.path]) if (allow(path)) current.set(path, await io.read(path));
     }
-    const { runId, teamId, when, files, plan } = prepared;
-    const lines = [
-      `${t("undo.field.team")}: ${this.teamName(teamId)}`,
-      `${t("undo.field.time")}: ${new Date(when).toLocaleString()}`,
-      `${t("undo.field.files")}: ${files.length > 0 ? files.join(", ") : "—"}`,
-      t("undo.warnDiscard"),
-    ];
-    // Note nach dem Lauf manuell editiert? Explizit warnen (nie STILL überschreiben).
-    if (plan.moves.length > 0) lines.push(`${t("undo.field.moves")}: ${plan.moves.map((m) => `${m.from} → ${m.to}`).join(", ")}`);
-    if (plan.skipped.length > 0) lines.push(t("undo.warnSkipped", plan.skipped.length, plan.skipped.join(", ")));
-    const otherConflicts = plan.conflicts.length - plan.skipped.length;
-    if (otherConflicts > 0) lines.push(t("undo.warnConflict", otherConflicts));
-    const confirmed = await confirmAction(this.app, {
-      title: t("undo.title"),
-      message: lines,
-      confirmLabel: t("undo.confirmButton"),
-      cancelLabel: t("common.cancel"),
-      // Rückgängig ist wiederherstellend, nicht zerstörend — der Bestätigen-Button
-      // bleibt der CTA, den er vor dem Kit-Andock hatte (statt des Kit-Defaults „destruktiv").
-      warning: false,
-    });
-    if (confirmed) await this.applyUndo(runId, teamId, plan);
+    return buildUndoPlan(checked.manifest, steps, { current, saved: checked.saved });
   }
 
-  /** Plan und Abbilder stammen aus der Zeit vor dem Dialog: läuft inzwischen etwas oder gibt es einen neueren Lauf, wird nichts
-   *  zurückgeschrieben. Während des Zurückschreibens belegt das Rückgängig die Schlange, API-Läufe warten. */
-  private async applyUndo(runId: string, teamId: string, plan: UndoPlan): Promise<void> {
+  private undoStrings(teamId: string, when: number): RunRestoreStringsOverride {
+    return { lang: getLang() === "de" ? "de" : "en", title: `${t("undo.title")} · ${this.teamName(teamId)}, ${new Date(when).toLocaleString()}` };
+  }
+
+  /** Während des Zurückschreibens belegt das Rückgängig die Schlange, API-Läufe warten. Der Plan stammt aus der Zeit vor dem Dialog: läuft inzwischen etwas oder gibt es
+   *  einen neueren Lauf, wird nichts zurückgeschrieben (`null`, mit Meldung). */
+  private claimUndo(runId: string): (() => void) | null {
     const release = this.queue.hold();
     if (release === null) {
       new Notice(t("notice.run.inProgress"));
-      return;
+      return null;
     }
+    const latest = this.mostRecentRun();
+    if (latest === null || latest.info.runId !== runId || !latest.info.undoable) {
+      release();
+      new Notice(t("notice.undo.outdated"));
+      return null;
+    }
+    return release;
+  }
+
+  /** Der Kit-Dialog „Lauf zurückholen“: je Datei ein Haken, seit dem Lauf Geändertes nicht angehakt; davor sichert der Baustein den heutigen Stand als eigenen Lauf. */
+  private async startUndo(): Promise<void> {
+    const held: { release: (() => void) | null } = { release: null };
     try {
-      const latest = this.mostRecentRun();
-      if (latest === null || latest.info.runId !== runId || !latest.info.undoable) {
-        new Notice(t("notice.undo.outdated"));
+      const prepared = await this.prepareUndo();
+      if (prepared.kind !== "ready") {
+        new Notice(t(prepared.kind === "busy" ? "notice.run.inProgress" : "notice.run.noLastRun"));
         return;
       }
-      await this.performUndo(runId, teamId, plan);
+      const { runId, id, teamId, when, plan } = prepared;
+      // Nichts, was der Dialog zurückholen könnte: dann bleibt nur die Frage „Lauf verwerfen“ oder der Abschluss.
+      if (plan.pending.length === 0) {
+        held.release = this.claimUndo(runId);
+        if (held.release !== null) await this.settleUndo(runId, id, teamId, plan, null);
+        return;
+      }
+      const strings = this.undoStrings(teamId, when);
+      const outcome = await restoreRunInteractive(this.app, {
+        ...CREW_RUNS, id, strings,
+        confirm: async (rows) => {
+          const chosen = await openRunRestoreModal(this.app, rows, { strings });
+          if (chosen === null || chosen.size === 0) return chosen;
+          held.release = this.claimUndo(runId);
+          return held.release === null ? null : chosen;
+        },
+      });
+      if (outcome.status === "restored") await this.settleUndo(runId, id, teamId, plan, outcome.restored.length);
+      else if (outcome.status === "nothing") await this.settleUndo(runId, id, teamId, plan, null);
+    } catch {
+      new Notice(t("notice.undo.failed"));
     } finally {
-      release();
+      held.release?.();
     }
   }
 
-  /** Snapshot-Undo (Design-Spec §8): verschobene Notes zurück an den alten Pfad (zuerst, damit ein
-   *  Vorab-Inhalt dort landet), geänderte Existenz-Notes aus dem Pre-Image zurückschreiben, vom Lauf
-   *  erzeugte Notes in den Papierkorb. Danach Snapshot verwerfen + run.md markieren. Kein git. */
-  private async performUndo(runId: string, teamId: string, plan: UndoPlan): Promise<void> {
-    try {
-      for (const m of plan.moves) await this.vault.rename(m.from, m.to);
-      for (const r of plan.restores) {
-        if (await this.vault.exists(r.path)) await this.vault.modify(r.path, r.content);
-        else await this.vault.create(r.path, r.content);
-      }
-      for (const p of plan.deletes) {
-        if (await this.vault.exists(p)) await this.vault.trash(p);
-      }
-    } catch {
-      new Notice(t("notice.undo.failed"));
+  /** Nach dem Zurückholen (`restored`: Zahl der geholten Dateien; `null`: der Dialog lief nicht): Bleibt etwas, das sich noch holen lässt, bleibt der Lauf rückgängig-fähig.
+   *  Bleibt nur ein Vorab-Stand, der sich nicht zurückschreiben lässt, fragt der zweite (zerstörende) Dialog, ob der Lauf verworfen werden soll. */
+  private async settleUndo(runId: string, id: string, teamId: string, before: UndoPlan, restored: number | null): Promise<void> {
+    const rest = await this.planUndo(id);
+    const count = restored ?? 0;
+    if (rest.pending.length > 0) {
+      new Notice(t("notice.undo.partial", count, rest.pending.length + rest.unrestored.length));
       return;
     }
-    // Ein Eintrag zählt einmal: ein Zug samt Zurückschreiben des Vorab-Inhalts sind eine Datei.
-    const movedBack = new Set(plan.moves.map((m) => m.to));
-    const restored = plan.moves.length + plan.restores.filter((r) => !movedBack.has(r.path)).length + plan.deletes.length;
-    // Ein übersprungener Eintrag mit Vorab-Abbild ist nicht zurückgesetzt: Snapshot und Rückgängig-Fähigkeit bleiben,
-    // es sei denn, der Nutzer verwirft den Lauf im zweiten (zerstörenden) Dialog.
-    if (plan.unrestored.length > 0) {
+    if (rest.unrestored.length > 0) {
       const lines = [
-        t("undo.discard.intro", plan.unrestored.length),
-        ...plan.unrestored.map((path) => t("undo.discard.entry", path, t(`undo.discard.reason.${plan.unrestoredWhy[path] ?? "gone"}`))),
+        t("undo.discard.intro", rest.unrestored.length),
+        ...rest.unrestored.map((path) => t("undo.discard.entry", path, t(`undo.discard.reason.${rest.unrestoredWhy[path] ?? "changed"}`))),
         t("undo.discard.warn"),
       ];
       const discard = await confirmAction(this.app, {
@@ -1137,23 +1137,63 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
         warning: true,
       });
       if (!discard) {
-        new Notice(t("notice.undo.partial", restored, plan.unrestored.length));
+        new Notice(t("notice.undo.partial", count, rest.unrestored.length));
         return;
       }
+      await discardCrewRun(this.app, id);
       await this.finishUndo(runId, teamId);
-      new Notice(t("notice.undo.discarded", restored, plan.unrestored.length));
+      new Notice(t("notice.undo.discarded", count, rest.unrestored.length));
       return;
     }
     await this.finishUndo(runId, teamId);
-    new Notice(plan.skipped.length > 0 ? t("notice.undo.okSkipped", restored, plan.skipped.length) : t("notice.undo.ok", restored));
+    // Übersprungen laut dem Plan VOR dem Zurückholen: ein zurückgeschobener reiner Zug sieht danach selbst wie belegt aus.
+    if (before.skipped.length > 0) new Notice(t("notice.undo.okSkipped", count, before.skipped.length));
+    else if (restored === null) new Notice(t("notice.undo.ok", count));
   }
 
-  /** Lauf abschließen: Snapshot verwerfen, nicht mehr rückgängig-fähig, run.md markieren. */
+  /** Lauf abschließen: nicht mehr rückgängig-fähig, run.md markieren. Der Stand bleibt liegen (Stände dieser Datei) und dünnt mit den anderen aus. */
   private async finishUndo(runId: string, teamId: string): Promise<void> {
-    await this.snapshot.discard(runId);
     const info = this.lastRuns[teamId];
     if (info !== undefined && info.runId === runId) { info.undoable = false; void this.saveSettings(); }
     await this.markRunUndone(runId);
+  }
+
+  /** „Stände dieser Datei“ (Kit): die Läufe, die die aktive Datei berührt haben, mit „Ganzen Lauf zurückholen“. */
+  private registerSnapshotBrowser(): void {
+    addSnapshotBrowserCommand(this.plugin, {
+      ...CREW_RUNS,
+      strings: { lang: getLang() === "de" ? "de" : "en" },
+      io: this.guardedRunIo(),
+      runLabel: (run: RunInfo) => {
+        const teamId = run.manifest.meta?.teamId;
+        return typeof teamId === "string" ? this.teamName(teamId) : run.manifest.origin;
+      },
+      onRestored: (id) => { if (id !== undefined) void this.runRestored(id); },
+    });
+  }
+
+  /** Schreibwege für das Zurückholen aus „Stände dieser Datei“: solange eine Crew läuft, schreibt es nicht. */
+  private guardedRunIo(): RunSnapshotIo {
+    const io = (): RunSnapshotIo => vaultRunIo(this.app);
+    const idle = (): void => { if (this.queue.status().running !== null) throw new Error(t("notice.run.inProgress")); };
+    return {
+      read: (path) => io().read(path),
+      write: async (path, text) => { idle(); await io().write(path, text); },
+      remove: async (path) => { idle(); await io().remove(path); },
+      rename: async (from, to) => { idle(); await io().rename(from, to); },
+    };
+  }
+
+  /** Wurde der rückgängig-fähige Lauf aus „Stände dieser Datei“ vollständig zurückgeholt, gilt er als rückgängig gemacht. */
+  private async runRestored(id: string): Promise<void> {
+    try {
+      const run = (await listRuns(this.app, CREW_RUNS)).runs.find((r) => r.id === id);
+      const runId = run?.manifest.meta?.runId;
+      const last = Object.entries(this.lastRuns).find(([, info]) => info.runId === runId && info.undoable);
+      if (typeof runId !== "string" || last === undefined) return;
+      const rest = await this.planUndo(id);
+      if (rest.pending.length === 0 && rest.unrestored.length === 0) await this.finishUndo(runId, last[0]);
+    } catch { /* der Lauf bleibt rückgängig-fähig */ }
   }
 
   /** run.md des rückgängig gemachten Laufs mit einem Hinweis versehen (best effort). */
