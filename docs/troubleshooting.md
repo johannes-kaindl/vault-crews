@@ -111,13 +111,13 @@ The setting is off by default: run folders are never cleaned up, so every run ke
 
 **Fix:** wait for the running crew or use **Abort current run**. After a crash the plugin offers **Recover interrupted run** on the next start — **Finish orphaned run (keep partial changes)** commits what was written so far and clears the lock; the changes stay undoable.
 
-## Undo warns that files were changed
+## Undo leaves a file unticked
 
-> N file(s) were changed after the run — roll back anyway?
+> changed since — not selected. Tick to overwrite anyway.
 
-**Cause:** you edited a note after the run. Undo restores the pre-run state, so your later edit would be lost.
+**Cause:** the note was edited after the run. Restoring it would overwrite that edit, so it is not preselected. A note that is not valid UTF-8 and was moved by 0.34.0 or older is listed this way even when nobody touched it.
 
-**Fix:** copy your edit out first, or confirm to roll back anyway. Notes the run created go to the Obsidian trash, never a hard delete.
+**Fix:** leave it unticked to keep the edit, or tick it to restore the state before the run anyway. The current state is saved before the undo writes, so you can get it back with **Versions of this file**. Notes the run created go to the Obsidian trash, never a hard delete.
 
 ## The model kept reasoning
 

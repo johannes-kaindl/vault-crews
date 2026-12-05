@@ -27,6 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Moving a note can damage a linking note that is not valid UTF-8: Obsidian rewrites it while updating the link, and the undo snapshot does not hold it. This also happens when you rename a file by hand.
 - Going back to 0.34.0 or older, runs made with this version cannot be undone there: older versions do not read `snapshots/by-run/`.
+- Undoing a move made by 0.34.0 or older: a moved note that is not valid UTF-8 is listed as changed since the run and left unticked even if nobody touched it; ticking it moves it back byte for byte.
 
 ## [0.34.0] — 2026-12-05
 

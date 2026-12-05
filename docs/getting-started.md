@@ -46,6 +46,6 @@ When the run ends a notice reads "Note tagger: run completed — N file(s) writt
 ## 7. Read the log and undo
 
 - **Open log** (in the panel's result card or the notice) opens `run.md`: what the crew collected, what the model proposed, what was written and what was skipped.
-- **Undo** in the panel's **History** tab, or the command **Undo last run**, shows the team, the time and the files it would restore and asks before it acts. Confirm, and the notes are back in their pre-run state — no git repository needed.
+- **Undo** in the panel's **History** tab, or the command **Undo last run**, shows the team, the time and each file it would restore, and asks before it acts. Files unchanged since the run are preselected. Confirm, and the notes are back in their pre-run state — no git repository needed.
 
 That is the whole loop. To write your own crews, see [Writing your own crews](https://github.com/johannes-kaindl/vault-crews/blob/main/README.md#writing-your-own-crews) in the README.
