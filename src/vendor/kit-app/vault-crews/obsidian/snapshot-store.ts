@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.127.0, src/apps/vault-crews/obsidian/snapshot-store.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/obsidian/snapshot-store.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** SnapshotStore über app.vault.adapter (Design-Spec §3/§4): der Store liegt versteckt
  *  unter <configDir>/plugins/vault-crews/undo/ und ist NICHT im TFile-Index — daher
  *  Adapter-I/O (nicht vault.read/modify). Manifest wird write-ahead pro capture

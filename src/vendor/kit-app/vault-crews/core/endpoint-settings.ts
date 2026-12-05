@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.127.0, src/apps/vault-crews/core/endpoint-settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/endpoint-settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Migration der Endpunkt-Einstellungen aus dem Alt-Format (Liste roher URL-Strings plus
  *  EIN globales Modellfeld) in das Kit-Format: ein Eintrag je Endpunkt, der URL, Schlüssel
  *  und Modell zusammen trägt.

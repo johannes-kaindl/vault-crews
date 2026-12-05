@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.127.0, src/apps/vault-crews/core/request-text.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/request-text.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // uebernommen aus lingotuner/src/core/request-text.ts und settings-tab.ts (fieldStateText), 2026-09-30
 import { t } from "../../../kit/i18n";
 import type { Deviation, DeviationKind, FieldExplain } from "../../../kit/sampling-profiles";

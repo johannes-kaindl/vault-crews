@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.127.0, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Run-Panel (Spec §6.2 + UI-STANDARD §4): ein einziger View mit interner
 // Tab-Navigation (Titel → Hub-Tab-Leiste mit Panels → optionale Statuszeile). Die Tab-Leiste
 // ist der Kit-Hub (`buildHubInto`); die View hält runState (aus Orchestrator-Events), den

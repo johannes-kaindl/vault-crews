@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.127.0, src/apps/vault-crews/core/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Der eine Startweg aller Läufe (Seitenleiste, Befehl, Intervall, Plugin-API): ein Lauf zur Zeit, davor eine Schlange im Speicher (FIFO, höchstens
  *  `CREWS_QUEUE_LIMIT` wartende, kein doppelter wartender Eintrag). Jeder Lauf bekommt ein Ticket; `wait`, `finished` und `progress` sprechen
  *  über alle. `startNow` startet nur, wenn frei (Klick, Befehl, Takt), `submit` reiht ein (API). Die Schlange wird nicht gespeichert. Pure. */

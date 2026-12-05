@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- The plugin's code now lives in the shared building blocks (obsidian-kit app `vault-crews`, code-kit 0.106.0) and is copied into the plugin. No change in behaviour, commands, command line actions, plugin API or look.
+- The plugin's code now lives in the shared building blocks (obsidian-kit 0.128.0 app `vault-crews`, code-kit 0.106.1) and is copied into the plugin. No change in behaviour, commands, command line actions, plugin API or look.
 
 ## [0.34.0] — 2026-12-05
 

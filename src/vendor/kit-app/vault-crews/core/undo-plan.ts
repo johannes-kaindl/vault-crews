@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.127.0, src/apps/vault-crews/core/undo-plan.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.128.0, src/apps/vault-crews/core/undo-plan.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Purer Undo-Planer (Design-Spec §4): berechnet aus einem SnapshotManifest + den
  *  aktuellen Inhalten die Rollback-Operationen. Reiner pure/obsidian-Split —
  *  I/O macht der Aufrufer (main.ts über VaultPort + SnapshotStore), hier lebt nur Logik.
