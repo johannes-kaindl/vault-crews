@@ -4,7 +4,7 @@
 // ## Wofür
 //
 // Verschiebt Obsidian eine Datei, zieht es die Verweise in anderen Notizen nach. Wer vorher und nachher vergleicht, muss diesen eigenen Nachzug von einer Änderung durch jemand anderen
-// trennen: `isLinkRetarget` ist nur wahr, wenn sich die beiden Texte ausschließlich in Verweiszielen unterscheiden, die die verschobene Datei (alter oder neuer Name) nennen.
+// trennen: `isLinkRetarget` (ein Zug) und `isLinkRetargetByMoves` (alle Züge eines Laufs) sind nur wahr, wenn sich die beiden Texte ausschließlich in Verweiszielen unterscheiden, die die verschobene Datei (alter oder neuer Name) nennen.
 //
 // Erkannt werden Wikilinks und Einbettungen (`[[Ziel`) und Markdown-Links (`](Ziel`, `](<Ziel>`). Alles andere (Referenz-Links, Canvas-Knoten) gilt als Änderung: das ist die sichere Richtung.
 //
@@ -35,7 +35,12 @@ export function linksToFile(text: string, path: string): boolean {
 
 /** Unterscheidet sich `after` von `before` ausschließlich in Verweiszielen auf die von `from` nach `to` verschobene Datei? `false` auch, wenn `before` gar nicht auf `from` verweist. */
 export function isLinkRetarget(before: string, after: string, from: string, to: string): boolean {
-  if (!linksToFile(before, from)) return false;
-  const names = new Set([fileName(from), fileName(to)]);
-  return mask(before, names) === mask(after, names);
+  return linksToFile(before, from) && mask(before, new Set([fileName(from), fileName(to)])) === mask(after, new Set([fileName(from), fileName(to)]));
+}
+
+/** Wie `isLinkRetarget`, aber über mehrere Züge zugleich (ein Lauf verschiebt oft mehrere Dateien, auf die ein Text verweist). `false` auch, wenn `before` auf keine davon verweist. */
+export function isLinkRetargetByMoves(before: string, after: string, moves: readonly (readonly [from: string, to: string])[]): boolean {
+  const names = new Set(moves.flatMap(([from, to]) => [fileName(from), fileName(to)]));
+  const masked = mask(before, names);
+  return masked !== before && masked === mask(after, names);
 }

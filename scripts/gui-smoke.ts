@@ -125,7 +125,7 @@ const P_SW_TITEL_EMOJI = "Schreiben — notes.create: ein Titel nur aus Emoji wi
 const P_SW_APPEND_HEADING = "Schreiben — text.append mit heading: der Text steht unter der Überschrift, Rückgängig stellt das Original her";
 const P_SW_MARKE = "Schreiben — text.append unter offener Änderungsmarke: Überschrift nur im Vorschlag oder Einfügestelle in einer Marke, die Notiz bleibt byte-gleich";
 const P_SW_FREMD = "Schreiben — fremde Änderung während des Laufs: im Rückgängig-Dialog ohne Haken, nach dem Zurückholen steht sie noch da";
-const P_SW_NACHZUG = "Schreiben — Verschieben nach dem Schreiben verlinkender Notizen (auch einer mitverschobenen): alle Zeilen angehakt, Rückgängig stellt alle Originale her";
+const P_SW_NACHZUG = "Schreiben — Verschieben nach dem Schreiben verlinkender Notizen (auch einer mitverschobenen): alle Zeilen angehakt, Rückgängig stellt alle Originale her und fragt danach nichts mehr";
 const P_SW_PERNOTE_TAGS = "Schreiben — per_note mit values/add_to: bestehende Tags bleiben, die Tags stehen im MetadataCache";
 const P_SW_STATUS_AN = "Schreiben — Statusleiste an: der Lauf-Zähler erscheint während eines Laufs";
 const P_SW_STATUS_AUS = "Schreiben — Statusleiste aus: der Eintrag ist abgehängt und erscheint auch im Lauf nicht, an: wieder da";
@@ -3166,9 +3166,12 @@ async function swNachzug(cdp: Cdp, stub: LlmStub): Promise<void> {
   const nach = (await swLies(cdp, "SwNach/index.md")) ?? "";
   if (!lauf.info || (await swLies(cdp, "SwNach/Ziel/a.md")) === null) { unmeasured(P_SW_NACHZUG, `nicht verschoben (Status ${lauf.info?.status ?? "kein Ergebnis"}, ${swKurz(JSON.stringify(lauf.state?.tasks.map((t) => t.outcomes) ?? []), 200)})`); return; }
   const u = await swRueckgaengig(cdp, id);
+  // Nach dem Zurückholen prüft die App den Rest nach: hält sie den zurückgeschobenen Zug für belegt, fragt sie „Discard run?“ und die Lauf-Schlange bleibt belegt.
+  const danach = await cdp.evaluate<{ verwerfen: boolean; belegt: boolean }>(`return { verwerfen: [...document.querySelectorAll(".modal-container .modal")].some((m) => /Discard run|Lauf verwerfen/.test(m.innerText)), belegt: ${PLUGIN}.queue.isBusy() === true };`);
+  if (danach.verwerfen) await swSchliesseDialoge(cdp);
   const index = await swLies(cdp, "SwNach/index.md"); const zurueck = (await swLies(cdp, "SwNach/Inbox/a.md")) === "# Rechnung\n"; const b = await swLies(cdp, "SwNach/Inbox/b.md");
-  record(P_SW_NACHZUG, lauf.info.status === "ok" && !nach.includes("Inbox/a") && u.zeilen.length === 3 && u.zeilen.every((z) => z.haken === true) && index === "Liste:\n" && zurueck && b === "siehe [[SwNach/Inbox/a]]\n",
-    `Status ${lauf.info.status} · index nach dem Lauf „${swKurz(nach, 80)}" · Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)} (${z.desc})`).join("; ")} · index wie vorher ${String(index === "Liste:\n")} · a zurück ${String(zurueck)} · b „${swKurz(b ?? "fehlt", 60)}" · Notice „${swKurz(u.notice, 160)}"`);
+  record(P_SW_NACHZUG, lauf.info.status === "ok" && !nach.includes("Inbox/a") && u.zeilen.length === 3 && u.zeilen.every((z) => z.haken === true) && index === "Liste:\n" && zurueck && b === "siehe [[SwNach/Inbox/a]]\n" && !danach.verwerfen && !danach.belegt && u.undoable === false,
+    `Status ${lauf.info.status} · index nach dem Lauf „${swKurz(nach, 80)}" · Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)} (${z.desc})`).join("; ")} · index wie vorher ${String(index === "Liste:\n")} · a zurück ${String(zurueck)} · b „${swKurz(b ?? "fehlt", 60)}" · Dialog „verwerfen“ ${String(danach.verwerfen)} · Schlange belegt ${String(danach.belegt)} · undoable ${String(u.undoable)} · Notice „${swKurz(u.notice, 160)}"`);
 }
 
 /** d) per_note mit values { tags: { from: tags } } und add_to: [tags]: bestehende Tags bleiben, die Tags stehen im MetadataCache. */

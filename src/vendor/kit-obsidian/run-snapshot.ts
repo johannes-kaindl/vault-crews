@@ -82,7 +82,7 @@
 
 import type { App, DataAdapter } from "obsidian";
 import { TFile } from "obsidian";
-import { isLinkRetarget, linksToFile } from "../kit/link-retarget";
+import { isLinkRetarget, isLinkRetargetByMoves, linksToFile } from "../kit/link-retarget";
 import { isValidPluginId } from "../kit/plugin-id";
 import { isVaultContentPath } from "../kit/vault-write-guard";
 import { errorMessage } from "../kit/error-message";
@@ -583,6 +583,7 @@ export async function restoreRun(
   const dir = `${pluginDir(app, o.pluginId)}/${o.id}`;
   const own = writtenRuns(app).get(dir);
   if (own) assertAsWritten(own, manifest, o.checked === undefined, o.id);
+  const allEntries = manifest.entries;
   if (o.only !== undefined) {
     const only = new Set(o.only);
     const have = new Set(manifest.entries.map((e) => e.path));
@@ -623,7 +624,20 @@ export async function restoreRun(
   // (`restore`); sonst bleibt der Byte-Hash stehen, den kein Text trifft (`changed`). Die Entscheidung fällt also auf den Bytes, der Plan bleibt der von code-kit.
   const sameBytes = new Set(manifest.entries.filter((e) => e.afterHash?.startsWith(BYTES_HASH) === true && binaryAt.get(e.path) === e.afterHash).map((e) => e.path));
   const planned: RunManifest = { ...manifest, entries: manifest.entries.map((e) => (sameBytes.has(e.path) ? { ...e, afterHash: runTextHash(current.get(e.path) ?? "") } : e)) };
-  const steps = planRunRestore(planned, Object.fromEntries(current), Object.fromEntries(saved));
+  // Ein reiner Zug schreibt beim Zurückholen keinen Vorabstand (unten, `moveAlone`). Steht die Datei wieder am alten Ort und weicht ihr Text nur in Verweisen auf Dateien ab, die der Lauf
+  // verschoben hat, hält der Plan von code-kit den Ort für belegt (`taken`); der Eintrag ist aber erledigt. Das ist nur eine Einordnung: geschrieben wird dafür nichts. Den Vorabstand
+  // stattdessen zurückzuschreiben, trüge den Verweis eines früheren Zugs desselben Laufs wieder ein.
+  const runMoves = allEntries.flatMap((e): [string, string][] => (e.movedFrom === undefined ? [] : [[e.path, e.movedFrom]]));
+  const backWithLinks = (step: RunRestoreStep): boolean => {
+    const e = planned.entries.find((x) => x.path === step.path);
+    if (step.decision !== "taken" || e?.movedFrom === undefined || e.saved === null || e.afterHash === null) return false;
+    const before = saved.get(e.saved);
+    const now = current.get(e.movedFrom) ?? null;
+    if (before === undefined || now === null || (current.get(e.path) ?? null) !== null || binaryAt.has(e.movedFrom)) return false;
+    return matchesStoredHash(e.afterHash, before) && isLinkRetargetByMoves(before, now, runMoves);
+  };
+  const steps = planRunRestore(planned, Object.fromEntries(current), Object.fromEntries(saved))
+    .map((s): RunRestoreStep => (backWithLinks(s) ? { path: s.path, decision: "done", actions: [] } : s));
   const force = new Set(o.force ?? []);
   const result: RestoreRunResult = { steps, restored: [], refused: [], failed: locked, skipped: [] };
   const todo = steps.filter((s) => {
