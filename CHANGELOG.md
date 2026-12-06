@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-06
+
 ### Changed
 
 - **Settings page:** the settings open as one overview with the sections Security, Request, Storage, Appearance, Connection and Advanced, each with a short value, instead of one long list. The folder row for hiding the crew folder in the file explorer is the shared one used by the other plugins, the folder fields offer your vault's folders, and the blocked-tools list is edited as a list of rows. The time limits sit under Connection. Your stored values are kept.
