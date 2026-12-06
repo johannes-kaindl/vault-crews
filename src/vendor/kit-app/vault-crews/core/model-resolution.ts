@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/model-resolution.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/core/model-resolution.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Welches Modell ein Task tatsächlich anspricht.
  *
  *  Zwei Ebenen, die verschiedene Dinge meinen: Das `model:` eines Agenten ist inhaltlich

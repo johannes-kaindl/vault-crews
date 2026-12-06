@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/obsidian/snapshot-store.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/obsidian/snapshot-store.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Lauf-Ablage der App: der Kit-Baustein `run-snapshot` hinter dem Port `SnapshotStore` des obsidian-freien Kerns. Neue Läufe liegen unter
  *  `<configDir>/plugins/vault-crews/snapshots/by-run/`; die Läufe bis 0.34.0 unter `undo/` liest der Baustein an ihrem Ort (nie umgeschrieben). Der Lauf des Orchestrators
  *  ist über `meta.runId` wiederzufinden, in beiden Ablagen. */

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { PluginSettingTab, Setting, type Plugin, type SettingDefinitionItem, type SettingDefinitionRender } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { clampInt } from "../../../kit/num";
@@ -16,8 +16,10 @@ import { guessFromName, type Capabilities } from "../../../kit/capabilities";
 import { buildEndpointSourceSection } from "../../../kit-obsidian/endpoint-source";
 import { buildEndpointList, type EndpointListStrings } from "../../../kit-obsidian/endpoint-list";
 import { statusBarEnabled, statusBarSettingDefinition } from "../../../kit-obsidian/status-bar-item";
-import { githubHelpUrls, helpSettingDefinition } from "../../../kit-obsidian/help-setting";
-import { installUpdateOnShow, settingBodyHost } from "../../../kit-obsidian/settings_walker";
+import { folderHideSettingDefinition } from "../../../kit-obsidian/folder-hide";
+import { lineListSettingDefinition } from "../../../kit-obsidian/line-list-setting";
+import { installSettingsOverviewRefresh, settingsOverviewDefinitions, type SettingsArea } from "../../../kit-obsidian/settings-overview";
+import { installUpdateOnShow, refreshSettingsTab, settingBodyHost } from "../../../kit-obsidian/settings_walker";
 import { LLM_CONNECTION_STRINGS_DE, LLM_CONNECTION_STRINGS_EN } from "../../../kit-obsidian/llm-connection-strings";
 
 /**
@@ -197,20 +199,21 @@ function capabilityLines(caps: Capabilities): string[] {
  *  auch nicht: eine Zeile ohne Regler überspringt der native ≥1.13-Renderer stillschweigend,
  *  während der Fallback-Walker sie zeichnet (Fund yijing-oracle, REGISTRY). Der Wächter dazu
  *  steht in `tests/obsidian/settings-definitions.test.ts`. */
-type ControlDef = { type: "text" | "number" | "toggle"; key: keyof PluginSettings; placeholder?: string };
+type ControlDef = { type: "text" | "number" | "toggle" | "folder"; key: keyof PluginSettings; placeholder?: string };
 type ItemDef = { name?: string; desc?: string | DocumentFragment; control?: ControlDef; render?: SettingDefinitionRender["render"] };
-type GroupDef = { type: "group"; heading: string; items: ItemDef[] };
 
 /**
- * Vier Gruppen (Spec §6.4): Connection · Crews · Safety · Advanced.
+ * Die Seite besteht aus Bereichen der Kit-Übersicht (Einstellungs-Angleichung Runde 2): die Fachbereiche **Sicherheit** (Grenzen eines Laufs)
+ * und **Anfrage** (was ein Lauf an das Modell sendet), dann fest Ablage, Darstellung, Verbindung und Erweitert. Unter 20 Zeilen bleibt es
+ * eine Seite mit Abschnitten, ab 20 bekäme jeder Bereich eine Unterseite (das entscheidet der Kit-Baustein).
  *
  * **Nur deklarativ.** `getSettingDefinitions()` ist die ganze Seite; der Host (Floor 1.15.1) zeichnet sie
  * und ruft `display()` nie, deshalb gibt es keine `display()`-Methode. Ohne die Definitionen erschiene **keine**
  * Einstellung dieses Plugins in Obsidians Einstellungs-Suche (gemessen an yijing-oracle, 0 → 7 Zeilen).
  *
  * Was nicht deklarativ geht, läuft über `render`-Hatches: der Kit-Endpunkt-Editor bringt
- * sein eigenes DOM mit, die Sperrliste committet erst beim Verlassen des Feldes, und der
- * Beispiel-Knopf ist ein Knopf. `settingBodyHost` macht die Zeile dafür zum leeren Block.
+ * sein eigenes DOM mit, und der Beispiel-Knopf ist ein Knopf. `settingBodyHost` macht die Zeile dafür zum leeren Block.
+ * Die Sperrliste ist die Kit-Zeilenliste (`lineListSettingDefinition`).
  */
 export class SettingsTab extends PluginSettingTab {
   /** Modell-Listen je Endpunkt. Gehört der Lebensdauer DIESES Tabs, nicht der eines
@@ -222,7 +225,7 @@ export class SettingsTab extends PluginSettingTab {
   private resolving = false;
   /** Einmal je Öffnen des Tabs die Quelle für den Abschnitt „Anfrage" auflösen (in hide() zurückgesetzt). */
   private requestSourceAsked = false;
-  /** Nimmt den Haken aus dem Konstruktor zurück; gehört in `onunload`, nicht in `hide()`. */
+  /** Nimmt die Haken aus dem Konstruktor zurück; gehört in `onunload`, nicht in `hide()`. */
   readonly detachUpdateOnShow: () => void;
 
   constructor(
@@ -234,121 +237,67 @@ export class SettingsTab extends PluginSettingTab {
     super(plugin.app, plugin);
     // Die Zeilenliste hängt an Zustand außerhalb des Tabs (aktiver Endpunkt und damit die Fähigkeiten-Zeile,
     // nach hide() verworfen): beim erneuten Zeigen laufen nur die Hatches neu, nicht die Definitionen.
-    this.detachUpdateOnShow = installUpdateOnShow(this);
+    const detachShow = installUpdateOnShow(this);
+    const detachOverview = installSettingsOverviewRefresh(this, () => this.areas());
+    this.detachUpdateOnShow = () => { detachOverview(); detachShow(); };
+  }
+
+  /** Die Bereiche der Seite. Die Anfrage-Zeile ist ein Fachbereich, weil sie bestimmt, was ein Crew-Lauf an das Modell sendet; die Endpunkte gehören zur Verbindung. Reine Lesefunktion: die Übersicht ruft sie auch je Speichern. */
+  private areas(): SettingsArea[] {
+    const lang = getLang() === "de" ? "de" : "en";
+    const s = this.host.settings;
+    return [
+      { kind: "fach", name: t("settings.area.safety"), desc: t("settings.area.safetyDesc"), items: [
+        { name: t("settings.safety.maxWrites.name"), desc: t("settings.safety.maxWrites.desc"), control: numberControl("maxWrites") },
+        { name: t("settings.safety.wallClockMinutes.name"), desc: t("settings.safety.wallClockMinutes.desc"), control: numberControl("wallClockMinutes") },
+        { name: t("settings.safety.undoHistoryDepth.name"), desc: t("settings.safety.undoHistoryDepth.desc"), control: numberControl("undoHistoryDepth") },
+      ] },
+      { kind: "fach", name: t("settings.area.request"), desc: t("settings.area.requestDesc"), items: [
+        { name: t("request.title"), desc: t("request.desc"), render: (setting: Setting) => this.renderRequest(setting) },
+      ] },
+      { kind: "storage", items: [
+        { name: t("settings.crews.crewRoot.name"), desc: t("settings.crews.crewRoot.desc"), control: { type: "folder", key: "crewRoot", placeholder: DEFAULT_SETTINGS.crewRoot } },
+        // Vorgabe „sichtbar“ bleibt; der Pfad steht nicht in der Beschreibung, weil die Zeile darüber ihn ändert und die Beschreibung bis zum nächsten Öffnen veraltet wäre.
+        folderHideSettingDefinition({ key: "hideCrewFolder", defaultValue: DEFAULT_SETTINGS.hideCrewFolder, folder: lang === "de" ? "Crew-Ordner" : "crew folder", lang }),
+        { name: t("settings.crews.installExamples.name"), desc: t("settings.crews.installExamples.desc"), render: (setting: Setting) => this.renderInstallExamples(setting) },
+      ] },
+      { kind: "appearance", items: [
+        statusBarSettingDefinition({
+          value: statusBarEnabled(s.showStatusBar),
+          onChange: (v) => this.setControlValue("showStatusBar", v),
+          strings: { lang },
+        }),
+      ] },
+      { kind: "connection", items: [
+        { name: t("settings.connection.endpoints.name"), desc: t("settings.connection.endpoints.desc"), render: (setting: Setting) => this.renderEndpoints(setting) },
+        // Bedingte Zeile: WEGGELASSEN statt per `visible` versteckt. Der native
+        // Renderer wertet `visible: false` nicht aus, die Zeile bliebe stehen
+        // (Fund obsidian-paperize, REGISTRY); die Liste wird bei jedem `update()` neu gelesen.
+        ...this.capabilityItems(),
+        // Eine Sperre ist keine Verbindung (kein Schlüssel, kein Modell), deshalb die schlichte Zeilenliste statt des Endpunkt-Editors.
+        lineListSettingDefinition({
+          name: t("settings.connection.deniedEndpoints.name"),
+          desc: t("settings.connection.deniedEndpoints.desc"),
+          value: () => s.deniedEndpoints.join("\n"),
+          onChange: (text) => this.setDeniedEndpoints(text),
+          placeholder: "http://localhost:8080",
+          lang,
+        }),
+        // Zeitlimits einer Anfrage gehören zur Verbindung (Spec: feste Bereiche).
+        { name: t("settings.advanced.callTimeoutS.name"), desc: t("settings.advanced.callTimeoutS.desc"), control: numberControl("callTimeoutS") },
+        { name: t("settings.advanced.stallTimeoutS.name"), desc: t("settings.advanced.stallTimeoutS.desc"), control: numberControl("stallTimeoutS") },
+      ] },
+      { kind: "advanced", items: [
+        { name: t("settings.advanced.recordCalls.name"), desc: t("settings.advanced.recordCalls.desc"), control: { type: "toggle", key: "recordCalls" } },
+      ] },
+    ] as unknown as SettingsArea[];
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
     // Die Auflösung des aktiven Endpunkts hängt hier: der Host ruft nur diese Methode, ohne sie bliebe die
     // Rollen- und Fähigkeiten-Anzeige für immer leer.
     this.ensureActiveResolved();
-
-    // Hilfe-Zeile (UI-STANDARD §8): ERSTES Element.
-    const help = helpSettingDefinition({
-      ...githubHelpUrls("vault-crews"),
-      texts: {
-        name: t("settings.help.name"),
-        desc: t("settings.help.desc"),
-        openDocs: t("settings.help.openDocs"),
-        reportIssue: t("settings.help.reportIssue"),
-      },
-    });
-    const defs: (GroupDef | typeof help)[] = [
-      help,
-      {
-        type: "group",
-        heading: t("settings.connection.heading"),
-        items: [
-          {
-            name: t("settings.connection.endpoints.name"),
-            desc: t("settings.connection.endpoints.desc"),
-            render: (setting) => this.renderEndpoints(setting),
-          },
-          // Bedingte Zeile: WEGGELASSEN statt per `visible` versteckt. Der native
-          // Renderer wertet `visible: false` nicht aus, die Zeile bliebe stehen
-          // (Fund obsidian-paperize, REGISTRY); die Liste wird bei jedem `update()` neu gelesen.
-          ...this.capabilityItems(),
-          {
-            name: t("request.title"),
-            desc: t("request.desc"),
-            render: (setting) => this.renderRequest(setting),
-          },
-          {
-            name: t("settings.connection.deniedEndpoints.name"),
-            desc: t("settings.connection.deniedEndpoints.desc"),
-            render: (setting) => this.renderDenied(setting),
-          },
-        ],
-      },
-      {
-        type: "group",
-        heading: t("settings.crews.heading"),
-        items: [
-          {
-            name: t("settings.crews.crewRoot.name"),
-            desc: t("settings.crews.crewRoot.desc"),
-            control: { type: "text", key: "crewRoot" },
-          },
-          {
-            name: t("settings.crews.hideFolder.name"),
-            desc: t("settings.crews.hideFolder.desc"),
-            control: { type: "toggle", key: "hideCrewFolder" },
-          },
-          statusBarSettingDefinition({
-            value: statusBarEnabled(this.host.settings.showStatusBar),
-            onChange: (v) => this.setControlValue("showStatusBar", v),
-            strings: { lang: getLang() === "de" ? "de" : "en" },
-          }),
-          {
-            name: t("settings.crews.installExamples.name"),
-            desc: t("settings.crews.installExamples.desc"),
-            render: (setting) => this.renderInstallExamples(setting),
-          },
-        ],
-      },
-      {
-        type: "group",
-        heading: t("settings.safety.heading"),
-        items: [
-          {
-            name: t("settings.safety.maxWrites.name"),
-            desc: t("settings.safety.maxWrites.desc"),
-            control: numberControl("maxWrites"),
-          },
-          {
-            name: t("settings.safety.wallClockMinutes.name"),
-            desc: t("settings.safety.wallClockMinutes.desc"),
-            control: numberControl("wallClockMinutes"),
-          },
-          {
-            name: t("settings.safety.undoHistoryDepth.name"),
-            desc: t("settings.safety.undoHistoryDepth.desc"),
-            control: numberControl("undoHistoryDepth"),
-          },
-        ],
-      },
-      {
-        type: "group",
-        heading: t("settings.advanced.heading"),
-        items: [
-          {
-            name: t("settings.advanced.callTimeoutS.name"),
-            desc: t("settings.advanced.callTimeoutS.desc"),
-            control: numberControl("callTimeoutS"),
-          },
-          {
-            name: t("settings.advanced.stallTimeoutS.name"),
-            desc: t("settings.advanced.stallTimeoutS.desc"),
-            control: numberControl("stallTimeoutS"),
-          },
-          {
-            name: t("settings.advanced.recordCalls.name"),
-            desc: t("settings.advanced.recordCalls.desc"),
-            control: { type: "toggle", key: "recordCalls" },
-          },
-        ],
-      },
-    ];
-    return defs as unknown as SettingDefinitionItem[];
+    return settingsOverviewDefinitions({ help: { repo: "vault-crews" }, areas: this.areas(), lang: getLang() === "de" ? "de" : "en" });
   }
 
   /** Beim Schließen des Tabs die gecachten Modell-Listen verwerfen — Pflicht des
@@ -432,7 +381,7 @@ export class SettingsTab extends PluginSettingTab {
 
   /** Nach einer Zustandsänderung die Zeilenliste neu lesen und zeichnen lassen. */
   private refreshUi(): void {
-    this.update();
+    refreshSettingsTab(this);
   }
 
   /** Der Kit-Abschnitt „Anfrage" (Modus structured): was ein Lauf sendet, je Modellfamilie
@@ -588,24 +537,14 @@ export class SettingsTab extends PluginSettingTab {
     return [{ name: model, desc, render: (setting) => { setting.setName(model).setDesc(desc); } }];
   }
 
-  /** Sperrliste als schlichte Textarea: eine Sperre ist keine Verbindung — sie braucht
-   *  weder Status-Icon noch Modellwahl noch einen Schlüssel. */
-  private renderDenied(setting: Setting): void {
-    setting
-      .setName(t("settings.connection.deniedEndpoints.name"))
-      .setDesc(t("settings.connection.deniedEndpoints.desc"))
-      .addTextArea((c) => {
-        c.setValue(this.host.settings.deniedEndpoints.join("\n"));
-        // Commit bei blur, nicht bei jedem Tastendruck — sonst zerlegt jede Zwischenform
-        // die Liste.
-        c.inputEl.addEventListener("blur", () => {
-          const next = parseEndpointList(c.getValue());
-          const cur = this.host.settings.deniedEndpoints;
-          if (next.length === cur.length && next.every((e, i) => e === cur[i])) return;
-          this.host.settings.deniedEndpoints = next;
-          void this.host.saveSettings();
-        });
-      });
+  /** Speichert die Sperrliste in der bisherigen Form (`string[]`, eine URL je Eintrag): `parseEndpointList` trimmt, verwirft Leerzeilen und Doppelte. Die Kit-Zeile ruft das nur beim Verlassen
+   *  des Feldes und nur, wenn sich der Text geändert hat; ändert sich die Liste dabei nicht (nur Leerzeilen), wird nicht gespeichert. */
+  private setDeniedEndpoints(text: string): void {
+    const next = parseEndpointList(text);
+    const cur = this.host.settings.deniedEndpoints;
+    if (next.length === cur.length && next.every((e, i) => e === cur[i])) return;
+    this.host.settings.deniedEndpoints = next;
+    void this.host.saveSettings();
   }
 
   private renderInstallExamples(setting: Setting): void {

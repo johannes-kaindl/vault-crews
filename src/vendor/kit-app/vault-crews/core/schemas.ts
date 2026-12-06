@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Eingebaute, versionierte Output-Schemata (Spec §3.4): bewusst KEINE user-definierbare
  *  Schema-DSL in V1 und kein Ajv (eval-Compile). Jedes Schema validiert das LLM-JSON UND
  *  erzeugt daraus die deterministische Aktionsliste — ein einziger Übergabepunkt.

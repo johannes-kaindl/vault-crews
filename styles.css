@@ -1,4 +1,4 @@
-/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.131.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
+/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.136.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
 /* Vault Crews — Run-Panel (UI-STANDARD §3).
    Ein Präfix (vault-crews-), nur Obsidian-Theme-Variablen, kein !important,
    keine hardcodierten Farben/Fonts. Layout: flex + gap statt Margin-Stacking. */
@@ -743,3 +743,20 @@ button.okit-hub-more.is-hidden { display: none; }
   justify-content: flex-end;
   margin-top: var(--size-4-3);
 }
+
+
+/* Kit: Einstellungs-Übersicht (SETTINGS_OVERVIEW_CSS, obsidian-kit 0.133.0) */
+.okit-overview-warning .okit-status { font-size: var(--font-ui-medium); color: var(--text-normal); }
+
+/* Kit: Zeilenliste der Sperrliste (LINE_LIST_CSS) */
+.okit-line-list { flex-wrap: wrap; }
+.okit-line-list > .setting-item-info { flex: 1 1 100%; }
+.okit-line-list > .setting-item-control { flex: 1 1 100%; justify-content: flex-start; margin-top: var(--size-4-2); }
+.okit-line-list-textarea { width: 100%; min-height: 6em; resize: vertical; font-family: var(--font-monospace); }
+
+/* Kit: Statuszeile unter einer Einstellungszeile (SETTING_STATUS_CSS) */
+.okit-setting-status-host { flex-wrap: wrap; }
+.okit-setting-status-host > .setting-item-info { flex: 1 1 0; }
+.okit-setting-status { flex: 1 1 100%; display: flex; flex-direction: column; gap: var(--size-4-1); margin-top: var(--size-4-1); }
+.okit-setting-status:empty { display: none; }
+.okit-setting-status .okit-status-label { overflow-wrap: anywhere; }

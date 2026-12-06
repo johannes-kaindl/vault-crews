@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Crash-Recovery (Spec §5.3/§7): beim nächsten Plugin-Load erkennt PREFLIGHT eine
 // verwaiste Lock-Datei + `state.json status: 'running'` → Recovery-Dialog mit genau
 // EINER empfohlenen Handlung. Lock-/State-Format ist exakt das des Orchestrators

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/heartbeat.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/core/heartbeat.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Heartbeat: Crews mit `trigger: interval` laufen wiederkehrend ohne Menschen (Dach-AGENTS
  *  § Zuständigkeits-Zuschnitt). Rein: Zeit kommt als Parameter, Zustand als Map. */
 

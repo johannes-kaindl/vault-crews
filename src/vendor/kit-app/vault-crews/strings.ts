@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // UI-Strings des Plugins (EN kanonisch, DE Übersetzung) — registriert die vendorte
 // i18n-Engine (src/vendor/kit/i18n.ts). main.ts (Task 16b) ruft registerI18n() +
 // setLang(pickLang(getLanguage())) einmalig im onload auf, VOR addCommand/
@@ -25,14 +25,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "notice.crewFolder.missing": "There is no crew folder yet — run \"Install example crews\" or create the folder named in the settings.",
   "notice.crewFolder.noExplorer": "The file explorer is not available — enable the core plugin \"Files\".",
 
-  // --- Settings — Help row (UI-STANDARD §8, Hilfe-Zeile; Vorgabe-Texte aus obsidian-kit 0.43.0) ---
-  "settings.help.name": "Help",
-  "settings.help.desc": "Getting started, how-tos and troubleshooting",
-  "settings.help.openDocs": "Open documentation",
-  "settings.help.reportIssue": "Report an issue",
-
   // --- Settings — Connection --------------------------------------------------
-  "settings.connection.heading": "Connection",
   "settings.connection.endpoints.name": "Endpoints",
   "settings.connection.endpoints.desc":
     "Local LLM server addresses (LM Studio, Ollama). Tried in order until one responds; the reachable one is marked active.",
@@ -79,18 +72,18 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   // --- Settings — Endpoint status & input warnings (kind/rule → localized text) -----
 
   // --- Settings — Crews ---------------------------------------------------
-  "settings.crews.heading": "Crews",
   "settings.crews.crewRoot.name": "Crew root folder",
   "settings.crews.crewRoot.desc": "Vault-relative folder that holds agents, teams and run logs.",
-  "settings.crews.hideFolder.name": "Hide crew folder in the file explorer",
-  "settings.crews.hideFolder.desc": "Purely cosmetic: the crew root folder disappears from the explorer, its notes stay in the vault. Crews and run logs are still reachable from the panel.",
   "settings.crews.installExamples.name": "Install example crews",
   "settings.crews.installExamples.desc":
     "Adds a starter agent and team so there is something to run right away.",
   "settings.crews.installExamples.button": "Install example crews",
 
   // --- Settings — Safety ---------------------------------------------------
-  "settings.safety.heading": "Safety",
+  "settings.area.safety": "Safety",
+  "settings.area.safetyDesc": "What a run may write and how long it may take",
+  "settings.area.request": "Request",
+  "settings.area.requestDesc": "What a run sends to the model",
   "settings.safety.maxWrites.name": "Max writes per run",
   "settings.safety.maxWrites.desc":
     "Plugin-wide maximum number of files a single run may write. Teams may set a lower limit in their own file, but never a higher one. 0 stops all crews from writing.",
@@ -102,7 +95,6 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
     "How many runs of the current day keep an undo snapshot. Restoring a run saves the state before it as a snapshot of its own, which counts too. Older days thin out automatically: one snapshot per day for a week, then per week and per month, and after six months none. Snapshots live in a hidden plugin folder, not in your notes.",
 
   // --- Settings — Advanced -------------------------------------------------
-  "settings.advanced.heading": "Advanced",
   "settings.advanced.callTimeoutS.name": "Call timeout (seconds)",
   "settings.advanced.callTimeoutS.desc":
     "Hard timeout per model call. Kept generous by default because just-in-time model loading can take a while.",
@@ -333,14 +325,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "notice.crewFolder.missing": "Es gibt noch keinen Crew-Ordner — „Beispiel-Crews installieren“ ausführen oder den Ordner aus den Einstellungen anlegen.",
   "notice.crewFolder.noExplorer": "Der Datei-Explorer ist nicht verfügbar — das Kern-Plugin „Dateien“ aktivieren.",
 
-  // --- Settings — Hilfe-Zeile ---
-  "settings.help.name": "Hilfe",
-  "settings.help.desc": "Erste Schritte, Anleitungen und Fehlersuche",
-  "settings.help.openDocs": "Dokumentation öffnen",
-  "settings.help.reportIssue": "Problem melden",
-
   // --- Settings — Connection --------------------------------------------------
-  "settings.connection.heading": "Verbindung",
   "settings.connection.endpoints.name": "Endpunkte",
   "settings.connection.endpoints.desc":
     "Adressen lokaler LLM-Server (LM Studio, Ollama). Werden der Reihe nach probiert, bis einer antwortet; der erreichbare wird als aktiv markiert.",
@@ -387,18 +372,18 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   // --- Settings — Endpunkt-Status & Eingabe-Warnungen (kind/rule → lokalisiert) -----
 
   // --- Settings — Crews ---------------------------------------------------
-  "settings.crews.heading": "Crews",
   "settings.crews.crewRoot.name": "Crew-Wurzelordner",
   "settings.crews.crewRoot.desc": "Vault-relativer Ordner mit Agenten, Teams und Lauf-Protokollen.",
-  "settings.crews.hideFolder.name": "Crew-Ordner im Datei-Explorer ausblenden",
-  "settings.crews.hideFolder.desc": "Rein kosmetisch: der Crew-Wurzelordner verschwindet aus dem Explorer, seine Notizen bleiben im Vault. Crews und Lauf-Protokolle sind weiter über das Panel erreichbar.",
   "settings.crews.installExamples.name": "Beispiel-Crews installieren",
   "settings.crews.installExamples.desc":
     "Legt einen Beispiel-Agenten und ein Beispiel-Team an, damit direkt etwas zum Ausführen da ist.",
   "settings.crews.installExamples.button": "Beispiel-Crews installieren",
 
   // --- Settings — Safety ---------------------------------------------------
-  "settings.safety.heading": "Sicherheit",
+  "settings.area.safety": "Sicherheit",
+  "settings.area.safetyDesc": "Wie viel ein Lauf schreiben darf und wie lange er dauern darf",
+  "settings.area.request": "Anfrage",
+  "settings.area.requestDesc": "Was ein Lauf an das Modell sendet",
   "settings.safety.maxWrites.name": "Max. Schreibvorgänge pro Lauf",
   "settings.safety.maxWrites.desc":
     "Plugin-weites Höchstlimit für Dateien, die ein einzelner Lauf schreiben darf. Teams dürfen in ihrer eigenen Datei ein niedrigeres Limit setzen, aber nie ein höheres. 0 stoppt das Schreiben aller Crews.",
@@ -410,7 +395,6 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
     "Wie viele Läufe des heutigen Tages einen Undo-Snapshot behalten. Jedes Zurückholen sichert den Stand davor als eigenen Snapshot, der mitzählt. Ältere Tage dünnen automatisch aus: eine Sicherung je Tag eine Woche lang, danach je Woche und je Monat, nach sechs Monaten keine mehr. Snapshots liegen in einem versteckten Plugin-Ordner, nicht in deinen Notizen.",
 
   // --- Settings — Advanced -------------------------------------------------
-  "settings.advanced.heading": "Erweitert",
   "settings.advanced.callTimeoutS.name": "Aufruf-Timeout (Sekunden)",
   "settings.advanced.callTimeoutS.desc":
     "Hartes Timeout pro Modellaufruf. Standardmäßig großzügig, weil Just-in-Time-Laden des Modells etwas dauern kann.",

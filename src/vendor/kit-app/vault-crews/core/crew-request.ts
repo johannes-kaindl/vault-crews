@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/crew-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/core/crew-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Request-Bau-Funktion DES PLUGINS: nur sie kennt den festen Modus (`structured`) und die
  *  drei Ebenen, die hier zusammenkommen. Goldene Requests laufen dagegen, nicht gegen
  *  `resolveRequestParams` direkt — sonst prüfte der Test das Kit statt das Plugin.

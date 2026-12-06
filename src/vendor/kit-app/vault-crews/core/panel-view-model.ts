@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.131.0, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Pure ViewModel-Schicht des Run-Panels (UI-STANDARD §6): die gesamte
 // Entscheidungslogik als `State → ViewModel`, ganz OHNE `obsidian`-Import und ohne
 // DOM. Node-testbar ohne Mock. Die View (panel.ts) hält nur den Zustand, ruft
