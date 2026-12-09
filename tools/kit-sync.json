@@ -211,7 +211,7 @@
       "from": "src/testing",
       "modules": [
         "kit-css",
-        "linear-probe",
+        { "name": "linear-probe", "ref": "0.139.0" },
         "obsidian-mock",
         "window-timers"
       ]

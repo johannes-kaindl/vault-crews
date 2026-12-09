@@ -2,6 +2,6 @@
   "source": "obsidian-kit",
   "version": "0.138.0",
   "sha": "5890350",
-  "vendored": "kit-css.ts, linear-probe.ts, obsidian-mock.ts, window-timers.ts, filename-sanitizer-source.types.test.ts",
+  "vendored": "kit-css.ts, linear-probe.ts (obsidian-kit@0.139.0, 920195b), obsidian-mock.ts, window-timers.ts, filename-sanitizer-source.types.test.ts",
   "license": "AGPL-3.0-or-later"
 }
