@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.136.0, src/obsidian/run-snapshot.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.138.0, src/obsidian/run-snapshot.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: obsidian-transmute `src/obsidian/snapshot-io.ts:21` (`writeSnapshot`, `finalizeSnapshot`, `restoreSnapshot`, `rotateSnapshots`; bestes Exemplar), settings-assistant
 // `src/obsidian/snapshots.ts:34` (`beginSnapshot` mit `existed`, `pruneSnapshots` mit `protect`, `freeDirName`), vault-crews `src/obsidian/snapshot-store.ts:19` (`capture` je Schreibvorgang,
 // `captureMove`, `finalize`, GFS mit `keepNewest`). Divergenz-Lauf 2026-11-25, Task „Schnappschuss je Lauf mit Manifest und Rückholen“, gebaut Welle 39 (kw39c). Der reine Teil (Format,
@@ -77,6 +77,9 @@
 // Nur der Sicherungslauf davor hält den Zug fest (`holdBareMoves`). Beim Zurückholen selbst gilt dasselbe (zurück in einen tieferen Ordner mit relativem Link): die Bytes werden vor dem
 // Umbenennen gelesen und als Kopie in den Lauf-Ordner gelegt, danach verglichen und bei Abweichung zurückgeschrieben. Gelingt das nicht, steht der Eintrag in `failed` und nennt die Kopie.
 //
+// Auch das Zurückschieben zieht Verweise nach: `restoreRun` schiebt eine Datei nicht, wenn eine Notiz mit Verweis auf sie (`metadataCache.resolvedLinks`) kein gültiges UTF-8 ist (`non-utf8-linkers`);
+// der Eintrag steht in `failed` und nennt die Pfade, nichts ist verschoben. Der Plan (`dryRun`) zeigt das nicht an.
+//
 // Grenzen: Gesichert und verglichen wird Text, Binärdateien nur als vom Lauf angelegte und rein verschobene (s. o.). Ein Rückholen ist selbst kein Lauf; wer es rückgängig machen will, startet davor einen eigenen Lauf über dieselben Pfade
 // (wie settings-assistant mit `origin: "restore:<id>"`).
 
@@ -85,6 +88,7 @@ import { TFile } from "obsidian";
 import { isLinkRetarget, isLinkRetargetByMoves, linksToFile } from "../kit/link-retarget";
 import { isValidPluginId } from "../kit/plugin-id";
 import { isVaultContentPath } from "../kit/vault-write-guard";
+import { nonUtf8Linkers } from "./non-utf8-linkers";
 import { errorMessage } from "../kit/error-message";
 import { ensureDir } from "../kit/ensure-dir";
 import { DEFAULT_GFS_POLICY, type GfsCalendar, type GfsPolicy, selectGfsRetention, stampedName } from "../kit/rotation";
@@ -705,6 +709,10 @@ export async function restoreRun(
           const bareMove = o.bareBinaryMoves === true && step.actions.every((x) => x.op === "move");
           if (!ran.has(step.path) && !ownBinary && !bareMove) for (const p of new Set(step.actions.flatMap((x) => (x.op === "move" ? [x.from, x.to] : [x.path])))) await requireText(adapter, p);
           if (a.op === "move") {
+            // `renameFile` liest jede Notiz mit Verweis auf die Datei als UTF-8 und schreibt sie beim Nachziehen neu; eine Nicht-UTF-8-Notiz verlöre dabei ihre Bytes (gemessen an 1.15.1).
+            // Gesichert ist sie nicht (nur Text ist es), also wird gar nicht erst verschoben: der Eintrag steht in `failed`, mit den Pfaden.
+            const bad = await nonUtf8Linkers(app, a.from);
+            if (bad.length > 0) throw new Error(`${a.from} was not moved back: Obsidian would rewrite the notes that link to it as UTF-8, and their bytes are not valid UTF-8: ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}`);
             await still(a.from);
             await still(a.to);
             const linking = await linkingAsExpected(a.from, a.to);

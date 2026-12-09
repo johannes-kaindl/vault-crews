@@ -1,10 +1,11 @@
-// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { normalizePath, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
 import type { MetadataPort, VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
 import { ensureDir } from "../../../kit/ensure-dir";
 import { reservePath } from "../../../kit-obsidian/path-reservation";
+import { nonUtf8Linkers } from "../../../kit-obsidian/non-utf8-linkers";
 import { machineReadRange, machineReadText } from "../../../kit/machine-read";
 
 /**
@@ -95,6 +96,11 @@ export class ObsidianVaultPort implements VaultPort {
     const np = normalizePath(to);
     if (await this.exists(np)) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
     await this.app.fileManager.renameFile(f, np);
+  }
+
+  /** Die Notizen mit Verweis auf `path`, deren Bytes kein UTF-8 sind (Kit `non-utf8-linkers`, über `metadataCache.resolvedLinks`). */
+  async nonUtf8Linkers(path: string): Promise<string[]> {
+    return nonUtf8Linkers(this.app, normalizePath(path));
   }
 
   /** Liest Obsidians Einstellung „Interne Links automatisch aktualisieren“ (`alwaysUpdateLinks`). Aus: `renameFile` fragt per Dialog, der Lauf wartet.

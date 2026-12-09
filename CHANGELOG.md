@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- **Moving a note no longer damages notes that are not UTF-8.** A crew action that moves a note, and *restore run* moving it back, made Obsidian rewrite every note that links to it as UTF-8; a Latin-1 note lost its umlauts that way, and no snapshot held its bytes (measured in Obsidian 1.15.1). The action is now rejected up front, nothing is moved or snapshotted, and the message names the notes; *restore run* lists the entry as failed with the paths and moves nothing.
+
 ## [0.36.0] — 2026-12-06
 
 ### Changed

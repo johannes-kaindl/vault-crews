@@ -1,4 +1,4 @@
-/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.136.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
+/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.138.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
 /* Vault Crews — Run-Panel (UI-STANDARD §3).
    Ein Präfix (vault-crews-), nur Obsidian-Theme-Variablen, kein !important,
    keine hardcodierten Farben/Fonts. Layout: flex + gap statt Margin-Stacking. */

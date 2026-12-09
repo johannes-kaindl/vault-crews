@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -207,6 +207,14 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		}
 		if (await vault.exists(v.to)) {
 			v.outcome = outcomeOf(action, 'rejected', `Zielpfad belegt — note.move überschreibt nie: ${v.to}`);
+			return v;
+		}
+		// Obsidian zieht beim Verschieben die Verweise nach und schreibt dafür jede verlinkende Notiz als UTF-8 neu: eine Latin-1-Notiz verlöre ihre Umlaute, ohne dass ein Schnappschuss ihre Bytes hält.
+		// Deshalb vorab abweisen (nichts verschoben, nichts gesichert), mit den Pfaden.
+		const bad = await vault.nonUtf8Linkers(v.path);
+		if (bad.length > 0) {
+			const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? ` und ${bad.length - 5} weitere` : '');
+			v.outcome = outcomeOf(action, 'rejected', `verlinkende Notiz(en) nicht UTF-8 — Obsidian schriebe sie beim Verschieben mit Ersatzzeichen neu, nichts verschoben: ${shown}`);
 			return v;
 		}
 	} else if (action.type === 'frontmatter.patch') {

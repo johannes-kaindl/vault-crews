@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.136.0, src/apps/vault-crews/obsidian/transports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/obsidian/transports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { requestUrl } from "obsidian";
 import type { JsonTransport } from "../core/ports";
 
