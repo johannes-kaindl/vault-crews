@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.36.2] — 2026-12-10
+
 ### Changed
 
 - The request settings use the shared wording.
