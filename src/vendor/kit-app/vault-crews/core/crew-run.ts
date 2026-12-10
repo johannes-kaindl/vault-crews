@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Naht zwischen Lauf-Schlange, Plugin-API und Orchestrator: die frisch gelesene Crew-Datei bei der Annahme, und der eine Lauf je Eintrag
  *  der Schlange. Ohne Plugin testbar; `main.ts` liefert nur die Ports. Pure. */
 import { touchedPaths, type CrewInspection, type CrewTouch } from './api';

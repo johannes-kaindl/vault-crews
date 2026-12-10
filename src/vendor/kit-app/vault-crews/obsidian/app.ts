@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
@@ -10,7 +10,6 @@ import {
   normalizePath,
   type App,
   type Plugin,
-  type WorkspaceLeaf,
 } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { errorMessage } from "../../../kit/error-message";
@@ -49,6 +48,7 @@ import {
 import { runNoticeText } from "../core/panel-view-model";
 import { managerErrorText, resolveLlmConnectionStrings } from "../../../kit-obsidian/llm-connection-strings";
 import { RecoveryModal, checkOrphanedRun } from "./recovery";
+import { openSidebarView } from "../../../kit-obsidian/sidebar-view";
 import { revealCrewFolder } from "./reveal-crew-folder";
 import { crewsCliActions, crewsCliState, type CrewsCliHost } from "./cli";
 import { registerCliActions } from "../../../kit-obsidian/cli-actions";
@@ -63,7 +63,6 @@ import type { RequestSectionState } from "../../../kit-obsidian/request-section"
 import { cachedProbe, fetchEndpointContext } from "../../../kit-obsidian/backend-probe";
 import { hydrateLocalEndpoints, prepareLocalEndpoints } from "../../../kit-obsidian/endpoint-secrets";
 import { createRequestPort } from "./request-port";
-import { deviationNotice } from "../core/request-text";
 import { installFolderHide, type FolderHideHandle } from "../../../kit-obsidian/folder-hide";
 import { createStatusBarItem, statusBarEnabled, type StatusBarItemHandle } from "../../../kit-obsidian/status-bar-item";
 import { noticeWithLink, NOTICE_WITH_LINK_MS } from "./run-notice";
@@ -174,7 +173,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  installiert ist. Trägt Familie/Alias des Modells, das der Manager kennt. */
   private managerSource: EndpointSourceResult | null = null;
   /** Anfragen und Abweichungen dieser Sitzung (Abschnitt „Anfrage"); wird nicht gespeichert. */
-  readonly requestSession: RequestSession = createRequestSession({ message: (d) => deviationNotice(d) });
+  readonly requestSession: RequestSession = createRequestSession({ message: (d) => resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" }).deviationNotice(d) });
   private readonly requestPort = createRequestPort({
     managerSource: () => this.managerSource,
     probe: (url, model) => cachedProbe(url, model),
@@ -546,13 +545,20 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     }
   }
 
+  /** Vom Aufbau der Crew-Liste bis zum Ende der Absturz-Erkennung: Klick und Befehl starten nichts (die Plugin-API wartet ohnehin auf `ready`). */
+  private checkingRecovery = false;
+
   private async initDeferred(): Promise<void> {
     try {
       try {
         await this.refreshTeams();
       } finally {
-        // Die Absturz-Erkennung läuft, BEVOR wartende `api.run` starten: ein neuer Lauf schriebe sonst die Sperre, die sie gerade liest.
+        // Die Absturz-Erkennung läuft, BEVOR ein Lauf startet: er schriebe sonst die Sperre, die sie gerade liest. Die Belegung hält auch das Rückgängig an.
+        const release = this.queue.hold();
+        this.checkingRecovery = true;
         await this.checkRecovery().catch(() => undefined);
+        this.checkingRecovery = false;
+        release?.();
         this.markCrewsListed();
       }
       this.registerTeamCommands();
@@ -591,6 +597,10 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   /** PanelHost.runCrew, Befehle und Takt: startet sofort oder gar nicht (nur die Plugin-API reiht ein). Läuft schon ein Lauf, genau eine
    *  Notice. Eine Crew mit `input.notes` bekommt die offene Markdown-Notiz; ohne eine solche ein Hinweis und kein Start. */
   runCrew(teamId: string, origin: RunOrigin = "panel"): void {
+    if (this.checkingRecovery) {
+      new Notice(t("notice.run.checkingRecovery"));
+      return;
+    }
     if (this.queue.isBusy()) {
       new Notice(t("notice.run.inProgress"));
       return;
@@ -995,14 +1005,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   private async activatePanel(): Promise<void> {
-    const { workspace } = this.app;
-    const existing = workspace.getLeavesOfType(VIEW_TYPE_CREWS);
-    let leaf: WorkspaceLeaf | null = existing[0] ?? null;
-    if (leaf === null) {
-      leaf = workspace.getRightLeaf(false);
-      if (leaf !== null) await leaf.setViewState({ type: VIEW_TYPE_CREWS, active: true });
-    }
-    if (leaf !== null) void workspace.revealLeaf(leaf);
+    await openSidebarView(this.app.workspace, VIEW_TYPE_CREWS);
   }
 
   // PanelHost.installExamples — synchroner void-Wrapper (auch der Empty-State-Button im
@@ -1097,7 +1100,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       }
       const strings = this.undoStrings(teamId, when);
       const outcome = await restoreRunInteractive(this.app, {
-        ...CREW_RUNS, id, strings,
+        ...CREW_RUNS, id, strings, notify: false,
         confirm: async (rows) => {
           const chosen = await openRunRestoreModal(this.app, rows, { strings });
           if (chosen === null || chosen.size === 0) return chosen;
@@ -1140,15 +1143,15 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
         new Notice(t("notice.undo.partial", count, rest.unrestored.length));
         return;
       }
-      await discardCrewRun(this.app, id);
+      const kept = await discardCrewRun(this.app, id);
       await this.finishUndo(runId, teamId);
-      new Notice(t("notice.undo.discarded", count, rest.unrestored.length));
+      new Notice(kept.length === 0 ? t("notice.undo.discarded", count, rest.unrestored.length) : t("notice.undo.discardedKept", count, rest.unrestored.length, kept.join(", ")));
       return;
     }
     await this.finishUndo(runId, teamId);
     // Übersprungen laut dem Plan VOR dem Zurückholen: ein zurückgeschobener reiner Zug sieht danach selbst wie belegt aus.
     if (before.skipped.length > 0) new Notice(t("notice.undo.okSkipped", count, before.skipped.length));
-    else if (restored === null) new Notice(t("notice.undo.ok", count));
+    else new Notice(t("notice.undo.ok", count));
   }
 
   /** Lauf abschließen: nicht mehr rückgängig-fähig, run.md markieren. Der Stand bleibt liegen (Stände dieser Datei) und dünnt mit den anderen aus. */

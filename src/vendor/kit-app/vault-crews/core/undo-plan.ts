@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/undo-plan.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/undo-plan.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Was „Letzten Lauf rückgängig machen“ täte, aus dem Rückhol-Plan des Kit-Laufs (code-kit `run-manifest`) in der Gliederung, die CLI-Vorschau und Verwerfen-Frage zeigen.
  *  Rein: Lesen und Schreiben macht der Aufrufer. Import von obsidian ist verboten (check:pure). */
 import type { RunEntry, RunManifest, RunRestoreStep } from '../../../kit/run-manifest';

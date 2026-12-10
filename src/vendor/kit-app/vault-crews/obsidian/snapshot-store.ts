@@ -1,9 +1,9 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/obsidian/snapshot-store.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/obsidian/snapshot-store.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Lauf-Ablage der App: der Kit-Baustein `run-snapshot` hinter dem Port `SnapshotStore` des obsidian-freien Kerns. Neue Läufe liegen unter
  *  `<configDir>/plugins/vault-crews/snapshots/by-run/`; die Läufe bis 0.34.0 unter `undo/` liest der Baustein an ihrem Ort (nie umgeschrieben). Der Lauf des Orchestrators
  *  ist über `meta.runId` wiederzufinden, in beiden Ablagen. */
 import type { App } from "obsidian";
-import { listRuns, pruneRuns, startRunSnapshot, type RunHandle, type RunInfo, type RunSnapshotOptions } from "../../../kit-obsidian/run-snapshot";
+import { discardRun, listRuns, pruneRuns, startRunSnapshot, type RunHandle, type RunInfo, type RunSnapshotOptions } from "../../../kit-obsidian/run-snapshot";
 import { DEFAULT_GFS_POLICY } from "../../../kit/rotation";
 import type { SnapshotStore } from "../core/ports";
 
@@ -15,9 +15,9 @@ export async function findCrewRun(app: App, runId: string): Promise<RunInfo | nu
   return (await listRuns(app, CREW_RUNS)).runs.find((r) => r.manifest.meta?.runId === runId) ?? null;
 }
 
-/** Entfernt den Stand eines Laufs endgültig (`id` aus `listRuns`): nur auf die ausdrückliche Wahl „Lauf verwerfen“. Best effort. */
-export async function discardCrewRun(app: App, id: string): Promise<void> {
-  try { await app.vault.adapter.rmdir(`${app.vault.configDir}/plugins/${CREW_RUNS.pluginId}/${id}`, true); } catch { /* bleibt liegen und dünnt aus */ }
+/** Entfernt den Stand eines Laufs endgültig (`id` aus `listRuns`): nur auf die ausdrückliche Wahl „Lauf verwerfen“. Best effort. Liefert die Byte-Kopien, die der Kit-Baustein dabei stehen ließ (die einzige Kopie von Bytes, die nicht zurückgeschrieben werden konnten). */
+export async function discardCrewRun(app: App, id: string): Promise<string[]> {
+  try { return (await discardRun(app, { ...CREW_RUNS, id })).kept; } catch { /* bleibt liegen und dünnt aus */ return []; }
 }
 
 export class RunSnapshotStore implements SnapshotStore {

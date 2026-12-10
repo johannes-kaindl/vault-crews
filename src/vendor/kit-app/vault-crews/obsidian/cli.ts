@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // The plugin's actions at the Obsidian CLI (`vault-crews:<name>`), under the contract of the kit (`cli-actions`).
 // Each action translates what the plugin already does into an answer; the work stays in `main.ts` and the core. No action starts a
 // run, calls a model or shows an endpoint address or a key. The answers are English and do not go through the plugin's i18n.

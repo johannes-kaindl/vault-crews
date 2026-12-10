@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { PluginSettingTab, Setting, type Plugin, type SettingDefinitionItem, type SettingDefinitionRender } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { clampInt } from "../../../kit/num";
@@ -6,10 +6,9 @@ import { ENDPOINT_PRESETS, type EndpointStatus } from "../../../kit/endpoint_dia
 import { parseEndpointList } from "../../../kit/endpoint";
 import type { EndpointConfig } from "../../../kit/endpoint_config";
 import type { EndpointChoice } from "../../../kit/endpoint-source";
-import { DEFAULT_REQUEST_SETTINGS, FAMILIES, BACKENDS, type BackendId, type FamilyId, type RequestSettings } from "../../../kit/sampling-profiles";
+import { DEFAULT_REQUEST_SETTINGS, type RequestSettings } from "../../../kit/sampling-profiles";
 import { buildRequestSection, type RequestSectionState } from "../../../kit-obsidian/request-section";
 import type { RequestSession } from "../../../kit-obsidian/request-session";
-import { deviationDetail, fieldStateText } from "../core/request-text";
 import type { ModelContext } from "../../../kit/model-context";
 import { createModelListCache, type ModelListCache } from "../../../kit/model-list-cache";
 import { guessFromName, type Capabilities } from "../../../kit/capabilities";
@@ -404,34 +403,7 @@ export class SettingsTab extends PluginSettingTab {
       maxTokens: () => 2048,
       session: this.host.requestSession,
       rerender: () => this.refreshUi(),
-      strings: {
-        title: t("request.title"),
-        head: (family, familySource, backend, backendSource) => {
-          const famLabel = family === "—" ? "—" : (FAMILIES[family as FamilyId]?.label ?? family);
-          const backLabel = backend === "unknown" ? t("request.backendSource.none") : (BACKENDS[backend as BackendId]?.label ?? backend);
-          return t("request.head", famLabel, t(`request.familySource.${familySource}`), backLabel, t(`request.backendSource.${backendSource}`));
-        },
-        unknownFamily: t("request.unknownFamily"),
-        jitWarning: (model, defaultModel) => t("request.jitWarning", model, defaultModel),
-        sentAs: (model) => t("request.sentAs", model),
-        modeHeading: (mode) => t(`request.mode.${mode}`),
-        fieldName: (field) => t(`request.field.${field}`),
-        fieldDesc: fieldStateText,
-        reset: t("request.reset"),
-        thinkingLevel: t("request.thinkingLevel"),
-        level: (l) => t(`request.level.${l}`),
-        levelPicker: t("request.levelPicker"),
-        levelPickerDesc: t("request.levelPickerDesc"),
-        dormant: (fam) => t("request.dormant", fam === "unknown" ? t("request.familySource.none") : (FAMILIES[fam]?.label ?? fam)),
-        deleteDormant: t("request.deleteDormant"),
-        lastRequest: t("request.lastRequest"),
-        lastRequestNone: t("request.lastRequestNone"),
-        copy: t("request.copy"),
-        copied: t("request.copied"),
-        deviationsOk: t("request.deviationsOk"),
-        deviationsWarn: (n) => t("request.deviationsWarn", String(n)),
-        deviation: (kind, count, detail) => `${deviationDetail(kind, detail)} (${count}×)`,
-      },
+      strings: (getLang() === "de" ? LLM_CONNECTION_STRINGS_DE : LLM_CONNECTION_STRINGS_EN).request,
     });
   }
 

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Port-Interfaces (Dependency-Inversion): der pure-Layer kennt nur diese Verträge;
  *  Obsidian-/Node-Implementierungen leben in src/obsidian/. Quelle: Interface-Skelett (bindend). */
 import type { ActionOutcome, FmValue, RunResult } from './types';

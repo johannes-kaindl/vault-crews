@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.138.0"
+      "ref": "0.145.0"
     },
     "code-kit": {
-      "ref": "0.115.0"
+      "ref": "0.120.0"
     }
   },
   "targets": [
@@ -180,7 +180,8 @@
         "write-ports",
         "line-list-setting",
         "setting-status",
-        "settings-overview"
+        "settings-overview",
+        "sidebar-view"
       ],
       "rewrite": [
         [

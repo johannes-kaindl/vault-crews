@@ -1,4 +1,4 @@
-// vendored from code-kit@0.115.0, src/ts/pure/machine-read.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.120.0, src/ts/pure/machine-read.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Read a note the way a machine reader must: with every open CriticMarkup change rejected.
  *
  *  An unaccepted proposal must not steer anything. Standing as CriticMarkup in a note, a human sees it as an open change, a program would read it as text. Whoever reads a

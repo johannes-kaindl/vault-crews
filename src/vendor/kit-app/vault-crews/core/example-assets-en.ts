@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/example-assets-en.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/example-assets-en.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Example crews, English version: contents as TS string constants because esbuild does not
  *  bundle .md/.base files — this is the run-time source that install-examples.ts writes into
  *  the vault when the Obsidian UI language is not German. The German version lives in

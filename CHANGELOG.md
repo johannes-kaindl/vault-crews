@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The request settings use the shared wording.
+- Kit pins move to obsidian-kit 0.145.0 and code-kit 0.120.0.
+
+### Fixed
+
+- No run starts while the crash check is still running at load; a click or command shows a short notice instead.
+- Undo warns about later edits even if redacting the run log failed.
+- Undo keeps a note's byte order mark (BOM) and reports its result once.
+
 ## [0.36.1] — 2026-12-09
 
 ### Fixed

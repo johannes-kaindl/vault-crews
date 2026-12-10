@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/call-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/call-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Mitschnitt je Modellaufruf (`calls.jsonl.gz`): rein, kein `obsidian`-Import.
  *
  *  Die Aufzeichnung geschieht am Draht (Kit `recordingTransport`, in `main.ts` um die Transporte des Chat-Clients gelegt); dieser Baustein

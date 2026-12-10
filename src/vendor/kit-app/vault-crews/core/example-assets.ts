@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/example-assets.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/example-assets.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Beispiel-Crews, deutsche Fassung: Inhalte als TS-String-Konstanten, weil esbuild keine
  *  .md/.base-Dateien bündelt — dies ist die Laufzeit-Quelle, die install-examples.ts
  *  in den Vault schreibt (Vault-Sprache Deutsch). Die englische Fassung steht in

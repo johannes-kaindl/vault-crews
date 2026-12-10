@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/prompt-builder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/prompt-builder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministischer Prompt-Aufbau (Spec §3.3): jeder llm-Call ist frisch, in sich
  *  vollständig und byte-reproduzierbar (Prompt-Hash als Beweis). Kein Gesprächsverlauf.
  *  Budget-Grundsatz: lieber vor dem Call scheitern oder markiert kürzen als still überlaufen. */

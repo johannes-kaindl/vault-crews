@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.138.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -140,6 +140,8 @@ class RunFsm {
 	private readonly artifacts = new Map<string, Artifact>();
 	/** Pfad → fnv1a des Stands, den dieser Lauf zuletzt selbst geschrieben hat (Stale-Schutz späterer Schritte). */
 	private readonly ownHashes = new Map<string, string>();
+	/** Der Lauf-Stand ist abgeschlossen; ein zweiter Ausgang (Absturz, dann Schwärzungsfehler) schließt ihn nicht noch einmal. */
+	private sealed = false;
 	/** Je geschriebenem Pfad der Text, den der Lauf selbst hinterlassen hat. Er wird beim Schreiben festgehalten, nicht am Laufende von der Platte gelesen: sonst zählte, was Nutzer oder Sync
 	 *  während des Laufs ändern, als Ergebnis des Laufs, und das Rückgängig überschriebe es mit Haken. */
 	private readonly runTexts = new Map<string, string>();
@@ -813,13 +815,14 @@ class RunFsm {
 	 *  unverändert gegenüber dem Vorabstand, eine Abweichung also als Änderung). */
 	private async sealSnapshot(): Promise<void> {
 		const written = this.uniqueWrites();
-		if (written.length === 0) return;
+		if (written.length === 0 || this.sealed) return;
 		const left = new Map<string, string | null>();
 		for (const p of written) {
 			const text = this.runTexts.get(p);
 			if (text !== undefined) left.set(p, text);
 		}
 		await this.deps.snapshot.finalize(this.state.runId, left, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
+		this.sealed = true;
 	}
 
 	// ── Terminierung ────────────────────────────────────────────────────────
@@ -873,6 +876,8 @@ class RunFsm {
 		this.state.status = 'failed';
 		this.state.errorKind = 'io';
 		this.state.endedAt = this.deps.clock.now();
+		// Der Lauf-Stand trägt keinen Text aus dem Zustand, nur Hashes: ohne Abschluss rollte das Rückgängig spätere Änderungen ohne Konfliktwarnung zurück.
+		try { await this.sealSnapshot(); } catch { /* best effort */ }
 		await this.releaseLock();
 		console.error(`vault-crews: ${e.message}`);
 		const result = this.result();

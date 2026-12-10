@@ -1,4 +1,4 @@
-// vendored from code-kit@0.115.0, src/ts/pure/jsonl.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.120.0, src/ts/pure/jsonl.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Append-only JSONL: one JSON value per line, appended, read back with a named tolerance.
  *
  *  New in code-kit (Welle 38, divergence run 2026-11-25), shaped by five plugins that each wrote and read their own JSONL:
@@ -125,4 +125,32 @@ export function parseJsonl<T = unknown>(text: string, options: JsonlParseOptions
     else rows.push(row);
   }
   return { rows, issues, blank };
+}
+
+/** The text without the rows `match` selects, and how many that were. Only a line that parses as JSON can match: a line that is no JSON (a damaged one, the torn
+ *  tail of a crashed append), a blank line and every line `match` does not select stay **verbatim**, with their own line break (`\n` or `\r\n`), so no row is lost
+ *  because it was unreadable (CORE-DATA-01). A byte order mark at the start stays. `match` gets the parsed value and its 1-based line number (the BOM line counts as
+ *  line 1, as in {@link parseJsonl}). Nothing selected returns `text` itself. Pure; a throwing `match` propagates and nothing is returned.
+ *  Origin (Welle 45, k1): `removeRecord` of obsidian-kit `apps/llm-lab/core/trace-store.ts:186`, which filtered the raw lines by the line numbers of a `parseJsonl` run
+ *  and also dropped every blank line; this keeps them (a rewrite removes what was asked, not what it found tidy). */
+export function removeJsonlRows(text: string, match: (value: unknown, line: number) => boolean): { text: string; removed: number } {
+  const bom = text.startsWith("\ufeff") ? "\ufeff" : "";
+  const body = bom === "" ? text : text.slice(1);
+  let out = bom;
+  let removed = 0;
+  let line = 0;
+  for (let at = 0; at < body.length; ) {
+    const end = body.indexOf("\n", at);
+    const stop = end < 0 ? body.length : end + 1;
+    const chunk = body.slice(at, stop);
+    at = stop;
+    line++;
+    const raw = chunk.replace(/\r?\n$/, "");
+    let value: unknown;
+    let parsed = true;
+    try { value = JSON.parse(raw); } catch { parsed = false; } // a blank line is no JSON either
+    if (parsed && match(value, line)) removed++;
+    else out += chunk;
+  }
+  return removed === 0 ? { text, removed } : { text: out, removed };
 }
