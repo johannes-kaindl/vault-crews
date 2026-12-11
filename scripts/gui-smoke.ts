@@ -845,6 +845,8 @@ async function abschnittDeklarativ(cdp: Cdp): Promise<void> {
     elemente: number;
     hilfeErstes: boolean;
     mitVisible: number;
+    bereiche: number;
+    bereicheVersteckt: number;
     stumm: number;
     suchbegriff: string | null;
     pluginName: string;
@@ -862,7 +864,11 @@ async function abschnittDeklarativ(cdp: Cdp): Promise<void> {
       elemente: d.length,
       hilfeErstes: Boolean(d[0] && !d[0].items && !d[0].heading && typeof d[0].render === "function"),
       uebernommen: Array.isArray(tab.settingItems) ? tab.settingItems.length : null,
-      mitVisible: alle.filter((i) => i.visible !== undefined).length,
+      // Die Bereiche der Kit-Übersicht (oberste Ebene, mit eigenen Zeilen) tragen "visible" als Funktion: ein Bereich ohne sichtbare Zeile
+      // verschwindet (obsidian-kit settings-overview). Verboten bleibt "visible" an den Zeilen darunter, und gerade jetzt darf kein Bereich fehlen.
+      mitVisible: alle.filter((i) => !(d.includes(i) && i.items) && i.visible !== undefined).length,
+      bereiche: d.filter((i) => i.items).length,
+      bereicheVersteckt: d.filter((i) => i.items && (typeof i.visible === "function" ? !i.visible() : i.visible === false)).length,
       stumm: alle.filter((i) => !i.heading && !i.items && !i.control && !i.render).length,
       suchbegriff: (d[2] && d[2].items && d[2].items[0] && d[2].items[0].name) || null,
       pluginName: app.plugins.manifests[${JSON.stringify(PLUGIN_ID)}].name,
@@ -894,12 +900,12 @@ async function abschnittDeklarativ(cdp: Cdp): Promise<void> {
   );
 
   // Die beiden Fallstricke aus REGISTRY.md, gemessen statt geglaubt: bedingte Zeilen
-  // gehoeren weggelassen (`visible` wirkt nicht), und jede Zeile braucht einen Regler
-  // oder einen eigenen Renderer (sonst ueberspringt der native Renderer sie).
+  // gehoeren weggelassen, und jede Zeile braucht einen Regler oder einen eigenen Renderer
+  // (sonst ueberspringt der native Renderer sie).
   record(
     "keine versteckten und keine stummen Zeilen",
-    defs.mitVisible === 0 && defs.stumm === 0,
-    `${defs.mitVisible} Zeilen mit visible, ${defs.stumm} ohne Regler/Renderer`,
+    defs.mitVisible === 0 && defs.bereicheVersteckt === 0 && defs.bereiche > 0 && defs.stumm === 0,
+    `${defs.mitVisible} Zeilen mit visible, ${defs.bereicheVersteckt} von ${defs.bereiche} Bereichen versteckt, ${defs.stumm} ohne Regler/Renderer`,
   );
 
   // Hilfe-Zeile (UI-STANDARD §8): erstes Element der Definitionen UND erste gezeichnete Zeile,
@@ -3920,6 +3926,10 @@ async function main(): Promise<void> {
       : "kein abweichender Rest gefunden",
   );
   if (rettungWeichtAb && rettungVorher) writeFileSync(dataPfad, rettungVorher);
+
+  // Ein frisch aus dem Fixture gebauter Vault (`npm run shots -- --setup` entfernt data.json) hat noch keine Einstellungsdatei, und ohne
+  // sie entfielen die fünf Migrationspunkte (Welle 42). Das Plugin schreibt sie selbst, mit seinen Standardwerten.
+  if (!existsSync(dataPfad)) await cdp.evaluate(`await app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}].saveSettings(); return true;`);
 
   // Der Vorwert wird VOR dem try gelesen und liegt zusaetzlich als Datei neben dem
   // Original: das `finally` laeuft bei Ctrl-C oder einem Absturz des Node-Prozesses
