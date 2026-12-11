@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/example-assets.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/example-assets.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Beispiel-Crews, deutsche Fassung: Inhalte als TS-String-Konstanten, weil esbuild keine
  *  .md/.base-Dateien bündelt — dies ist die Laufzeit-Quelle, die install-examples.ts
  *  in den Vault schreibt (Vault-Sprache Deutsch). Die englische Fassung steht in
@@ -52,7 +52,7 @@ tasks:
     agent: triage-analyst
     inputs: [collect]
     instruction: |
-      Bewerte jede Aufgabe: fehlende priority? leerer kontext? fehlendes projekt oder period, obwohl thematisch naheliegend? Schlage pro Aufgabe höchstens eine Frontmatter-Korrektur vor. Bei Unsicherheit: nichts vorschlagen.
+      Heute ist der {{today}}. Bewerte jede Aufgabe: fehlende priority? leerer kontext? fehlendes projekt oder period, obwohl thematisch naheliegend? Schlage pro Aufgabe höchstens eine Frontmatter-Korrektur vor. Bei Unsicherheit: nichts vorschlagen.
     output_schema: triage-v1
     on_error: abort
   - id: apply
@@ -95,13 +95,13 @@ tasks:
     agent: briefing-autor
     inputs: [collect]
     instruction: |
-      Du bekommst offene Aufgaben (Backlog + Aktiv, keine erledigten) mit Titel, Status, Priorität, Kontext, Projekt und – falls vorhanden – Fälligkeitsdatum (frist). Schreibe ein kurzes Tages-Briefing in Markdown mit GENAU diesen drei Abschnitten:
+      Heute ist der {{today}}. Du bekommst offene Aufgaben (Backlog + Aktiv, keine erledigten) mit Titel, Status, Priorität, Kontext, Projekt und – falls vorhanden – Fälligkeitsdatum (frist). Schreibe ein kurzes Tages-Briefing in Markdown mit GENAU diesen drei Abschnitten:
 
       ## Heute fällig
       ## Überfällig
       ## Eine nächste Handlung
 
-      Ordne jede Aufgabe nach bestem Ermessen zu: ein frist-Datum in der Vergangenheit gehört zu „Überfällig"; eine Aufgabe ohne frist, aber mit Status „aktiv", gehört zu „Heute fällig". Ist ein Abschnitt leer, schreibe einen kurzen, beruhigenden Satz statt einer leeren Liste. „Eine nächste Handlung" nennt genau EINE konkrete, sofort ausführbare Aufgabe aus der Liste.
+      Ordne jede Aufgabe zu: ein frist-Datum vor dem {{today}} gehört zu „Überfällig"; ein frist-Datum gleich {{today}} oder eine Aufgabe ohne frist, aber mit Status „aktiv", gehört zu „Heute fällig". Ist ein Abschnitt leer, schreibe einen kurzen, beruhigenden Satz statt einer leeren Liste. „Eine nächste Handlung" nennt genau EINE konkrete, sofort ausführbare Aufgabe aus der Liste.
     output_schema: briefing-v1
     on_error: abort
   - id: apply
@@ -119,7 +119,7 @@ Fasst die offenen Aufgaben aus \`Aufgaben/\` zu einem kurzen Briefing zusammen u
 
 **Bewusste Vereinfachung – ein Modellaufruf:** Diese Beispiel-Crew nutzt EINEN llm-Task (Agent \`briefing-autor\`) statt getrennter Analyst- und Autor-Rollen. Bei einem einzelnen kurzen Briefing pro Tag bringt der Zwischenschritt wenig, kostet aber einen weiteren Modellaufruf (und damit Zeit und Fehleroberfläche).
 
-**Bewusste Vereinfachung – keine harten Datumsgrenzen:** Der Collector \`tasknotes.query\` kennt keinen Datums-Bereichsfilter – \`where\` vergleicht nur Werte aus einer Liste, kein \`>\` oder \`<\` auf Datumswerten. Zur Laufzeit wird außerdem nur das \`target\`-Feld eines \`actions\`-Tasks mit \`{{today}}\` expandiert; die \`instruction\` eines \`llm\`-Tasks ist statischer Text, dem Modell kann das aktuelle Datum also nicht zuverlässig mitgegeben werden. Statt eine nicht vorhandene Fähigkeit vorzutäuschen, holt \`collect\` alle offenen Aufgaben (Backlog + Aktiv) samt optionalem \`frist\`-Feld, und \`briefing-autor\` ordnet sie nach bestem Ermessen den drei Abschnitten zu. Wer harte Datumsgrenzen braucht, erweitert das Team nach der Installation um eigene Logik (z. B. einen \`actions\`-Vor-Task, der nach Datum vorfiltert).
+**Bewusste Vereinfachung – keine harten Datumsgrenzen:** Der Collector \`tasknotes.query\` kennt keinen Datums-Bereichsfilter – \`where\` vergleicht nur Werte aus einer Liste, kein \`>\` oder \`<\` auf Datumswerten. Deshalb holt \`collect\` alle offenen Aufgaben (Backlog + Aktiv) samt optionalem \`frist\`-Feld, und \`briefing-autor\` ordnet sie den drei Abschnitten zu. Das heutige Datum steht dafür in der \`instruction\`: Der Platzhalter \`{{today}}\` wird beim Lauf durch das Datum im Format \`YYYY-MM-DD\` ersetzt, dort wie im \`target\`. Den Vergleich zieht das Modell, er ist nicht garantiert; wer harte Datumsgrenzen braucht, erweitert das Team nach der Installation um eigene Logik.
 
 **Schreiblimit:** \`max_writes: 1\` (genau die eine Tagesnotiz) – bewusst enger als das Plugin-Standardlimit von 10, weil dieses Team strukturell nie mehr als eine Datei schreibt.
 `;

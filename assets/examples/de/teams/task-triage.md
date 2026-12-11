@@ -22,7 +22,7 @@ tasks:
     agent: triage-analyst
     inputs: [collect]
     instruction: |
-      Bewerte jede Aufgabe: fehlende priority? leerer kontext? fehlendes projekt oder period, obwohl thematisch naheliegend? Schlage pro Aufgabe höchstens eine Frontmatter-Korrektur vor. Bei Unsicherheit: nichts vorschlagen.
+      Heute ist der {{today}}. Bewerte jede Aufgabe: fehlende priority? leerer kontext? fehlendes projekt oder period, obwohl thematisch naheliegend? Schlage pro Aufgabe höchstens eine Frontmatter-Korrektur vor. Bei Unsicherheit: nichts vorschlagen.
     output_schema: triage-v1
     on_error: abort
   - id: apply

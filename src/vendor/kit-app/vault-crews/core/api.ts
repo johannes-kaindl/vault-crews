@@ -1,8 +1,9 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Plugin-API v1: ein Objekt mit zwei Kit-Verträgen, `vault-crews-source` (Nachbar-Plugins: auflisten, starten, warten, abbrechen) und
  *  `tool-provider` (Koda: `list_crews`, `run_crew`). Dünner Adapter über der Lauf-Schlange: weder Plugin-Objekt noch Orchestrator gehen nach
  *  außen. Ein Aufrufer bestimmt, WANN eine Crew läuft und welche Notizen sie liest; was sie schreiben darf, kommt allein aus der Crew-Datei und
  *  den Einstellungen. Fehler sind Werte, keine Methode wirft. Pure. */
+import { visibleLine } from '../../../kit/visible-line';
 import { normalizeVaultPath } from './paths';
 import type { RunQueue, RunRequest } from './run-queue';
 import { isRecord } from '../../../kit/is-record';
@@ -56,8 +57,7 @@ export const TOOL_CALLER = 'tool-provider';
  *  auf `CALLER_MAX` Zeichen. `null`, wenn kein Name übrig bleibt. */
 export function sanitizeCaller(raw: unknown): string | null {
 	if (typeof raw !== 'string') return null;
-	const flat = raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
-	const cut = Array.from(flat).slice(0, CALLER_MAX).join('').trim();
+	const cut = visibleLine(raw, CALLER_MAX, { format: 'space', emojiJoiner: false });
 	return cut === '' ? null : cut;
 }
 

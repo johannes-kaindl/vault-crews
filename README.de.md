@@ -204,6 +204,8 @@ Dokumentiert, statt stillschweigend zu fehlen:
 
 Eine Crew ist Markdown im Vault: ein **Team** (`crew-kind: team`) als Pipeline aus `collector → llm → actions`, plus **Agent**-Notes (`crew-kind: agent`, System-Prompt im Body). Die mitgelieferten Crews (Command „Install example crews") sind editierbare Beispiele — kopiere und passe sie an.
 
+Die `instruction` eines `llm`-Tasks darf `{{today}}` enthalten; beim Lauf wird daraus das heutige lokale Datum (`YYYY-MM-DD`), wie im `target`. Von sich aus kennt ein Modell das Datum nicht.
+
 ### Modell-Einstellungen eines Agenten (`temperature`, `seed`, `max_tokens`, `thinking`)
 
 Eine Agent-Note kann im Frontmatter vier Modellwerte setzen; alle sind optional und gehen für diesen Agenten den **Anfrage**-Einstellungen des Plugins vor.

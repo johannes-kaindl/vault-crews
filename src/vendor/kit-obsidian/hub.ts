@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/obsidian/hub.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/obsidian/hub.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { Menu, setIcon, setTooltip } from "obsidian";
 
 /**
@@ -389,6 +389,8 @@ export function buildHubInto<Id extends string>(
       if (!panelDivs.has(id)) return;
       panels.find((p) => p.id === navState)?.onHide?.();
       navState = id;
+      // Ein Chat-Fenster blendet beim Tippen die Tab-Leiste aus (`CHAT_WINDOW_CSS`); wechselt der Tab ohne `blur` (Befehl, Deep-Link), muss sie zurück.
+      root.removeClass("okit-chat-typing");
       applyVisibility();
       // Der aktive Tab muss sichtbar sein, bevor ein Pfeiltasten-Wechsel ihn fokussiert.
       relayout();

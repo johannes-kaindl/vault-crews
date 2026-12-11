@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -591,7 +591,10 @@ class RunFsm {
 	private async callModel(ctx: LlmCallContext, call: NoteCall): Promise<CallResult> {
 		const { task, rec, agent } = ctx;
 		// Je Aufruf, nicht je Schritt: Zeitpunkt und Notiz gehören zum einzelnen Aufruf (`{{today}}`, Quell-Link bei `per_note`).
-		const schema = buildSchema(task.output, { nowMs: this.deps.clock.now(), notePath: call.notePath, destinations: ctx.destinations });
+		const nowMs = this.deps.clock.now();
+		const schema = buildSchema(task.output, { nowMs, notePath: call.notePath, destinations: ctx.destinations });
+		// `{{today}}` gilt auch in der Anweisung (das Modell kennt das Datum nicht); eingesetzt wird nur dort, nicht im gesammelten Material.
+		const dated: LlmTaskDef = { ...task, instruction: expandTarget(task.instruction, nowMs) };
 		const sources = call.inputs.flatMap((a) => a.files);
 		const slugTables = { ...mergeSlugTables(call.inputs), ...ctx.extraTables };
 		const target = this.resolveTarget(task, call.notePath);
@@ -614,7 +617,7 @@ class RunFsm {
 		for (;;) {
 			const b = overflowRetried ? Math.max(1, Math.floor(ctx.budget / 2)) : ctx.budget;
 			try {
-				const prompt = buildPrompt(agent, task, call.inputs, schema, b, ctx.extraTables);
+				const prompt = buildPrompt(agent, dated, call.inputs, schema, b, ctx.extraTables);
 				promptHash = prompt.promptHash;
 				// Eine einzelne Notiz, die nur gekürzt in den Prompt passt, wird nicht bearbeitet: das Modell sähe eine leere Notiz und
 				// meldete „nichts zu tun“, das Protokoll sagte `ok`.

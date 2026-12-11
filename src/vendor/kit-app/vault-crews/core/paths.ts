@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { localDate } from '../../../kit/local-stamp';
 import { filesystemPath } from '../../../kit/folder-scope';
 import { normalizeRelPath } from '../../../kit/rel-path';
@@ -80,7 +80,7 @@ export function isDenied(path: string, denylist: string[]): boolean {
 	});
 }
 
-/** Target-Platzhalter: `{{today}}` → lokales YYYY-MM-DD (deterministisch aus nowMs); `{{input}}` → Pfad der Notiz, die ein
+/** Platzhalter in Zielen, festen Ordnern und der `instruction` eines `llm`-Schritts: `{{today}}` → lokales YYYY-MM-DD (deterministisch aus nowMs); `{{input}}` → Pfad der Notiz, die ein
  *  `per_note`-Aufruf gerade bearbeitet. Ohne `inputPath` bleibt `{{input}}` stehen: der Parser verlangt `per_note: true`, und der
  *  Orchestrator löst ein solches Ziel nie auf. Der Pfad wird als Funktion eingesetzt, damit `$&` im Namen nichts ersetzt. */
 export function expandTarget(template: string, nowMs: number, inputPath: string | null = null): string {

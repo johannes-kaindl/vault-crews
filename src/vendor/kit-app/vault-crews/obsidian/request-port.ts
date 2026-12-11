@@ -1,10 +1,10 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/obsidian/request-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/obsidian/request-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { RequestPort } from "../core/ports";
 import type { EndpointConfig } from "../../../kit/endpoint_config";
 import { describeModel, type EndpointSourceResult } from "../../../kit/endpoint-source";
 import type { RequestSession } from "../../../kit-obsidian/request-session";
 import type { RequestSectionState } from "../../../kit-obsidian/request-section";
-import type { BackendId } from "../../../kit/sampling-profiles";
+import type { BackendId, FamilyId } from "../../../kit/sampling-profiles";
 
 export interface RequestPortDeps {
   /** Ergebnis der letzten Quellenwahl gegen den LLM Endpoint Manager (null ohne Manager). Nur
@@ -13,6 +13,8 @@ export interface RequestPortDeps {
   /** Backend hinter einer URL (Probe, zwischengespeichert). */
   probe(url: string, model: string): Promise<BackendId | null>;
   session: RequestSession;
+  /** Eine Auflösung hat die Familie genannt: der Wirt zieht Überschreibungen unter `unknown` auf sie um. */
+  familyResolved(family: FamilyId): void;
 }
 
 /** Die Obsidian-Seite des `RequestPort`: beantwortet dem puren Orchestrator, welche Familie und
@@ -39,6 +41,7 @@ export function createRequestPort(deps: RequestPortDeps): { port: RequestPort; s
         family: d.family, familySource: d.familySource, model, sentModel: d.sentModel,
         ...(ms?.defaultModel !== undefined ? { defaultModel: ms.defaultModel } : {}),
       });
+      if (d.family !== null) deps.familyResolved(d.family);
       return { family: d.family, sentModel: d.sentModel };
     },
     async backendOf(endpoint: EndpointConfig) {
@@ -59,6 +62,7 @@ export function createRequestPort(deps: RequestPortDeps): { port: RequestPort; s
     port,
     state: () => held ?? { family: null, familySource: "none", backend: "unknown", backendSource: "none", model: "", sentModel: "" },
     seed(src) {
+      if (src.family !== null) deps.familyResolved(src.family);
       merge({
         family: src.family, familySource: src.familySource, backend: src.backend, backendSource: src.backendSource,
         model: src.model, sentModel: src.sentModel,

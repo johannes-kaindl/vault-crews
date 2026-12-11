@@ -22,7 +22,7 @@ tasks:
     agent: triage-analyst
     inputs: [collect]
     instruction: |
-      Review each task: missing priority? empty context? missing project or period although one clearly fits? Suggest at most one frontmatter correction per task. When unsure: suggest nothing.
+      Today is {{today}}. Review each task: missing priority? empty context? missing project or period although one clearly fits? Suggest at most one frontmatter correction per task. When unsure: suggest nothing.
     output_schema: triage-v1
     on_error: abort
   - id: apply

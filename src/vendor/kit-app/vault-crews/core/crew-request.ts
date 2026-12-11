@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/crew-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/crew-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Request-Bau-Funktion DES PLUGINS: nur sie kennt den festen Modus (`structured`) und die
  *  drei Ebenen, die hier zusammenkommen. Goldene Requests laufen dagegen, nicht gegen
  *  `resolveRequestParams` direkt — sonst prüfte der Test das Kit statt das Plugin.
@@ -14,6 +14,7 @@ import {
 	resolveRequestParams, resolveThinkingLevel, thinkingFor,
 	type BackendId, type FamilyId, type FieldId, type RequestSettings, type ThinkingLevel,
 } from '../../../kit/sampling-profiles';
+import { adoptUnknownOverrides } from '../../../kit/unknown-overrides';
 import type { AgentDef } from './types';
 
 export const MODE = 'structured';
@@ -46,7 +47,10 @@ export function buildCrewParams(input: {
 	const wanted = thinkingLevelFor(input.agent, input.settings);
 	const modelPart = input.family === 'claude' && input.model !== undefined && input.model !== '' ? { model: input.model } : {};
 	const thinkingLevel = 'model' in modelPart ? resolveThinkingLevel(wanted, input.family, input.backend, modelPart.model) : wanted;
-	const fromPlugin = input.settings.overrides[MODE]?.[input.family ?? 'unknown'] ?? {};
+	// Ein Wert unter `unknown` (aus der Zeit, als die Familie noch niemand nannte) gilt für die jetzt bekannte Familie, wenn dort nichts steht.
+	// Gespeichert wird der Umzug in der Obsidian-Schicht; hier zählt er schon für diesen Aufruf, denn der Lauf hält noch die alten Einstellungen.
+	const adopted = input.family === null ? null : adoptUnknownOverrides(input.settings, input.family);
+	const fromPlugin = (adopted ?? input.settings).overrides[MODE]?.[input.family ?? 'unknown'] ?? {};
 	const overrides: Partial<Record<FieldId, number | string>> = {
 		...fromPlugin,
 		...(input.agent.temperature !== undefined ? { temperature: input.agent.temperature } : {}),

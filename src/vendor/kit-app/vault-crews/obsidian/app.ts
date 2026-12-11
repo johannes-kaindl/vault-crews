@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
@@ -57,7 +57,8 @@ import { safeFileName } from "../../../kit-obsidian/safe-file-name";
 import { installExampleCrews } from "../core/install-examples";
 import { findEndpointManager } from "../../../kit-obsidian/endpoint-source";
 import { resolveEndpointSource, type EndpointSourceResult } from "../../../kit/endpoint-source";
-import { sanitizeRequestSettings } from "../../../kit/sampling-profiles";
+import { sanitizeRequestSettings, type FamilyId } from "../../../kit/sampling-profiles";
+import { adoptUnknownOverrides } from "../../../kit/unknown-overrides";
 import { createRequestSession, type RequestSession } from "../../../kit-obsidian/request-session";
 import type { RequestSectionState } from "../../../kit-obsidian/request-section";
 import { cachedProbe, fetchEndpointContext } from "../../../kit-obsidian/backend-probe";
@@ -178,6 +179,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     managerSource: () => this.managerSource,
     probe: (url, model) => cachedProbe(url, model),
     session: this.requestSession,
+    familyResolved: (family) => { this.adoptOverrides(family); },
   });
   private clock!: ClockPort;
 
@@ -443,6 +445,15 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private managerRefusalReason(): string | null {
     const s = this.managerSource;
     return s !== null && s.config === null && s.reason !== undefined ? s.reason : null;
+  }
+
+  /** Ist die Familie bekannt, ziehen Überschreibungen unter `unknown` auf sie um und werden gespeichert (Regel: `pure/unknown-overrides`,
+   *  wie `createLlmConnection`). Ein Speicherfehler stört den Lauf nicht. */
+  private adoptOverrides(family: FamilyId): void {
+    const next = adoptUnknownOverrides(this.settings.request, family);
+    if (next === null) return;
+    this.settings.request = next;
+    void this.saveSettings().catch((e: unknown) => { console.warn("vault-crews: could not move request overrides to the model family", e); });
   }
 
   /** Was der Abschnitt „Anfrage" über Familie, Backend und gesendetes Modell sagt: was der letzte

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.145.0, src/apps/vault-crews/core/install-examples.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/install-examples.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { VaultPort } from "./ports";
 import type { Lang } from "../../../kit/i18n";
 import * as DE from "./example-assets";

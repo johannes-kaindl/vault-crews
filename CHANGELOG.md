@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `{{today}}` now also works in the `instruction` of an `llm` task. The bundled example crews *daily briefing* and *task triage* use it to tell the model today's date.
+- The help row in the settings has a **Request a feature** button that opens a new GitHub issue.
+
+### Changed
+
+- *Restore run* now says in its preview when a moved note cannot be moved back because a note linking to it is not UTF-8.
+- Kit pins move to obsidian-kit 0.149.0 and code-kit 0.123.0.
+
+### Fixed
+
+- Request overrides saved while the model family was unknown now apply once the family is known.
+- Endpoint list: the API key field is wide enough for its placeholder, the row of presets and the connection test wraps in a narrow window, and the field for adding an endpoint is no longer indented.
+- The details column in the list of earlier versions is readable on the hovered row.
+
+### Security
+
+- An API key still in plain text in the settings file is removed only after the keychain returns the same value, and two endpoint rows that point to the same keychain entry no longer overwrite each other's key.
+- The call log now also masks JSON Web Tokens in model answers.
+
 ## [0.36.2] — 2026-12-10
 
 ### Changed
