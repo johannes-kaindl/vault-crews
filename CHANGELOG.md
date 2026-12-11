@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-11
+
 ### Added
 
 - `{{today}}` now also works in the `instruction` of an `llm` task. The bundled example crews *daily briefing* and *task triage* use it to tell the model today's date.
