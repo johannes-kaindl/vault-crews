@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -29,7 +29,7 @@ import { normalizeEndpoint } from '../../../kit/endpoint';
 import { resolveActiveEndpointConfig, type EndpointConfig } from '../../../kit/endpoint_config';
 import { localDate, localParts } from '../../../kit/local-stamp';
 import type { ClockPort } from '../../../kit/clock';
-import { checkResponse, type BackendId, type FamilyId, type RequestSettings, type ThinkingLevel } from '../../../kit/sampling-profiles';
+import { isTruncated, checkResponse, type BackendId, type FamilyId, type RequestSettings, type ThinkingLevel } from '../../../kit/sampling-profiles';
 import { LlmCallError } from './ports';
 import type {
 	LlmClient, LlmMessage, LlmParams, LlmStreamResult, MetadataPort, RequestPort, RunReporter, SnapshotStore, VaultPort,
@@ -646,7 +646,7 @@ class RunFsm {
 		// sobald das Call-Limit erreicht ist (`stream` würfe dann; die Meldung bleibt invalid_output).
 		let lastErrors: string[] = [];
 		const rawByAsk: string[] = [];
-		let pending: AskReply | null = { content: result.content, truncated: result.finishReason === 'length' };
+		let pending: AskReply | null = { content: result.content, truncated: isTruncated(result.finishReason) };
 		let asks = 0;
 		// Ob die gerade geprüfte Antwort am Token-Limit endete: bei den Markdown-Familien (outputFormat text) ist sie dann ungültig.
 		let lastTruncated = false;
@@ -659,7 +659,7 @@ class RunFsm {
 			rec.thinkTokens += repair.thinkTokens;
 			if (params.thinkingLevel === 'off' && repair.reasoned) this.state.alwaysOnThinker = true;
 			if (repair.finishReason === 'aborted') throw new StreamAborted();
-			lastTruncated = repair.finishReason === 'length';
+			lastTruncated = isTruncated(repair.finishReason);
 			return { content: repair.content, truncated: lastTruncated };
 		};
 		const validate = (content: string): Verdict<ValidatedOutput> => {

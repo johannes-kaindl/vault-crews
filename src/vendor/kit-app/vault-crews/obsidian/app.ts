@@ -1,11 +1,10 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
 // Reihenfolge in `load` (PROF-OBS-07): registerI18n() + Sprache ZUERST, vor addCommand/addRibbonIcon/addSettingTab — sonst rendern die t()-Aufrufe die Keys.
 // Netzwerk nur über die injizierten Transports (nie globales fetch); das Undo-Netz läuft git-frei über den Kit-Lauf `run-snapshot` (app.vault.adapter).
 import {
-  FuzzySuggestModal,
   Notice,
   normalizePath,
   type App,
@@ -49,6 +48,8 @@ import { runNoticeText } from "../core/panel-view-model";
 import { managerErrorText, resolveLlmConnectionStrings } from "../../../kit-obsidian/llm-connection-strings";
 import { RecoveryModal, checkOrphanedRun } from "./recovery";
 import { openSidebarView } from "../../../kit-obsidian/sidebar-view";
+import { normalizeVaultDir } from "../../../kit/vault-path";
+import { pickItem } from "../../../kit-obsidian/pick-note";
 import { revealCrewFolder } from "./reveal-crew-folder";
 import { crewsCliActions, crewsCliState, type CrewsCliHost } from "./cli";
 import { registerCliActions } from "../../../kit-obsidian/cli-actions";
@@ -877,7 +878,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  Crews nur aus `teams/` und `agents/`; eine flach abgelegte Datei wird ignoriert, und
    *  das Panel meldete bisher „Noch keine Crews" — dasselbe wie bei leerem Vault. */
   private async countStrayCrewFiles(): Promise<number> {
-    const root = this.settings.crewRoot.trim().replace(/\/+$/, "");
+    const root = normalizeVaultDir(this.settings.crewRoot.trim());
     if (root === "") return 0;
     let paths: string[] = [];
     try {
@@ -1010,9 +1011,11 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       new Notice(t("notice.run.noTeams"));
       return;
     }
-    new TeamSuggestModal(this.app, teams, (team) => {
-      this.runCrew(team.id, "command");
-    }).open();
+    void pickItem<PanelTeam>(this.app, {
+      items: teams,
+      itemText: (team) => `${team.name} — ${team.lastRun !== null ? t(`panel.status.${team.lastRun.status}`) : t("panel.idle.never")}`,
+      placeholder: t("cmd.runCrew"),
+    }).then((team) => { if (team !== null) this.runCrew(team.id, "command"); });
   }
 
   private async activatePanel(): Promise<void> {
@@ -1233,34 +1236,6 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     return this.teamCache.find((tm) => tm.id === teamId)?.name ?? teamId;
   }
 }
-
-// ── Modals ─────────────────────────────────────────────────────────────────
-
-/** Fuzzy-Picker über Teams (§6.1): jede Zeile = Name + letzter Lauf-Status. */
-class TeamSuggestModal extends FuzzySuggestModal<PanelTeam> {
-  constructor(
-    app: App,
-    private readonly teams: PanelTeam[],
-    private readonly onPick: (team: PanelTeam) => void,
-  ) {
-    super(app);
-    this.setPlaceholder(t("cmd.runCrew"));
-  }
-
-  getItems(): PanelTeam[] {
-    return this.teams;
-  }
-
-  getItemText(team: PanelTeam): string {
-    const status = team.lastRun !== null ? t(`panel.status.${team.lastRun.status}`) : t("panel.idle.never");
-    return `${team.name} — ${status}`;
-  }
-
-  onChooseItem(team: PanelTeam): void {
-    this.onPick(team);
-  }
-}
-
 
 // ── freie Helfer ─────────────────────────────────────────────────────────────
 

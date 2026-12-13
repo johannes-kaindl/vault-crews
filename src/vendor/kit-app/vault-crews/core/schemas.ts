@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Eingebaute, versionierte Output-Schemata (Spec §3.4): bewusst KEINE user-definierbare
  *  Schema-DSL in V1 und kein Ajv (eval-Compile). Jedes Schema validiert das LLM-JSON UND
  *  erzeugt daraus die deterministische Aktionsliste — ein einziger Übergabepunkt.
@@ -8,6 +8,7 @@ import { serializeFrontmatter, wikilinkOf } from '../../../kit/frontmatter';
 import { expandTarget } from './paths';
 import type { Action, CollectedFile, Destination, FmValue, FrontmatterPatchAction, NoteCreateAction, NoteMoveAction, OutputSpec, SchemaId, SlugTableData } from './types';
 import { isPlainObject } from '../../../kit/settings_schema';
+import { normalizeModelChars } from '../../../kit/llm-answer';
 
 export interface SchemaDef {
 	/** Familien-/Alias-Kennung (extern nicht gelesen; rein zur Selbstbeschreibung). */
@@ -31,6 +32,11 @@ export interface SchemaDef {
 
 const MAX_TRIAGE_ITEMS = 50;
 
+// JSON-Antworten kommen unverändert an (`restoreContent: 'json'`). Neuer Text (Titel, Text, Tags, Werte) wird hier gesäubert: gpt-oss streut
+// geschützte Bindestriche (U+2011) und schmale Leerzeichen (U+202F) ein. Was auf Vorhandenes zeigt, bleibt wie geschrieben, wenn es so existiert.
+const reference = (raw: string, known: ReadonlySet<string>): string => (known.has(raw) ? raw : normalizeModelChars(raw));
+const newText = (value: unknown): unknown => (typeof value === 'string' ? normalizeModelChars(value) : value);
+
 /** `addTo`: Felder, deren Wert zur vorhandenen Liste hinzukommt (Aktion `add`) statt sie zu ersetzen (`set`); ein Einzelwert gilt als
  *  einelementige Liste. Die Wertemenge (`slugTables`) prüft in beiden Fällen jedes Element: ein Tag, den es im Vault nicht gibt, ist ein Fehler. */
 export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] = []): SchemaDef {
@@ -52,7 +58,7 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 			for (let i = 0; i < items.length; i++) {
 				const item: unknown = items[i];
 				if (!isPlainObject(item)) { errors.push(`items[${i}]: ist kein Objekt`); continue; }
-				const path = typeof item.path === 'string' ? item.path : null;
+				const path = typeof item.path === 'string' ? reference(item.path, knownPaths) : null;
 				if (path === null) { errors.push(`items[${i}].path: fehlt`); continue; }
 				if (!knownPaths.has(path)) {
 					errors.push(`items[${i}].path: '${path}' kommt im Quellmaterial nicht vor (Quellbindung)`);
@@ -61,13 +67,18 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 				if (!isPlainObject(item.set)) { errors.push(`items[${i}].set: fehlt oder ist kein Objekt`); continue; }
 				const set: Record<string, FmValue> = {};
 				const add: Record<string, (string | number)[]> = {};
-				for (const [key, rawValue] of Object.entries(item.set)) {
+				for (const [rawKey, value] of Object.entries(item.set)) {
+					const key = allowedKeys === '*' ? normalizeModelChars(rawKey) : reference(rawKey, new Set(allowedKeys));
+					const table = Object.hasOwn(slugTables, key) ? slugTables[key] : undefined;
+					// Ein Wert aus der Wertemenge zeigt auf Vorhandenes: er bleibt, auch mit U+2011 im Namen.
+					const known = table ? new Set(Object.keys(table.fromSlug)) : null;
+					const clean = known ? (v: unknown): unknown => (typeof v === 'string' ? reference(v, known) : v) : newText;
+					const rawValue: unknown = Array.isArray(value) ? value.map(clean) : clean(value);
 					if (allowedKeys !== '*' && !allowedKeys.includes(key)) {
 						errors.push(`items[${i}].set.${key}: Feld nicht in allowed_keys (${allowedKeys.join(', ')})`);
 						continue;
 					}
 					const adding = addTo.includes(key);
-					const table = Object.hasOwn(slugTables, key) ? slugTables[key] : undefined;
 					if (Array.isArray(rawValue)) {
 						const list: (string | number)[] = [];
 						let bad = false;
@@ -220,11 +231,11 @@ export function makeNotesCreate(spec: Extract<OutputSpec, { family: 'notes.creat
 				const item: unknown = items[i];
 				if (!isPlainObject(item)) { errors.push(`items[${i}]: ist kein Objekt`); continue; }
 				if (typeof item.title !== 'string') { errors.push(`items[${i}].title: fehlt oder ist kein Text`); continue; }
-				const title = item.title.trim();
+				const title = normalizeModelChars(item.title).trim();
 				const problem = titleProblem(title);
 				if (problem !== null) { errors.push(`items[${i}].title: ${problem}`); continue; }
 				if (typeof item.body !== 'string') { errors.push(`items[${i}].body: fehlt oder ist kein Text`); continue; }
-				const body = item.body.trim();
+				const body = normalizeModelChars(item.body).trim();
 				actions.push({ type: 'note.create', path: `${folder}/${title}.md`, content: body === '' ? head : `${head}\n${body}\n` });
 			}
 			if (errors.length > 0) return { ok: false, errors };
@@ -264,25 +275,26 @@ export function makeNoteFile(destinations: Destination[]): SchemaDef {
 				const item: unknown = items[i];
 				if (!isPlainObject(item)) { errors.push(`items[${i}]: ist kein Objekt`); continue; }
 				if (typeof item.path !== 'string') { errors.push(`items[${i}].path: fehlt oder ist kein Text`); continue; }
-				if (!knownPaths.has(item.path)) {
-					errors.push(`items[${i}].path: '${item.path}' kommt im Quellmaterial nicht vor (Quellbindung)`);
+				const path = reference(item.path, knownPaths);
+				if (!knownPaths.has(path)) {
+					errors.push(`items[${i}].path: '${path}' kommt im Quellmaterial nicht vor (Quellbindung)`);
 					continue;
 				}
 				if (typeof item.to !== 'string') { errors.push(`items[${i}].to: fehlt oder ist kein Text`); continue; }
-				const to = item.to;
+				const to = reference(item.to, known);
 				if (to !== NO_DESTINATION && !known.has(to)) {
 					errors.push(`items[${i}].to: '${to}' steht nicht in der Liste der Ordner (erlaubt: ${[...known, NO_DESTINATION].join(', ')})`);
 					continue;
 				}
-				const slash = item.path.lastIndexOf('/');
+				const slash = path.lastIndexOf('/');
 				// `none` und der eigene Ordner der Notiz heißen beide „bleibt“: kein Widerspruch, keine Aktion.
-				const goal = to === NO_DESTINATION || item.path.slice(0, slash < 0 ? 0 : slash) === to ? null : `${to}/${item.path.slice(slash + 1)}`;
-				if (chosen.has(item.path)) {
-					if (chosen.get(item.path) !== goal) errors.push(`items[${i}].path: '${item.path}' hat zwei verschiedene Ziele`);
+				const goal = to === NO_DESTINATION || path.slice(0, slash < 0 ? 0 : slash) === to ? null : `${to}/${path.slice(slash + 1)}`;
+				if (chosen.has(path)) {
+					if (chosen.get(path) !== goal) errors.push(`items[${i}].path: '${path}' hat zwei verschiedene Ziele`);
 					continue;
 				}
-				chosen.set(item.path, goal);
-				if (goal !== null) actions.push({ type: 'note.move', path: item.path, to: goal });
+				chosen.set(path, goal);
+				if (goal !== null) actions.push({ type: 'note.move', path: path, to: goal });
 			}
 			if (errors.length > 0) return { ok: false, errors };
 			return { ok: true, actions };

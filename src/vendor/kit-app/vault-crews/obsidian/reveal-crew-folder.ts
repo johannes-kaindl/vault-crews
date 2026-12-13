@@ -1,5 +1,6 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/obsidian/reveal-crew-folder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/obsidian/reveal-crew-folder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { App } from "obsidian";
+import { normalizeVaultDir } from "../../../kit/vault-path";
 
 export type RevealResult = "revealed" | "hidden" | "missing" | "no-explorer";
 
@@ -8,7 +9,7 @@ export type RevealResult = "revealed" | "hidden" | "missing" | "no-explorer";
  *  benutzt (ein Obsidian ohne die Methode oder ohne den Kern-Plugin „Files“ meldet `no-explorer`, nichts bricht).
  *  Ist der Ordner per Einstellung versteckt, zeigt der Explorer ihn nicht — das meldet `hidden`, statt ins Leere zu laufen. */
 export function revealCrewFolder(app: App, crewRoot: string, hideCrewFolder: boolean): RevealResult {
-  const path = crewRoot.trim().replace(/\/+$/, "");
+  const path = normalizeVaultDir(crewRoot.trim());
   const folder = path === "" ? null : app.vault.getFolderByPath(path);
   if (!folder) return "missing";
   if (hideCrewFolder) return "hidden";

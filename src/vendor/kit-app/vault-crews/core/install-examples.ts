@@ -1,8 +1,9 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/install-examples.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/install-examples.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { VaultPort } from "./ports";
 import type { Lang } from "../../../kit/i18n";
 import * as DE from "./example-assets";
 import * as EN from "./example-assets-en";
+import { normalizeVaultDir } from "../../../kit/vault-path";
 
 /** Pfade (relativ zur Crew-Wurzel) und Inhalte der Beispiel-Crews je Sprache. Die Dateinamen
  *  tragen die Sprache der Vault-Oberfläche mit (`task-triage.md` / `notiz-tagger.md` …), damit
@@ -56,7 +57,7 @@ export async function installExampleCrews(
   root: string,
   lang: Lang,
 ): Promise<{ created: string[]; skipped: string[] }> {
-  const base = root.replace(/\/+$/, "");
+  const base = normalizeVaultDir(root);
   await vault.mkdir(`${base}/agents`);
   await vault.mkdir(`${base}/teams`);
   await vault.mkdir(`${base}/runs`);

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/local-llm-client.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/local-llm-client.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** LlmClient-Implementierung für LM Studio (OpenAI-kompatibel, localhost:1234).
  *  Transport ist injiziert (PROF-OBS-12) — der pure-Layer kennt kein XHR/requestUrl.
  *  Timeout-Realität (Spec §7): Hard-Timeout ab Call-Start; Stall-Detektor erst NACH dem
@@ -7,6 +7,7 @@
  *  `buildCrewParams` (Profil-Tabelle × Plugin-Überschreibung × Persona) und geht unverändert
  *  auf den Draht. Dass gpt-oss nie `reasoning_effort: none` bekommt (HTTP 400), steht dort in
  *  der Familien-Tabelle und als Golden-Zeile in `tests/core/crew-request.test.ts`. */
+import { isTruncated } from '../../../kit/sampling-profiles';
 import { createChatClient, type ChatClient, type ChatResult, type SseTransport } from '../../../kit/chat-client';
 import { normalizeEndpoint } from '../../../kit/endpoint';
 import { authHeaders, type EndpointConfig } from '../../../kit/endpoint_config';
@@ -151,7 +152,7 @@ export class LocalLlmClient implements LlmClient {
 				content: res.content,
 				thinkTokens: thinkTokens(res.reasoning),
 				reasoned: reasoningHappened(res.content, res.reasoning),
-				finishReason: res.finishReason === 'length' ? 'length' : 'stop',
+				finishReason: isTruncated(res.finishReason) ? 'length' : 'stop',
 				facts: {
 					status: 200, finishReason: res.finishReason ?? null, content: res.content, reasoning: res.reasoning,
 					...(res.model !== undefined ? { responseModel: res.model } : {}),

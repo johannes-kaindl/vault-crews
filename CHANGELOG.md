@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- In JSON answers, non-breaking hyphens and narrow no-break spaces are replaced only in newly written text, so existing paths and tag values stay as they are.
+
 ## [0.37.0] — 2026-12-11
 
 ### Added

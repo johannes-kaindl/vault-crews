@@ -1,8 +1,9 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { localDate } from '../../../kit/local-stamp';
 import { filesystemPath } from '../../../kit/folder-scope';
 import { normalizeRelPath } from '../../../kit/rel-path';
 import type { TeamDef } from './types';
+import { normalizeVaultDir } from '../../../kit/vault-path';
 
 /** Pfad-Guards des pure-Layers. Jede Schreib-/Leseaktion der Agenten läuft hier durch —
  *  die Denylist überstimmt jede write_scope-Whitelist (Spec §4.4). */
@@ -14,7 +15,7 @@ import type { TeamDef } from './types';
  *  write_scope könnte legal die eigene Crew-Config/Run-Logs/Lock treffen). `_vaultrag/**`
  *  bleibt Literal — feste externe Konvention (vault-rag-Index), kein Plugin-Setting. */
 export function buildDenylist(configDir: string, crewRoot: string): string[] {
-	const root = crewRoot.trim().replace(/\/+$/, '') || '_crews';
+	const root = normalizeVaultDir(crewRoot.trim()) || '_crews';
 	// '**/.*' deckt Dot-DATEIEN, '**/.*/**' Inhalte UNTER Dot-Ordnern (vom
 	// Guard-Property-Test gefundenes Loch: 'sub/.trash/evil.md').
 	return [`${configDir}/**`, '.git/**', `${root}/**`, '_vaultrag/**', '.*', '**/.*', '**/.*/**'];

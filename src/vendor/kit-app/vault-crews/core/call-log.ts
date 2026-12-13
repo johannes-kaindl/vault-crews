@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.149.0, src/apps/vault-crews/core/call-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/call-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Mitschnitt je Modellaufruf (`calls.jsonl.gz`): rein, kein `obsidian`-Import.
  *
  *  Die Aufzeichnung geschieht am Draht (Kit `recordingTransport`, in `main.ts` um die Transporte des Chat-Clients gelegt); dieser Baustein
@@ -7,6 +7,7 @@
  *
  *  Bilder kommen in vault-crews nicht vor; die Regel „ein Bild steht als Prüfsumme im Eintrag“ wird erst mit einem Bild-Collector gebaut
  *  (Quelle: focus-crew, Erweiterung 7). */
+import { isTruncated } from '../../../kit/sampling-profiles';
 import type { TransportExchange } from '../../../kit/recording-transport';
 import { redactKeysInValue, redactText } from '../../../kit/redact';
 import { isPlainObject } from '../../../kit/settings_schema';
@@ -126,7 +127,7 @@ function statusOf(x: TransportExchange, last: boolean, outcome: CallOutcome): { 
 	const r = outcome.result;
 	if (r === null) return { status: CALL_STATUS.netzfehler, fehler: x.error ?? null };
 	if (r.aborted) return { status: CALL_STATUS.abgebrochen, fehler: x.error ?? null };
-	if (r.finishReason === 'length') return { status: CALL_STATUS.abgeschnitten, fehler: null };
+	if (isTruncated(r.finishReason)) return { status: CALL_STATUS.abgeschnitten, fehler: null };
 	if (isOk(x.status) && r.content === '' && r.reasoning === '') return { status: CALL_STATUS.leer, fehler: null };
 	return { status: CALL_STATUS.ok, fehler: null };
 }
