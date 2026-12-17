@@ -1,13 +1,16 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/crew-parser.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/crew-parser.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Parser + Preflight-Validierung für Agent-/Team-Definitionen aus dem Vault.
  *  Grundsatz (Spec §2.1/§3.1): ALLE Fehler sammeln, zeilenverständlich melden
  *  (`<datei>: <feld>: <problem>`), und zwar BEVOR irgendein LLM-Call passiert. */
-import { checkFixedFolder, isDenied, normalizeVaultPath } from './paths';
+import { noteName } from '../../../kit/rel-path';
+import { checkFixedFolder, normalizeVaultPath } from './paths';
+import { isDenied } from '../../../kit/path-guard';
 import { foldCase } from '../../../kit/fold-case';
 import { normalizeRelPath } from '../../../kit/rel-path';
 import type { FmValue as KitFmValue } from '../../../kit/frontmatter';
 import { rangeFor } from '../../../kit/sampling-profiles';
-import { MIN_INTERVAL_MINUTES, parseIntervalMinutes } from './heartbeat';
+import { MIN_INTERVAL_MINUTES } from './heartbeat';
+import { parseIntervalMinutes } from '../../../kit/time-text';
 import { DESTINATIONS_FROM_MAX, VALUES_MAX } from './value-sources';
 import { NO_DESTINATION } from './schemas';
 import type {
@@ -37,11 +40,6 @@ function targetKey(target: string): string {
 	let norm = target;
 	try { norm = normalizeVaultPath(target); } catch { /* bleibt Rohtext */ }
 	return norm.split(/(\{\{[a-z]+\}\})/).map((part, i) => (i % 2 === 1 ? part : foldCase(part))).join('');
-}
-
-function slugFromPath(path: string): string {
-	const base = path.split('/').pop() ?? path;
-	return base.replace(/\.md$/, '');
 }
 
 /** Löst die Legacy-`output_schema:`-IDs auf ein OutputSpec auf. Einzige Stelle,
@@ -388,7 +386,7 @@ export function parseAgentDef(path: string, fm: Record<string, unknown> | null, 
 	return {
 		ok: true,
 		value: {
-			id: slugFromPath(path), name: name ?? '', model, ...(temperature !== undefined ? { temperature } : {}),
+			id: noteName(path), name: name ?? '', model, ...(temperature !== undefined ? { temperature } : {}),
 			...(typeof agentSeed === 'number' ? { seed: agentSeed } : {}),
 			maxTokens, thinking, systemPrompt,
 		},
@@ -415,7 +413,7 @@ export function parseTeamDef(path: string, fm: Record<string, unknown> | null, o
 	const trigger = fm.trigger === 'interval' ? 'interval' : 'manual';
 	let intervalMinutes: number | null = null;
 	if (fm.trigger === 'interval') {
-		intervalMinutes = parseIntervalMinutes(fm.interval);
+		intervalMinutes = parseIntervalMinutes(fm.interval, MIN_INTERVAL_MINUTES);
 		if (intervalMinutes === null) err('interval', `'${show(fm.interval)}' (erwartet z. B. '30m', '2h', '1d'; mindestens ${MIN_INTERVAL_MINUTES}m)`);
 	} else if (fm.trigger !== 'manual') {
 		err('trigger', `'${show(fm.trigger)}' (erwartet 'manual' oder 'interval')`);
@@ -594,7 +592,7 @@ export function parseTeamDef(path: string, fm: Record<string, unknown> | null, o
 	return {
 		ok: true,
 		value: {
-			id: slugFromPath(path), name: name ?? '', version: 1, description,
+			id: noteName(path), name: name ?? '', version: 1, description,
 			trigger, ...(intervalMinutes !== null ? { intervalMinutes } : {}), maxWrites, writeScope, tasks, review: false, sourcePath: path,
 		},
 	};

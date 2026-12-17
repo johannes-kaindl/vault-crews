@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/local-llm-client.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/local-llm-client.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** LlmClient-Implementierung für LM Studio (OpenAI-kompatibel, localhost:1234).
  *  Transport ist injiziert (PROF-OBS-12) — der pure-Layer kennt kein XHR/requestUrl.
  *  Timeout-Realität (Spec §7): Hard-Timeout ab Call-Start; Stall-Detektor erst NACH dem
@@ -8,10 +8,10 @@
  *  auf den Draht. Dass gpt-oss nie `reasoning_effort: none` bekommt (HTTP 400), steht dort in
  *  der Familien-Tabelle und als Golden-Zeile in `tests/core/crew-request.test.ts`. */
 import { isTruncated } from '../../../kit/sampling-profiles';
-import { createChatClient, type ChatClient, type ChatResult, type SseTransport } from '../../../kit/chat-client';
+import { createChatClient, type DeadlineChatClient, type DeadlineChatResult, type SseTransport } from '../../../kit/chat-client';
 import { normalizeEndpoint } from '../../../kit/endpoint';
 import { authHeaders, type EndpointConfig } from '../../../kit/endpoint_config';
-import { effectiveContext, type ModelContext } from '../../../kit/model-context';
+import { effectiveContext, estimateTokens, type ModelContext } from '../../../kit/model-context';
 import { reasoningHappened } from '../../../kit/reasoning';
 import type { ClockPort } from '../../../kit/clock';
 import { LlmCallError } from './ports';
@@ -29,7 +29,7 @@ export interface ChatTransports { transport: SseTransport; fallbackTransport?: S
 export class LocalLlmClient implements LlmClient {
 	private cfg: EndpointConfig;
 	private base: string;
-	private chat: ChatClient;
+	private chat: DeadlineChatClient;
 
 	constructor(
 		endpoint: EndpointConfig,
@@ -50,11 +50,12 @@ export class LocalLlmClient implements LlmClient {
 	 *  einem Endpunktwechsel (`setEndpoint`) darf der neue Endpunkt die Weigerung des alten nicht erben.
 	 *  Fristen: bis zum ersten Chunk gilt der Gesamt-Timer (JIT-Modell-Laden braucht > 60 s), danach
 	 *  der Stall-Detektor; den harten Gesamt-Timer selbst kennt das Kit nicht, `stream` baut ihn nach. */
-	private buildChat(): ChatClient {
+	private buildChat(): DeadlineChatClient {
 		return createChatClient({
 			...this.transports,
 			clock: this.clock,
 			idleTimeoutMs: this.timeouts.stallTimeoutMs,
+			totalTimeoutMs: this.timeouts.callTimeoutMs,
 			firstChunkTimeoutMs: this.timeouts.callTimeoutMs,
 			nonStreamTimeoutMs: this.timeouts.callTimeoutMs,
 		});
@@ -73,7 +74,7 @@ export class LocalLlmClient implements LlmClient {
 	/** Die Kopfzeilen des AKTIVEN Endpunkts. Ohne Schlüssel ein leeres Objekt — ein
 	 *  lokaler Server bekommt keinen Authorization-Header angehängt. */
 	private headers(): Record<string, string> {
-		return authHeaders(this.cfg.apiKey);
+		return authHeaders(this.cfg.apiKey, { url: this.cfg.url, allowInsecureHttp: this.cfg.allowInsecureHttp });
 	}
 
 	/** Wirft nie (Falle 4): das Kit reicht einen werfenden ping durch und bräche damit die
@@ -82,7 +83,7 @@ export class LocalLlmClient implements LlmClient {
 	 *  unauthentifiziert 401 antwortet, gälte sonst als tot. */
 	async ping(endpoint: EndpointConfig): Promise<boolean> {
 		try {
-			await this.json.getJson(`${normalizeEndpoint(endpoint.url)}/v1/models`, authHeaders(endpoint.apiKey));
+			await this.json.getJson(`${normalizeEndpoint(endpoint.url)}/v1/models`, authHeaders(endpoint.apiKey, { url: endpoint.url, allowInsecureHttp: endpoint.allowInsecureHttp }));
 			return true;
 		} catch {
 			return false;
@@ -113,44 +114,29 @@ export class LocalLlmClient implements LlmClient {
 		signal: AbortSignal,
 		onContentReset?: () => void,
 	): Promise<LlmStreamResult> {
-		// Harter Gesamt-Timer: den kennt das Kit nicht (dort misst die Frist Stille, nicht Dauer). Er bricht
-		// über ein eigenes Signal ab; das Ergebnis heißt dann `aborted` — und `budgetFired` unterscheidet es
-		// vom Abbruch durch den Aufrufer.
-		const ctrl = new AbortController();
-		let budgetFired = false;
-		const onCallerAbort = (): void => ctrl.abort();
-		if (signal.aborted) ctrl.abort(); else signal.addEventListener('abort', onCallerAbort, { once: true });
-		const budget = this.clock.setTimeout(() => { budgetFired = true; ctrl.abort(); }, this.timeouts.callTimeoutMs);
-
-		let res: ChatResult;
-		try {
-			res = await this.chat.complete({
-				endpoint: this.cfg,
-				model: params.sentModel,
-				messages,
-				// Sampling gehört dem Plugin, nicht dem Kit-Client (Kit-Vertrag `params`).
-				params: params.params,
-				// Crews mit JSON-Schema parsen JSON aus `content` (output-validator): ein Platzhalter für einen
-				// mehrzeiligen Wert (PEM) muss als gültiges JSON-Escape zurückkommen. Markdown-Schemata (briefing-v1)
-				// bekommen das Original wörtlich, sonst stünde `\n` im Text der Notiz.
-				restoreContent: params.restoreContent ?? 'json',
-				signal: ctrl.signal,
-				onToken: (t) => onToken(t, false),
-				onReasoning: (t) => onToken(t, true),
-				// Gemma 4 ohne Öffner: das Denken kommt in `content` an und wird erst am `<channel|>` erkannt — der Kit-Client meldet
-				// dann, dass der Anzeigetext zurückgesetzt gehört. Ohne Familienangabe rät er am Modellnamen (ein Alias trüge sie nicht).
-				...(params.thinkChannel !== undefined ? { thinkChannel: params.thinkChannel } : {}),
-				...(onContentReset ? { onContentReset } : {}),
-			});
-		} finally {
-			this.clock.clearTimeout(budget);
-			signal.removeEventListener('abort', onCallerAbort);
-		}
+		const res: DeadlineChatResult = await this.chat.complete({
+			endpoint: this.cfg,
+			model: params.sentModel,
+			messages,
+			// Sampling gehört dem Plugin, nicht dem Kit-Client (Kit-Vertrag `params`).
+			params: params.params,
+			// Crews mit JSON-Schema parsen JSON aus `content` (output-validator): ein Platzhalter für einen
+			// mehrzeiligen Wert (PEM) muss als gültiges JSON-Escape zurückkommen. Markdown-Schemata (briefing-v1)
+			// bekommen das Original wörtlich, sonst stünde `\n` im Text der Notiz.
+			restoreContent: params.restoreContent ?? 'json',
+			signal,
+			onToken: (t) => onToken(t, false),
+			onReasoning: (t) => onToken(t, true),
+			// Gemma 4 ohne Öffner: das Denken kommt in `content` an und wird erst am `<channel|>` erkannt — der Kit-Client meldet
+			// dann, dass der Anzeigetext zurückgesetzt gehört. Ohne Familienangabe rät er am Modellnamen (ein Alias trüge sie nicht).
+			...(params.thinkChannel !== undefined ? { thinkChannel: params.thinkChannel } : {}),
+			...(onContentReset ? { onContentReset } : {}),
+		});
 
 		if (res.ok) {
 			return {
 				content: res.content,
-				thinkTokens: thinkTokens(res.reasoning),
+				thinkTokens: estimateTokens(res.reasoning.length, 'cautious'),
 				reasoned: reasoningHappened(res.content, res.reasoning),
 				finishReason: isTruncated(res.finishReason) ? 'length' : 'stop',
 				facts: {
@@ -160,11 +146,13 @@ export class LocalLlmClient implements LlmClient {
 			};
 		}
 		const partial = (finishReason: LlmStreamResult['finishReason']): LlmStreamResult => ({
-			content: res.partial, thinkTokens: thinkTokens(res.reasoning), reasoned: reasoningHappened(res.partial, res.reasoning), finishReason,
+			content: res.partial, thinkTokens: estimateTokens(res.reasoning.length, 'cautious'), reasoned: reasoningHappened(res.partial, res.reasoning), finishReason,
 		});
 		switch (res.kind) {
+			case 'deadline':
+				// Harte Gesamtfrist (Kit `totalTimeoutMs`), auch bei laufendem Strom.
+				throw new LlmCallError(`Kein Abschluss innerhalb ${this.timeouts.callTimeoutMs} ms`, 'timeout');
 			case 'aborted':
-				if (budgetFired) throw new LlmCallError(`Kein Abschluss innerhalb ${this.timeouts.callTimeoutMs} ms`, 'timeout');
 				return partial('aborted');
 			case 'timeout':
 				// Vor dem ersten Chunk gilt die Gesamtfrist (JIT-Laden), danach die Stille.
@@ -182,9 +170,5 @@ export class LocalLlmClient implements LlmClient {
 				throw new Error(res.detail);
 		}
 	}
-}
-
-function thinkTokens(reasoningText: string): number {
-	return Math.ceil(reasoningText.length / 3.5);
 }
 

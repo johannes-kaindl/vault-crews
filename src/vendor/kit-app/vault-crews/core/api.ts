@@ -1,11 +1,11 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Plugin-API v1: ein Objekt mit zwei Kit-Verträgen, `vault-crews-source` (Nachbar-Plugins: auflisten, starten, warten, abbrechen) und
  *  `tool-provider` (Koda: `list_crews`, `run_crew`). Dünner Adapter über der Lauf-Schlange: weder Plugin-Objekt noch Orchestrator gehen nach
  *  außen. Ein Aufrufer bestimmt, WANN eine Crew läuft und welche Notizen sie liest; was sie schreiben darf, kommt allein aus der Crew-Datei und
  *  den Einstellungen. Fehler sind Werte, keine Methode wirft. Pure. */
 import { visibleLine } from '../../../kit/visible-line';
 import { normalizeVaultPath } from './paths';
-import type { RunQueue, RunRequest } from './run-queue';
+import { queueStatus, type RunQueue, type RunRequest } from './run-queue';
 import { isRecord } from '../../../kit/is-record';
 import type { ProviderCallOptions, ProviderConfirmPreview, ProviderResult, ProviderToolDef, ToolLang, ToolProviderApi } from '../../../kit/tool-provider';
 import {
@@ -288,7 +288,7 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		apiVersion: 1,
 		version: 1,
 		list,
-		status: () => (queue.unloaded ? { running: null, queued: 0 } : queue.status()),
+		status: () => (queue.unloaded ? { running: null, queued: 0 } : queueStatus(queue)),
 		run, wait, abort, on, tools, executeTool,
 	};
 }

@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.151.0"
+      "ref": "0.159.2"
     },
     "code-kit": {
-      "ref": "0.124.0"
+      "ref": "0.129.2"
     }
   },
   "targets": [
@@ -77,7 +77,18 @@
         "text-clip",
         "split-list",
         "visible-line",
-        "iso-date"
+        "iso-date",
+        "filename-template",
+        "frontmatter-field",
+        "glob-match",
+        "loopback",
+        "path-guard",
+        "run-queue",
+        "string-list",
+        "time-text",
+        "typed-emitter",
+        "validate-input",
+        "data-url"
       ]
     },
     {
@@ -100,7 +111,9 @@
         "block-writer",
         "link-retarget",
         "unknown-overrides",
-        "link-sources"
+        "link-sources",
+        "output-target",
+        "shared-settings"
       ],
       "rewrite": [
         [
@@ -187,7 +200,15 @@
         "settings-overview",
         "sidebar-view",
         "expose-seam",
-        "pick-note"
+        "pick-note",
+        "append-or-create-note",
+        "clock",
+        "desktop-require",
+        "endpoint-probe",
+        "replace-file-safely",
+        "request",
+        "safe-redirect-request",
+        "shared-settings"
       ],
       "rewrite": [
         [
@@ -218,7 +239,10 @@
       "from": "src/testing",
       "modules": [
         "kit-css",
-        { "name": "linear-probe", "ref": "0.139.0" },
+        {
+          "name": "linear-probe",
+          "ref": "0.139.0"
+        },
         "obsidian-mock",
         "window-timers"
       ]

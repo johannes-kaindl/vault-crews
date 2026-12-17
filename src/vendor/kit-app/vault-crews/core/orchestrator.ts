@@ -1,10 +1,12 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
  *  nur Inhalte innerhalb enger Verträge; hier lebt Ablauf, Pfade, Schreibgrenzen.
  *  Pure: ausschließlich über injizierte Ports (ports.ts) — kein obsidian-Import. */
-import { buildDenylist, expandTarget, globMatch, normalizeVaultPath } from './paths';
+import { noteName } from '../../../kit/rel-path';
+import { buildDenylist, expandTarget, normalizeVaultPath } from './paths';
+import { globMatch } from '../../../kit/glob-match';
 import { parseAgentDef, parseTeamDef } from './crew-parser';
 import { collectorSource, emptyInputSource, runCollector } from './collectors';
 import { buildPrompt } from './prompt-builder';
@@ -173,7 +175,7 @@ class RunFsm {
 
 	constructor(private readonly teamPath: string, private readonly deps: RunDeps) {
 		const now = deps.clock.now();
-		const teamId = slugFromPath(teamPath);
+		const teamId = noteName(teamPath);
 		this.limits = deps.settings.limits;
 		this.denylist = buildDenylist(deps.settings.configDir, deps.settings.crewRoot);
 		this.state = {
@@ -226,7 +228,7 @@ class RunFsm {
 		const agentFolder = `${this.deps.settings.crewRoot}/agents`;
 		let knownAgents: string[] = [];
 		try {
-			knownAgents = (await this.deps.meta.listMarkdownFiles(agentFolder)).map(slugFromPath);
+			knownAgents = (await this.deps.meta.listMarkdownFiles(agentFolder)).map(noteName);
 		} catch { knownAgents = []; }
 
 		const teamFm = await this.deps.meta.getFrontmatter(this.teamPath);
@@ -1169,10 +1171,6 @@ class RunFsm {
 }
 
 // ── freie Helfer ─────────────────────────────────────────────────────────────
-
-function slugFromPath(path: string): string {
-	return (path.split('/').pop() ?? path).replace(/\.md$/, '');
-}
 
 function formatRunId(nowMs: number, teamId: string): string {
 	const d = new Date(nowMs);

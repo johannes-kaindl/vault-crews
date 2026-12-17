@@ -1,4 +1,5 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
 import { normalizePath, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
 import type { MetadataPort, VaultPort } from "../core/ports";
@@ -46,11 +47,10 @@ export class ObsidianVaultPort implements VaultPort {
     await this.app.vault.modify(this.file(path), content);
   }
 
+  /** Anhängen oder anlegen über das Kit (`appendOrCreateNote`): reserviert den Pfad und legt fehlende Elternordner an. Es wirft, wo das Kit ein Ergebnis liefert. */
   async append(path: string, content: string): Promise<void> {
-    const np = normalizePath(path);
-    const f = this.app.vault.getAbstractFileByPath(np);
-    if (f instanceof TFile) await this.app.vault.append(f, content);
-    else await this.app.vault.create(np, content);
+    const r = await appendOrCreateNote(this.app, { path, text: content });
+    if (!r.ok) throw new Error(`vault-crews: Anhängen fehlgeschlagen: ${r.message}`);
   }
 
   async exists(path: string): Promise<boolean> {

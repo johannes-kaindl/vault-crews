@@ -1,11 +1,12 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // The plugin's actions at the Obsidian CLI (`vault-crews:<name>`), under the contract of the kit (`cli-actions`).
 // Each action translates what the plugin already does into an answer; the work stays in `main.ts` and the core. No action starts a
 // run, calls a model or shows an endpoint address or a key. The answers are English and do not go through the plugin's i18n.
+import { utcIso } from "../../../kit/local-stamp";
 import type { UndoPreparation } from "../core/undo-plan";
 import type { RunStatus } from "../core/types";
 import type { CliAction } from "../../../kit-obsidian/cli-actions";
-import { CliActionError, cliStateText, type CliOutcome } from "../../../kit/cli-contract";
+import { CliActionError, cliCount, cliStateText, type CliOutcome } from "../../../kit/cli-contract";
 import type { CrewInfo } from "../../../kit/vault-crews-source";
 
 /** The last run as the history card of the panel shows it, with the id of its crew. */
@@ -57,8 +58,7 @@ export interface CrewsCliHost {
 }
 
 const runLogPath = (crewRoot: string, runId: string): string => `${crewRoot}/runs/${runId}/run.md`;
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
-const iso = (ms: number): string => (Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : "");
+const iso = (ms: number): string => utcIso(ms) ?? "";
 
 /** The write scope the crew of the last run has now, as one line; empty without such a run or crew. */
 function undoWriteScope(host: CrewsCliHost): string {
@@ -107,7 +107,7 @@ async function listCrews(host: CrewsCliHost): Promise<CliOutcome> {
   const stray = host.strayCrewFiles();
   const invalid = crews.filter((c) => !c.valid).length;
   return {
-    summary: `${plural(crews.length, "crew")} in the crew folder ${folder}${invalid > 0 ? ` (${invalid} with an error in the crew file)` : ""}.`,
+    summary: `${cliCount(crews.length, "crew")} in the crew folder ${folder}${invalid > 0 ? ` (${invalid} with an error in the crew file)` : ""}.`,
     details: [
       ...crews.map((c) => (c.valid
         ? `${c.id}: writes to ${c.writeScope.join(", ") || "nothing"}${c.acceptsNotes ? "; accepts notes" : ""}`
@@ -133,7 +133,7 @@ async function lastRun(host: CrewsCliHost): Promise<CliOutcome> {
   const log = (await host.fileExists(path)) ? path : null;
   const error = run.errorKind === null ? null : host.errorText(run.errorKind);
   return {
-    summary: `Last run: crew ${run.crewId}, ${run.status}, ${plural(run.writes, "file")} written, ${iso(run.when)}.`,
+    summary: `Last run: crew ${run.crewId}, ${run.status}, ${cliCount(run.writes, "file")} written, ${iso(run.when)}.`,
     details: [
       ...(error === null ? [] : [`error ${run.errorKind}: ${error}`]),
       log === null ? "The run log is not there any more." : `log: ${log}`,

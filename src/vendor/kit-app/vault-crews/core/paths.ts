@@ -1,9 +1,10 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { localDate } from '../../../kit/local-stamp';
-import { filesystemPath } from '../../../kit/folder-scope';
 import { normalizeRelPath } from '../../../kit/rel-path';
 import type { TeamDef } from './types';
 import { normalizeVaultDir } from '../../../kit/vault-path';
+import { globMatch } from '../../../kit/glob-match';
+import { isDenied } from '../../../kit/path-guard';
 
 /** Pfad-Guards des pure-Layers. Jede Schreib-/Leseaktion der Agenten läuft hier durch —
  *  die Denylist überstimmt jede write_scope-Whitelist (Spec §4.4). */
@@ -28,57 +29,6 @@ export function normalizeVaultPath(p: string): string {
 	const r = normalizeRelPath(p.trim(), { absolute: 'strip', allowEmpty: true });
 	if (!r.ok) throw new Error(`Pfad ungültig (${r.problem}): ${p}`);
 	return r.path;
-}
-
-/** Minimaler Glob: `**` über Ordnergrenzen, `*` innerhalb eines Segments, sonst literal. */
-export function globMatch(pattern: string, path: string): boolean {
-	return toRegex(pattern).test(path);
-}
-
-const regexCache = new Map<string, RegExp>();
-function toRegex(pattern: string): RegExp {
-	const hit = regexCache.get(pattern);
-	if (hit) return hit;
-	let rx = '';
-	let i = 0;
-	while (i < pattern.length) {
-		const c = pattern.charAt(i);
-		if (c === '*') {
-			if (pattern.startsWith('**/', i)) { rx += '(?:[^/]+/)*'; i += 3; continue; }
-			if (pattern.startsWith('**', i)) { rx += '.*'; i += 2; continue; }
-			rx += '[^/]*'; i += 1; continue;
-		}
-		rx += /[a-zA-Z0-9_\-/]/.test(c) ? c : `\\${c}`;
-		i += 1;
-	}
-	const re = new RegExp(`^${rx}$`);
-	regexCache.set(pattern, re);
-	return re;
-}
-
-const fsPatternCache = new Map<string, string | null>();
-function fsPattern(pattern: string): string | null {
-	let hit = fsPatternCache.get(pattern);
-	if (hit === undefined) {
-		hit = filesystemPath(pattern);
-		fsPatternCache.set(pattern, hit);
-	}
-	return hit;
-}
-
-/** Die Denylist ist eine Schreibgrenze, die einen Ordner BEWACHT. Ein Pfad zählt deshalb als gesperrt, wenn der Rohpfad ODER seine
- *  Dateisystem-Lesart (Kit `folder-scope`, `filesystemPath`) auf ein Muster passt, und die Muster werden nach denselben Segment-Regeln
- *  gelesen, sonst verglichen zwei verschiedene Schreibweisen: `_crews /x.md`, `_crews./x.md`, `_crews:s/x.md` und `_CREWS/x.md` sind auf
- *  der Platte `_crews/x.md` (Windows kappt Leerraum, Punkt und `:`-Suffix; APFS faltet die Schreibweise), liefen aber am Muster
- *  `_crews/**` vorbei (Welle 25). Die Lesart ist die weitere Seite, ein Wächter schützt nie weniger als zuvor. Die Whitelist (`write_scope`)
- *  bleibt bei der Textlesart: `Projekte /x.md` liegt nicht in `Projekte/**`, auch wenn Windows es dorthin legen würde. */
-export function isDenied(path: string, denylist: string[]): boolean {
-	const fs = filesystemPath(path);
-	return denylist.some((d) => {
-		if (globMatch(d, path)) return true;
-		const fd = fsPattern(d);
-		return fd !== null && (globMatch(fd, path) || (fs !== null && globMatch(fd, fs)));
-	});
 }
 
 /** Platzhalter in Zielen, festen Ordnern und der `instruction` eines `llm`-Schritts: `{{today}}` → lokales YYYY-MM-DD (deterministisch aus nowMs); `{{input}}` → Pfad der Notiz, die ein

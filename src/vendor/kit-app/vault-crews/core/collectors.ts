@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministische Kontext-Beschaffung (Spec §3.2/§4.2): Collectors laufen im Plugin,
  *  nie im LLM. Sie normalisieren YAML-Pathologien ([null]-Listen, fehlende Keys) und
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
@@ -6,7 +6,8 @@ import { fnv1a32Hex } from '../../../kit/fnv1a';
 import { summarizeList } from '../../../kit/list-summary';
 import { parseFrontmatter } from '../../../kit/frontmatter';
 import { machineReadText } from '../../../kit/machine-read';
-import { isDenied, normalizeVaultPath } from './paths';
+import { normalizeVaultPath } from './paths';
+import { isDenied } from '../../../kit/path-guard';
 import { buildSlugTable, isEnumField } from './slug-mapper';
 import type { MetadataPort, VaultPort } from './ports';
 import type { Artifact, CollectedFile, CollectorTaskDef, SlugTableData } from './types';

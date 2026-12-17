@@ -201,9 +201,9 @@ describe('vendored endpoint_config', () => {
 	});
 
 	it('authHeaders setzt Bearer nur bei gesetztem Schluessel', () => {
-		expect(authHeaders('k')).toEqual({ Authorization: 'Bearer k' });
-		expect(authHeaders(undefined)).toEqual({});
-		expect(authHeaders('')).toEqual({});
+		expect(authHeaders('k', { url: 'https://a' })).toEqual({ Authorization: 'Bearer k' });
+		expect(authHeaders(undefined, { url: 'https://a' })).toEqual({});
+		expect(authHeaders('', { url: 'https://a' })).toEqual({});
 	});
 
 	// Falle (2) aus dem Kit-Rollout-Review: in der Adder-Zeile wird alles ausser der URL

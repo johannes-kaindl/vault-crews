@@ -1,10 +1,12 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Pure ViewModel-Schicht des Run-Panels (UI-STANDARD §6): die gesamte
 // Entscheidungslogik als `State → ViewModel`, ganz OHNE `obsidian`-Import und ohne
 // DOM. Node-testbar ohne Mock. Die View (panel.ts) hält nur den Zustand, ruft
 // `reduceRun` je Event und rendert das von `buildPanelViewModel` gelieferte ViewModel
 // via createEl — sie trifft selbst keine Entscheidung mehr.
+import { estimateTokens } from "../../../kit/model-context";
 import { t } from "../../../kit/i18n";
+import { formatRelative as formatRelativeText } from "../../../kit/time-text";
 import type { RunEvent } from "./ports";
 import type { ErrorKind, RunResult, RunStatus, TaskModel } from "./types";
 import type { CrewModelRow } from "./model-resolution";
@@ -136,7 +138,7 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
       if (state.kind === "running") {
         if (e.isThink) {
           state.thinkChars += e.text.length;
-          state.thinkCount = Math.ceil(state.thinkChars / 3.5);
+          state.thinkCount = estimateTokens(state.thinkChars, "cautious");
           state.thinkText = appendCapped(state.thinkText, e.text);
         } else {
           state.tokenCount += 1;
@@ -470,11 +472,10 @@ function nextActionText(status: RunStatus, errorKind: ErrorKind | null, emptyCol
 
 
 export function formatRelative(nowMs: number, whenMs: number): string {
-  const diffS = Math.max(0, Math.round((nowMs - whenMs) / 1000));
-  if (diffS < 60) return t("panel.relative.justNow");
-  const diffMin = Math.round(diffS / 60);
-  if (diffMin < 60) return t("panel.relative.minutesAgo", diffMin);
-  const diffH = Math.round(diffMin / 60);
-  if (diffH < 24) return t("panel.relative.hoursAgo", diffH);
-  return t("panel.relative.daysAgo", Math.round(diffH / 24));
+  return formatRelativeText(nowMs, whenMs, {
+    justNow: t("panel.relative.justNow"),
+    minutes: (n) => t("panel.relative.minutesAgo", n),
+    hours: (n) => t("panel.relative.hoursAgo", n),
+    days: (n) => t("panel.relative.daysAgo", n),
+  });
 }

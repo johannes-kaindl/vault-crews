@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -7,7 +7,9 @@ import type {
 	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, RunLimits, SlugTableData, TeamDef,
 } from './types';
 import type { VaultPort } from './ports';
-import { globMatch, isDenied, normalizeVaultPath } from './paths';
+import { normalizeVaultPath } from './paths';
+import { globMatch } from '../../../kit/glob-match';
+import { isDenied } from '../../../kit/path-guard';
 import { fnv1a } from './collectors';
 import { foldCase } from '../../../kit/fold-case';
 import { errorMessage } from '../../../kit/error-message';

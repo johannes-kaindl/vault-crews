@@ -1,9 +1,11 @@
-// vendored from obsidian-kit@0.151.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
 // Reihenfolge in `load` (PROF-OBS-07): registerI18n() + Sprache ZUERST, vor addCommand/addRibbonIcon/addSettingTab — sonst rendern die t()-Aufrufe die Keys.
 // Netzwerk nur über die injizierten Transports (nie globales fetch); das Undo-Netz läuft git-frei über den Kit-Lauf `run-snapshot` (app.vault.adapter).
+import { probeModelList } from "../../../kit-obsidian/endpoint-probe";
+import { noteName } from "../../../kit/rel-path";
 import {
   Notice,
   normalizePath,
@@ -11,7 +13,6 @@ import {
   type Plugin,
 } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
-import { errorMessage } from "../../../kit/error-message";
 import { initPluginLanguage } from "../../../kit-obsidian/plugin-language";
 import { openNote } from "../../../kit-obsidian/open-note";
 import { openPluginSettings } from "../../../kit-obsidian/plugin-settings";
@@ -19,12 +20,11 @@ import { watchFolder } from "../../../kit-obsidian/watch-folder";
 import { normalizeEndpoint } from "../../../kit/endpoint";
 import type { ModelContext } from "../../../kit/model-context";
 import {
-  authHeaders,
   resolveActiveEndpointConfig,
   type EndpointConfig,
 } from "../../../kit/endpoint_config";
 import { migrateEndpointSettings } from "../core/endpoint-settings";
-import { classifyEndpointStatus, type EndpointStatus, type ProbeInput } from "../../../kit/endpoint_diagnostics";
+import { type EndpointStatus } from "../../../kit/endpoint_diagnostics";
 import { mergeSettings } from "../../../kit/settings";
 import { sanitizeChoice } from "../../../kit/endpoint-source";
 import { VAULT_CREWS_STRINGS_DE as DE, VAULT_CREWS_STRINGS_EN as EN, registerI18n } from "../strings";
@@ -82,10 +82,10 @@ import type { RunRestoreStringsOverride } from "../../../kit-obsidian/snapshot-s
 import { LocalLlmClient } from "../core/local-llm-client";
 import { createVaultCrewsApi, type VaultCrewsPluginApi } from "../core/api";
 import { inspectCrew, runJob } from "../core/crew-run";
-import { RunQueue, type JobOutcome, type RunJob } from "../core/run-queue";
+import { createRunQueue, queueStatus, type JobOutcome, type RunJob } from "../core/run-queue";
 import { acceptsNotes, parseAgentDef, parseTeamDef } from "../core/crew-parser";
 import { describeCrewModels } from "../core/model-resolution";
-import { dueTeams } from "../core/heartbeat";
+import { dueByInterval } from "../../../kit/time-text";
 import { isPlainObject } from "../../../kit/settings_schema";
 import { buildDenylist, normalizeVaultPath } from "../core/paths";
 import { buildUndoPlan, type UndoPlan, type UndoPreparation } from "../core/undo-plan";
@@ -189,7 +189,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private folderHide: FolderHideHandle | null = null;
 
   /** Genau ein Lauf gleichzeitig (Spec §6.2): jeder Start, gleich woher, geht durch diese Schlange und bekommt ein Ticket. */
-  private readonly queue = new RunQueue({
+  private readonly queue = createRunQueue({
     execute: (job, signal, progress) => this.executeJob(job, signal, progress),
     queueClosed: (count, errorKind) => { this.onQueueClosed(count, errorKind); },
     changed: () => { this.refreshQueueDisplay(); },
@@ -333,27 +333,10 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  Endpoint und rührt `this.llm` nie an, kann also nie mit einem Lauf racen. */
   /** Probt EINEN Endpoint (Settings-Zeilen-Editor) und klassifiziert das Ergebnis in
    *  einen benannten Status (`ok`/`refused`/`unknown-host`/`timeout`/`not-an-llm-api`/`unknown`).
-   *  Nutzt einen EPHEMEREN JsonTransport statt `this.llm` → kann nie mit einem laufenden
-   *  Run racen (der den geteilten Client via setBase umbiegt). `getJson` nutzt `throw:false`:
-   *  ein antwortender Server resolvet (→ Response-Pfad), nur echte Netzfehler rejecten
-   *  (→ Error-Pfad mit roher Meldung für die Regex-Klassifikation). */
+   *  Eine eigene Anfrage statt `this.llm` (Kit `probeModelList`): sie kann nie mit einem laufenden Run racen. Der Schlüssel geht mit, die
+   *  Antwort zählt nach Status und Form der Modell-Liste. */
   async probeEndpoint(entry: EndpointConfig): Promise<EndpointStatus> {
-    const cfg = this.withKey(entry);
-    const target = normalizeEndpoint(cfg.url);
-    const json = new RequestUrlJsonTransport();
-    let input: ProbeInput;
-    try {
-      // Der Schlüssel MUSS mit: ein Gateway, das unauthentifiziert 401 antwortet, sähe
-      // sonst wie ein Server aus, der keine LLM-API ist — die Zeile bliebe dauerhaft rot.
-      const body = await json.getJson(`${target}/v1/models`, authHeaders(cfg.apiKey));
-      // Der Transport verwirft den HTTP-Status; ein Resolve heißt „Server hat geantwortet".
-      // classifyEndpointStatus braucht 200 nur, um `ok` von `not-an-llm-api` zu trennen —
-      // fehlt die data-Liste, ist es ohnehin not-an-llm-api, unabhängig vom echten Status.
-      input = { kind: "response", status: 200, body };
-    } catch (e) {
-      input = { kind: "error", message: errorMessage(e) };
-    }
-    return classifyEndpointStatus(input);
+    return (await probeModelList(this.withKey(entry))).status;
   }
 
   /** Löst den ersten erreichbaren Endpoint auf und listet seine Modelle (Settings-Modell-
@@ -382,7 +365,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     const key = this.contextKey(cfg);
     let hit = this.contextCache.get(key);
     if (hit === undefined) {
-      hit = fetchEndpointContext(cfg.url, cfg.model ?? "", cfg.apiKey);
+      hit = fetchEndpointContext(cfg.url, cfg.model ?? "", cfg.apiKey, { allowInsecureHttp: cfg.allowInsecureHttp });
       this.contextCache.set(key, hit);
     }
     return hit;
@@ -432,7 +415,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       {
         manager, local, capability: "chat", choice: this.settings.choice, caller: "vault-crews",
         // Der Manager nennt sein Backend selbst; fehlt es dort, wird der gewählte Endpunkt geprobt.
-        backendOf: (cfg) => cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey),
+        backendOf: (cfg) => cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp),
       },
       () => Promise.resolve(true),
     );
@@ -473,7 +456,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       const r = await resolveEndpointSource(
         {
           manager, local: this.localEndpoints(), capability: "chat", choice: this.settings.choice, caller: "vault-crews",
-          backendOf: (cfg) => cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey),
+          backendOf: (cfg) => cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp),
         },
         (cfg) => client.ping(cfg),
       );
@@ -596,7 +579,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   heartbeatTick(now: number): void {
     const teams = this.teamCache.flatMap((tm) =>
       tm.intervalMinutes !== null && tm.problem === null ? [{ id: tm.id, intervalMinutes: tm.intervalMinutes }] : []);
-    for (const id of dueTeams(teams, this.heartbeatLastStart, now)) {
+    for (const id of dueByInterval(teams, this.heartbeatLastStart, now)) {
       // Auch ein übersprungener Takt setzt den Anfang neu: kein Rückstau, der nach dem Lauf nachholt.
       this.heartbeatLastStart.set(id, now);
       if (this.queue.isBusy()) continue;
@@ -723,7 +706,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       crewsReady: () => this.crewsListed,
       listCrews: () => this.api?.list() ?? [],
       strayCrewFiles: () => this.getStrayCrewCount(),
-      queueStatus: () => this.queue.status(),
+      queueStatus: () => queueStatus(this.queue),
       lastRun: () => {
         const recent = this.mostRecentRun();
         const summary = this.getLastRunSummary();
@@ -921,7 +904,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     const root = this.settings.crewRoot;
     let agentIds: string[] = [];
     try {
-      agentIds = (await this.meta.listMarkdownFiles(`${root}/agents`)).map(slugFromPath);
+      agentIds = (await this.meta.listMarkdownFiles(`${root}/agents`)).map(noteName);
     } catch {
       agentIds = [];
     }
@@ -952,7 +935,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     limits: RunLimits,
     denylist: string[],
   ): Promise<TeamListEntry> {
-    const id = slugFromPath(path);
+    const id = noteName(path);
     try {
       const fm = await this.meta.getFrontmatter(path);
       const parsed = parseTeamDef(path, fm, { knownAgents: agentIds, maxima: limits, denylist });
@@ -1196,6 +1179,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     return {
       read: (path) => io().read(path),
       write: async (path, text) => { idle(); await io().write(path, text); },
+      // Ohne `create` fiele das Zurückholen auf `write` zurück und überschriebe eine inzwischen entstandene Datei. `!`, nicht `?.`: sonst schriebe es still nichts.
+      create: async (path, text) => { idle(); await io().create!(path, text); },
       remove: async (path) => { idle(); await io().remove(path); },
       rename: async (from, to) => { idle(); await io().rename(from, to); },
     };
@@ -1238,10 +1223,6 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
 }
 
 // ── freie Helfer ─────────────────────────────────────────────────────────────
-
-function slugFromPath(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.md$/, "");
-}
 
 
 /** Wirft korrupte lastRuns-Einträge weg (z. B. fehlendes/NaN `when`), damit sie nicht

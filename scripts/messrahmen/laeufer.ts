@@ -112,7 +112,7 @@ export async function fuehreLaufAus(o: LaufOptionen): Promise<{ dir: string; met
 	const schema = armEinstellung(o.arm).schema ? antwortSchema(familie) : null;
 	const transport = schema === null ? recorded : mitSchema(recorded, schema);
 	const endpoint = { url: o.endpunkt, model: o.modell, ...(o.apiKey !== undefined ? { apiKey: o.apiKey } : {}) };
-	const withAuth = (key?: string): typeof fetchCapability => (req) => fetchCapability({ ...req, headers: { ...authHeaders(key), ...(req.headers ?? {}) } });
+	const withAuth = (key?: string): typeof fetchCapability => (req) => fetchCapability({ ...req, headers: { ...authHeaders(key, { url: req.url }), ...(req.headers ?? {}) } });
 	const llm = new LocalLlmClient(
 		endpoint,
 		{ transport },

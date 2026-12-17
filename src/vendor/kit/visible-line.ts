@@ -1,4 +1,4 @@
-// vendored from code-kit@0.124.0, src/ts/pure/visible-line.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.129.2, src/ts/pure/visible-line.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** A line of text from somebody else for a place where it is shown or logged on one line: control, format and line-separator characters gone,
  *  runs of white space one space, at most `max` characters. A name a caller gives itself, the id an SVG element carries, a model name from a server.
  *
@@ -62,4 +62,13 @@ export function visibleLine(text: string, max: number, opts: VisibleLineOptions 
 /** The kept characters as text: a joiner dangling at the end and the white space before the cut are removed. */
 function cut(chars: string[]): string {
   return chars.join("").replace(/\u200D+$/, "").trimEnd();
+}
+
+/** `text` on one line: every run of white space one space, the ends trimmed. With `onlyBreaks` only the runs that hold a line break are folded, so
+ *  indentation and double spaces inside a line stay. Unlike {@link visibleLine} it removes nothing else and has no length: for your own text, not for a
+ *  name or message from somebody else. Linear (one pass over each run; the `\s*\n\s*` form of this is quadratic).
+ *  Origin (Welle 47): koda-agent `core/tools/list.ts` `collapse` and `obsidian/vault-tools.ts` `oneLine` (`onlyBreaks`), diachronic `core/commit-note.ts`
+ *  and ghostline `obsidian/fim-client.ts` `oneLine` (all runs). */
+export function oneLine(text: string, opts: { onlyBreaks?: boolean } = {}): string {
+  return text.trim().replace(/\s+/g, (run) => (opts.onlyBreaks !== true || /[\n\r\u2028\u2029]/.test(run) ? " " : run));
 }
