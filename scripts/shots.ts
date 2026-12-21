@@ -43,7 +43,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { argv, cwd, env, exit } from "node:process";
 
-import { startLlmStub, type LlmStub } from "../../tools/obsidian-cdp/llm-stub.js";
+import { startLlmStub, type LlmStub } from "../../../tools/obsidian-cdp/llm-stub.js";
 
 import {
   attachTo,
@@ -58,7 +58,7 @@ import {
   schliesseEinstellungen,
   setAppConfig,
   setPluginSetting,
-} from "../../tools/obsidian-cdp/cdp.js";
+} from "../../../tools/obsidian-cdp/cdp.js";
 import {
   boxOf,
   capture,
@@ -67,8 +67,8 @@ import {
   writeShot,
   type Rect,
   type ShotOptions,
-} from "../../tools/obsidian-cdp/shot.js";
-import { buildVault, stagingVaultDir } from "../../tools/obsidian-cdp/vault.js";
+} from "../../../tools/obsidian-cdp/shot.js";
+import { buildVault, stagingVaultDir } from "../../../tools/obsidian-cdp/vault.js";
 
 const PLUGIN_ID = "vault-crews";
 const REPO_NAME = "vault-crews";
