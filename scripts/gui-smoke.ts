@@ -1075,6 +1075,9 @@ async function panelMessungen(cdp: Cdp): Promise<void> {
   }
   record("Panel — crewRoot ist bespielbar", true, `crewRoot „${root}"`);
 
+  // Ein aus dem Arbeitsbereich wiederhergestelltes Blatt (zweiter Lauf auf demselben Vault) hat die Läufe der früheren Abschnitte miterlebt
+  // und zeigt deren Ergebnis statt der Crew-Liste. Gemessen wird ein neu geöffnetes Blatt.
+  await cdp.evaluate(`app.workspace.detachLeavesOfType("vault-crews-panel"); return true;`);
   await cdp.evaluate(`await app.commands.executeCommandById("${PLUGIN_ID}:open-crews-panel"); return true;`);
   // KEIN skipped() hier: ein Panel, das auf seinen eigenen Befehl nicht aufgeht, ist ein
   // Befund am Prüfling, keine fehlende Umgebung. `skipped` zählt als grün — wer das
