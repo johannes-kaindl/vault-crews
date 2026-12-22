@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -405,10 +405,7 @@ async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: Vaul
 		await vault.create(v.path, action.content);
 		return action.content;
 	} else if (action.type === 'note.append') {
-		const current = await vault.read(v.path);
-		const next = appendContent(current, action.heading, action.content);
-		await vault.modify(v.path, next);
-		return next;
+		return vault.process(v.path, (current) => appendContent(current, action.heading, action.content));
 	} else {
 		if (!(await vault.exists(v.path))) {
 			const slash = v.path.lastIndexOf('/');
@@ -419,10 +416,7 @@ async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: Vaul
 			await vault.create(v.path, fresh);
 			return fresh;
 		}
-		const current = await vault.read(v.path);
-		const next = replaceSection(current, ctx.team.id, action.content);
-		await vault.modify(v.path, next);
-		return next;
+		return vault.process(v.path, (current) => replaceSection(current, ctx.team.id, action.content));
 	}
 	return null;
 }

@@ -1,4 +1,4 @@
-// vendored from code-kit@0.129.2, src/ts/pure/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.131.0, src/ts/pure/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Origin: obsidian-kit `apps/vault-crews/core/run-queue.ts` (Welle 48, E36). The one entry point for all runs of a plugin (panel,
 // command, timer, neighbour API): one run at a time, before it a queue in memory (FIFO, bounded, no duplicate waiting entry). Every
 // run gets a ticket; `wait` and the `finished` and progress subscribers speak about all of them. The queue is not persisted.
@@ -11,15 +11,20 @@ export type QueuedJob<R> = R & { ticket: string };
 /** `position` 0: the run has started; n: n-th of the waiting entries. */
 export interface RunTicket { ticket: string; position: number }
 
-export type RunQueueErrorCode = "unloaded" | "unknown-ticket" | "queue-full";
+/** `callback-failed`: a mapping of the caller (`summarize`, `unstarted`, `failed`) threw, so the run or entry has ended
+ *  without a summary. */
+export type RunQueueErrorCode = "unloaded" | "unknown-ticket" | "queue-full" | "callback-failed";
 
 /** Errors are values; no method of the queue throws one. */
 export interface RunQueueError { error: RunQueueErrorCode; message: string }
 
 /** `R` the request, `O` what a run returns, `S` the summary that `wait` and `finished` hand out, `P` one progress report.
- *  `summarize`, `unstarted`, `failed` and `closesQueue` are plain mappings and must not throw. */
+ *  `summarize`, `unstarted`, `failed` and `closesQueue` are plain mappings and should not throw. If one does, the error goes
+ *  to `onError` and the queue goes on: a throwing `closesQueue` closes nothing; after a throwing `summarize`, `unstarted`
+ *  or `failed` that entry ends without a summary (`wait` resolves with `callback-failed`, `onFinished` stays silent). */
 export interface RunQueueOptions<R extends object, O, S extends object, P extends object> {
-  /** Runs one job. Called synchronously at the start; a throw or rejection ends the job with `failed(error)`. */
+  /** Runs one job. Called synchronously at the start; a throw or rejection ends the job with `failed(error)`. A run that
+   *  does not heed the abort signal and never settles occupies the queue for good. */
   execute(job: QueuedJob<R>, signal: AbortSignal, progress: (report: P) => void): Promise<O>;
   summarize(job: QueuedJob<R>, outcome: O): S;
   /** The summary of an entry that never left the queue: aborted while waiting, or refused because `closesQueue` closed the queue. */
@@ -44,22 +49,26 @@ export interface RunQueueOptions<R extends object, O, S extends object, P extend
   /** Default `"run"`. */
   ticketPrefix?: string;
   messages?: Partial<Record<RunQueueErrorCode, string>>;
-  /** A subscriber, `changed` or `queueClosed` threw. Default `console.error`. */
+  /** A subscriber or a callback of these options threw. Default `console.error`. */
   onError?(error: unknown): void;
 }
 
 export const FINISHED_KEPT = 200;
 
+/** `failed` threw: there is no outcome. */
+const NO_OUTCOME: unique symbol = Symbol("no-outcome");
+
 interface Entry<R, S> { job: QueuedJob<R>; waiters: ((result: S | RunQueueError) => void)[] }
 interface Running<R, S> { entry: Entry<R, S>; controller: AbortController }
-type Ended<R, S> = [Entry<R, S>, S];
+/** A `null` summary: a mapping threw. */
+type Ended<R, S> = [Entry<R, S>, S | null];
 
 export class RunQueue<R extends object, O, S extends object, P extends object = Record<never, never>> {
   private running: Running<R, S> | null = null;
   /** Taken without a run (`hold`); the object tells one hold from a later one. */
   private holder: object | null = null;
   private readonly waiting: Entry<R, S>[] = [];
-  private readonly done = new Map<string, S>();
+  private readonly done = new Map<string, S | RunQueueError>();
   private readonly finishedSubs;
   private readonly progressSubs;
   private seq = 0;
@@ -141,7 +150,7 @@ export class RunQueue<R extends object, O, S extends object, P extends object = 
     const at = this.waiting.findIndex((e) => e.job.ticket === ticket);
     if (at !== -1) {
       const [entry] = this.waiting.splice(at, 1);
-      if (entry !== undefined) this.settle([[entry, this.options.unstarted(entry.job, "aborted", "aborted")]]);
+      if (entry !== undefined) this.settle([[entry, this.mapped(() => this.options.unstarted(entry.job, "aborted", "aborted"))]]);
       this.changed();
       return { aborted: true };
     }
@@ -183,6 +192,7 @@ export class RunQueue<R extends object, O, S extends object, P extends object = 
       unloaded: "The run queue was unloaded.",
       "unknown-ticket": "Unknown ticket.",
       "queue-full": `The queue is full (${this.options.limit} runs waiting).`,
+      "callback-failed": "The run ended, but its summary could not be built.",
     };
     return { error: code, message: this.options.messages?.[code] ?? own[code] };
   }
@@ -214,20 +224,27 @@ export class RunQueue<R extends object, O, S extends object, P extends object = 
     });
     this.changed();
     void result
-      .catch((error: unknown) => this.options.failed(error))
+      .catch((error: unknown): O | typeof NO_OUTCOME => {
+        try {
+          return this.options.failed(error);
+        } catch (thrown) {
+          this.report(thrown);
+          return NO_OUTCOME;
+        }
+      })
       .then((outcome) => { this.finish(running, outcome); });
   }
 
-  private finish(running: Running<R, S>, outcome: O): void {
+  private finish(running: Running<R, S>, outcome: O | typeof NO_OUTCOME): void {
     if (this.dead || this.running !== running) return;
     this.running = null;
-    const refusal = this.options.closesQueue?.(outcome) ?? null;
+    const refusal = outcome === NO_OUTCOME ? null : this.mapped(() => this.options.closesQueue?.(outcome) ?? null);
     const closing = refusal === null ? [] : this.waiting.splice(0);
     // The next entry is taken BEFORE subscribers are called: who starts anew there queues at the end.
     const nextEntry = this.waiting.shift();
     const next = nextEntry === undefined ? null : this.claim(nextEntry);
-    const ran: Ended<R, S> = [running.entry, this.options.summarize(running.entry.job, outcome)];
-    this.settle([ran, ...closing.map((entry): Ended<R, S> => [entry, this.options.unstarted(entry.job, "refused", refusal ?? "")])]);
+    const ran: Ended<R, S> = [running.entry, outcome === NO_OUTCOME ? null : this.mapped(() => this.options.summarize(running.entry.job, outcome))];
+    this.settle([ran, ...closing.map((entry): Ended<R, S> => [entry, this.mapped(() => this.options.unstarted(entry.job, "refused", refusal ?? ""))])]);
     if (refusal !== null && closing.length > 0) this.quietly(() => { this.options.queueClosed?.(closing.length, refusal); });
     if (next !== null && !this.dead) this.drive(next);
     else this.changed();
@@ -237,15 +254,15 @@ export class RunQueue<R extends object, O, S extends object, P extends object = 
   private settle(ended: readonly Ended<R, S>[]): void {
     const kept = this.options.keptFinished ?? FINISHED_KEPT;
     for (const [entry, summary] of ended) {
-      this.done.set(entry.job.ticket, summary);
+      this.done.set(entry.job.ticket, summary ?? this.error("callback-failed"));
       if (this.done.size > kept) {
         const oldest = this.done.keys().next().value;
         if (oldest !== undefined) this.done.delete(oldest);
       }
     }
     for (const [entry, summary] of ended) {
-      for (const resolve of entry.waiters.splice(0)) resolve({ ...summary });
-      this.finishedSubs.emit(summary);
+      for (const resolve of entry.waiters.splice(0)) resolve(summary === null ? this.error("callback-failed") : { ...summary });
+      if (summary !== null) this.finishedSubs.emit(summary);
     }
   }
 
@@ -253,9 +270,24 @@ export class RunQueue<R extends object, O, S extends object, P extends object = 
     this.quietly(() => { this.options.changed?.(); });
   }
 
+  /** A mapping of the caller; `null` (reported) when it throws. */
+  private mapped<T>(run: () => T): T | null {
+    try {
+      return run();
+    } catch (error) {
+      this.report(error);
+      return null;
+    }
+  }
+
   private report(error: unknown): void {
-    if (this.options.onError !== undefined) this.options.onError(error);
-    else console.error("run-queue: a callback failed", error);
+    try {
+      if (this.options.onError !== undefined) this.options.onError(error);
+      else console.error("run-queue: a callback failed", error);
+    } catch (thrown) {
+      // A throwing `onError` must not stop the queue.
+      console.error("run-queue: onError failed", thrown);
+    }
   }
 
   private quietly(run: () => void): void {

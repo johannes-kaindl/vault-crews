@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Crash-Recovery (Spec §5.3/§7): beim nächsten Plugin-Load erkennt PREFLIGHT eine
 // verwaiste Lock-Datei + `state.json status: 'running'` → Recovery-Dialog mit genau
 // EINER empfohlenen Handlung. Lock-/State-Format ist exakt das des Orchestrators
@@ -41,13 +41,20 @@ function lockPathFor(runDir: string): string {
 
 /** Gibt die Sperre nur frei, wenn sie noch die des verwaisten Laufs ist: der Dialog kann offen stehen, während ein neuer Lauf sie übernimmt. */
 async function releaseOrphanLock(vault: VaultPort, lockPath: string, runId: string): Promise<void> {
-  let lock: unknown;
   try {
-    lock = JSON.parse(await vault.read(lockPath));
-  } catch {
-    return;
+    await vault.process(lockPath, (current) => {
+      let lock: unknown;
+      try {
+        lock = JSON.parse(current);
+      } catch {
+        return current;
+      }
+      return isPlainObject(lock) && lock.runId === runId ? JSON.stringify({ active: false }) : current;
+    });
+  } catch (e) {
+    // Fehlt die Sperrdatei inzwischen, gibt es nichts freizugeben.
+    if (await vault.exists(lockPath)) throw e;
   }
-  if (isPlainObject(lock) && lock.runId === runId) await vault.modify(lockPath, JSON.stringify({ active: false }));
 }
 
 /**

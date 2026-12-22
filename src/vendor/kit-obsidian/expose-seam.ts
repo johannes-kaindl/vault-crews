@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/obsidian/expose-seam.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/obsidian/expose-seam.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { Plugin } from "obsidian";
 
 /** Legt je Name eine Durchreiche ans Plugin-Objekt: Lesen liefert das Feld der App (eine Methode an die App gebunden), Schreiben setzt es dort.

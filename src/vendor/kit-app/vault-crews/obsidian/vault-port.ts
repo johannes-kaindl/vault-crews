@@ -1,11 +1,11 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
 import { normalizePath, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
 import type { MetadataPort, VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
 import { ensureDir } from "../../../kit/ensure-dir";
-import { reservePath } from "../../../kit-obsidian/path-reservation";
+import { createExclusive } from "../../../kit-obsidian/path-reservation";
 import { nonUtf8Linkers } from "../../../kit-obsidian/non-utf8-linkers";
 import { machineReadRange, machineReadText } from "../../../kit/machine-read";
 
@@ -29,22 +29,25 @@ export class ObsidianVaultPort implements VaultPort {
   }
 
   /** Legt genau den geprüften Pfad an (write_scope, Denylist und Undo-Vorabbild hängen an ihm), deshalb nicht über `createNote`, das den Namen
-   *  ein zweites Mal durch `safeFileName` schickt. Gegen gleichzeitiges Anlegen reserviert er den Pfad über dieselbe Tabelle wie `createNote`
-   *  (obsidian-kit `path-reservation`): Obsidians `vault.create` überschreibt bei zwei gleichzeitigen Aufrufen mit demselben Pfad still. */
+   *  ein zweites Mal durch `safeFileName` schickt, sondern über Kit `createExclusive`: nie überschreiben, auch nicht bei gleichzeitigem Anlegen. */
   async create(path: string, content: string): Promise<void> {
     const np = normalizePath(path);
-    const release = reservePath(this.app, np);
-    if (release === null) throw new Error(`vault-crews: Datei existiert bereits (wird gerade angelegt): ${np}`);
-    try {
-      if (await this.exists(np)) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
-      await this.app.vault.create(np, content);
-    } finally {
-      release();
-    }
+    if ((await createExclusive(this.app, np, content)) === null) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
   }
 
   async modify(path: string, content: string): Promise<void> {
     await this.app.vault.modify(this.file(path), content);
+  }
+
+  async process(path: string, fn: (content: string) => string): Promise<string> {
+    // `vault.process` gibt den BOM mit, `vault.read` nicht: `fn` muss denselben Text sehen wie `read`, sonst gilt die Datei als fremd geändert.
+    const strip = (text: string): string => text.replace(/^\uFEFF/, "");
+    const after = await this.app.vault.process(this.file(path), (raw) => {
+      const content = strip(raw);
+      const next = fn(content);
+      return next === content ? raw : next;
+    });
+    return strip(after);
   }
 
   /** Anhängen oder anlegen über das Kit (`appendOrCreateNote`): reserviert den Pfad und legt fehlende Elternordner an. Es wirft, wo das Kit ein Ergebnis liefert. */

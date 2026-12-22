@@ -1,4 +1,4 @@
-/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.159.2, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
+/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.161.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
 /* Vault Crews — Run-Panel (UI-STANDARD §3).
    Ein Präfix (vault-crews-), nur Obsidian-Theme-Variablen, kein !important,
    keine hardcodierten Farben/Fonts. Layout: flex + gap statt Margin-Stacking. */
@@ -342,6 +342,7 @@ button.okit-hub-more.is-hidden { display: none; }
 .vault-crews-history-row:hover {
   background: var(--background-modifier-hover);
 }
+.vault-crews-history-row:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 
 /* ── Statuszeile (persistent während eines Laufs, trägt den EINZIGEN Abbrechen) */
 
@@ -519,6 +520,7 @@ button.okit-hub-more.is-hidden { display: none; }
   cursor: pointer;
   text-decoration: underline;
 }
+.vault-crews-notice-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 
 /* obsidian-kit collapsible — COLLAPSIBLE_CSS, verbatim (section "Request"). The kit injects no CSS itself; the consumer pastes it. */
 .okit-collapsible-header {

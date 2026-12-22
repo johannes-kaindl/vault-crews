@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -326,7 +326,8 @@ class RunFsm {
 	private async acquireLock(): Promise<Refusal | null> {
 		const path = this.lockPath();
 		const locked = await this.deps.vault.exists(path);
-		if (locked && await this.isLockHeld(path)) return { kind: 'io', message: 'Ein anderer Lauf ist aktiv (Run-Lock)' };
+		const busy: Refusal = { kind: 'io', message: 'Ein anderer Lauf ist aktiv (Run-Lock)' };
+		if (locked && this.isLockHeld(await this.deps.vault.read(path).catch(() => ''))) return busy;
 		// Die endgültige Lauf-Id steht fest, bevor die Sperrdatei sie trägt (die Wiederherstellung nach einem Absturz liest
 		// `runs/<runId>/state.json` aus ihr) und bevor Snapshot oder Ereignisse sie lesen. Die Sperre schützt die Wahl vor
 		// einem Wettlauf; den Lauf-Ordner legt erst `openRun` an.
@@ -334,7 +335,13 @@ class RunFsm {
 		this.runIdFinal = true;
 		this.lockRunId = this.state.runId;
 		if (locked) {
-			await this.deps.vault.modify(path, this.lockContent());
+			// Noch einmal beim Schreiben geprüft: zwischen der Prüfung oben und hier kann ein anderer Lauf die Sperre genommen haben.
+			let taken = false;
+			await this.deps.vault.process(path, (current) => {
+				taken = this.isLockHeld(current);
+				return taken ? current : this.lockContent();
+			});
+			if (taken) { this.lockRunId = null; return busy; }
 		} else {
 			// `vault.create` legt keinen Ordner an: in einem Vault, in dem die Crews von Hand angelegt wurden, fehlt
 			// `<crewRoot>/runs/` noch (nur „Install example crews“ erzeugt ihn) — der erste Lauf endete sonst mit io.
@@ -1107,9 +1114,9 @@ class RunFsm {
 	private lockPath(): string { return `${this.deps.settings.crewRoot}/runs/run-lock.json`; }
 	private lockContent(): string { return JSON.stringify({ active: true, runId: this.state.runId, startedAt: this.state.startedAt }); }
 
-	private async isLockHeld(path: string): Promise<boolean> {
+	private isLockHeld(content: string): boolean {
 		try {
-			const parsed: unknown = JSON.parse(await this.deps.vault.read(path));
+			const parsed: unknown = JSON.parse(content);
 			if (!isPlainObject(parsed) || parsed.active === false || typeof parsed.startedAt !== 'number') return false;
 			return this.deps.clock.now() - parsed.startedAt <= this.limits.wallClockMs;
 		} catch {
@@ -1123,8 +1130,11 @@ class RunFsm {
 		const path = this.lockPath();
 		try {
 			if (!(await this.deps.vault.exists(path))) return;
-			const lock: unknown = JSON.parse(await this.deps.vault.read(path));
-			if (isPlainObject(lock) && lock.runId === this.lockRunId) await this.deps.vault.modify(path, JSON.stringify({ active: false }));
+			const own = this.lockRunId;
+			await this.deps.vault.process(path, (current) => {
+				const lock: unknown = JSON.parse(current);
+				return isPlainObject(lock) && lock.runId === own ? JSON.stringify({ active: false }) : current;
+			});
 		} catch { /* best effort */ }
 	}
 

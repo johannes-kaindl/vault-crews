@@ -1,35 +1,23 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/transports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
-import { requestUrl } from "obsidian";
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/transports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+import { requestJsonOrThrow } from "../../../kit-obsidian/request";
 import type { JsonTransport } from "../core/ports";
 
-function parseBody(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null; // Nicht-JSON-Body (z. B. Plain-Text-Fehlerseite) → null, Client entscheidet
-  }
-}
+/** Frist fuer Abfragen (ping, Modell-Liste, Modell-Info): kein Aufrufer setzt eine eigene, ohne Frist haengt ein stummer Server den Lauf. */
+const GET_TIMEOUT_MS = 5_000;
+/** Ein nicht gestreamter Lauf rechnet lange; kein Aufrufer in der App nutzt `postJson` heute. */
+const POST_TIMEOUT_MS = 30 * 60_000;
 
 /**
- * Non-Streaming-JSON über Obsidians `requestUrl` (CORS-frei) mit `throw: false`:
- * HTTP-Fehlerstatus wirft nicht, der (Fehler-)Body wird geparst durchgereicht.
- * Netzwerk-Fehler (Server weg) rejecten weiterhin — genau die Unterscheidung,
- * die der LocalLlmClient für ping/listModels/modelInfo braucht.
+ * Non-Streaming-JSON ueber den Kit-Aufruf `requestJsonOrThrow` (`requestUrl`, CORS-frei): HTTP-Fehlerstatus wirft nicht, der
+ * (Fehler-)Body wird geparst durchgereicht; Nicht-JSON → `null`, der Client entscheidet. Netzwerk-Fehler und abgelaufene Frist
+ * rejecten — genau die Unterscheidung, die der LocalLlmClient fuer ping/listModels/modelInfo braucht.
  */
 export class RequestUrlJsonTransport implements JsonTransport {
   async getJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
-    const r = await requestUrl({ url, method: "GET", throw: false, headers });
-    return parseBody(r.text);
+    return (await requestJsonOrThrow({ url, headers }, { timeoutMs: GET_TIMEOUT_MS })).json ?? null;
   }
 
   async postJson(url: string, body: unknown, headers: Record<string, string> = {}): Promise<unknown> {
-    const r = await requestUrl({
-      url,
-      method: "POST",
-      throw: false,
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    });
-    return parseBody(r.text);
+    return (await requestJsonOrThrow({ url, method: "POST", body, headers }, { timeoutMs: POST_TIMEOUT_MS })).json ?? null;
   }
 }

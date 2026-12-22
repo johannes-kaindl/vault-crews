@@ -1,11 +1,11 @@
 {
   "source": "code-kit",
-  "version": "0.129.2",
-  "sha": "4a23495",
+  "version": "0.131.0",
+  "sha": "bd1495a",
   "vendored": "clipboard.ts, gzip-text.ts, settings_schema.ts, anthropic-wire.ts, backend-probe.ts, capabilities.ts, endpoint.ts, endpoint_config.ts, endpoint_diagnostics.ts, error-message.ts, error_body.ts, i18n.ts, list-summary.ts, llm-answer.ts, llm-json.ts, model-choice.ts, model-context.ts, model-list-cache.ts, reasoning.ts, redact.ts, rotation.ts, sampling-profiles.ts, secrets.ts, settings.ts, sse.ts, think-splitter.ts, timeout.ts, local-stamp.ts, rel-path.ts, folder-scope.ts, fold-case.ts, answer-retry.ts, filename-policy.ts, num.ts, ensure-dir.ts, is-record.ts, regexp-escape.ts, jsonl.ts, fnv1a.ts, debounce.ts, cli-contract.ts, format-bytes.ts, word-diff.ts, run-manifest.ts, bytes-equal.ts, sha256.ts, text-window.ts, critic-markup.ts, critic-review.ts, code-spans.ts, clip-context.ts, text-anchor.ts, machine-read.ts, fence-body.ts, text-clip.ts, split-list.ts, visible-line.ts, iso-date.ts, filename-template.ts, frontmatter-field.ts, glob-match.ts, loopback.ts, path-guard.ts, run-queue.ts, string-list.ts, time-text.ts, typed-emitter.ts, validate-input.ts, data-url.ts",
   "note": "Verbatim snapshot aus ZWEI Quellen (obsidian-kit + code-kit); welche Datei woher stammt, sagt ihr eigener Kopf. Never hand-edit. Pins in tools/kit-sync.json, re-vendor via tools/sync-kit.sh (zentrales kit-sync im Dach). version/sha gelten fuer die code-kit-Module (source); obsidian_kit_version/-sha fuer endpoint-source.ts, clock.ts und chat-client.ts (chat-client.ts traegt die eine Abweichung ../vendor/code-kit/pure/ → ./). clock.ts liegt hier statt in kit-obsidian, weil sie kein Obsidian-Symbol importiert.",
-  "obsidian_kit_version": "0.159.2",
-  "obsidian_kit_sha": "68b3191",
-  "obsidian_kit_vendored": "endpoint-source.ts, endpoint-secret-hook.ts, folder-hide.ts, frontmatter.ts, filename-sanitizer-source.ts, link-target.ts, vault-crews-source.ts, tool-provider.ts, note-edit.ts, plugin-id.ts, vault-path.ts, vault-write-guard.ts, block-writer.ts, link-retarget.ts, unknown-overrides.ts, link-sources.ts, output-target.ts, shared-settings.ts, clock.ts, chat-client.ts, recording-transport.ts",
+  "obsidian_kit_version": "0.161.0",
+  "obsidian_kit_sha": "4e7e2ea",
+  "obsidian_kit_vendored": "endpoint-source.ts, endpoint-secret-hook.ts, folder-hide.ts, frontmatter.ts, filename-sanitizer-source.ts, link-target.ts, vault-crews-source.ts, tool-provider.ts, note-edit.ts, plugin-id.ts, vault-path.ts, vault-write-guard.ts, block-writer.ts, link-retarget.ts, unknown-overrides.ts, link-sources.ts, output-target.ts, shared-settings.ts, endpoint-origin.ts, clock.ts, chat-client.ts, recording-transport.ts",
   "license": "AGPL-3.0-or-later"
 }

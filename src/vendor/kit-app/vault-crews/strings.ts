@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // UI-Strings des Plugins (EN kanonisch, DE Übersetzung) — registriert die vendorte
 // i18n-Engine (src/vendor/kit/i18n.ts). main.ts (Task 16b) ruft registerI18n() +
 // setLang(pickLang(getLanguage())) einmalig im onload auf, VOR addCommand/
@@ -222,7 +222,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "panel.relative.hoursAgo": "{0}h ago",
   "panel.relative.daysAgo": "{0}d ago",
   // Hub navigation + honest abort UX (Run-Panel-UI-Überarbeitung)
-  "panel.title": "Vault Crews",
+  "panel.title": "Crews panel",
   "panel.tab.crews": "Crews",
   "panel.tab.history": "History",
   "panel.idle.empty": "No crews yet.",
@@ -458,7 +458,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "panel.relative.hoursAgo": "vor {0} Std.",
   "panel.relative.daysAgo": "vor {0} Tg.",
   // Hub-Navigation + ehrliche Abbruch-UX (Run-Panel-UI-Überarbeitung)
-  "panel.title": "Vault Crews",
+  "panel.title": "Crews-Panel",
   "panel.tab.crews": "Crews",
   "panel.tab.history": "Verlauf",
   "panel.idle.empty": "Noch keine Crews.",

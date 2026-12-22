@@ -68,6 +68,16 @@ export class SpeicherVault implements VaultPort, MetadataPort {
 		this.touch(path);
 	}
 
+	async process(path: string, fn: (content: string) => string): Promise<string> {
+		const before = this.need(path);
+		const after = fn(before);
+		if (after !== before) {
+			this.files.set(path, after);
+			this.touch(path);
+		}
+		return after;
+	}
+
 	async append(path: string, content: string): Promise<void> {
 		if (this.files.has(path)) this.files.set(path, (this.files.get(path) ?? '') + content);
 		else { this.requireParent(path); this.files.set(path, content); }

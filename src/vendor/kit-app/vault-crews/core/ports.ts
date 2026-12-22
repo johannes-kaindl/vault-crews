@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Port-Interfaces (Dependency-Inversion): der pure-Layer kennt nur diese Verträge;
  *  Obsidian-/Node-Implementierungen leben in src/obsidian/. Quelle: Interface-Skelett (bindend). */
 import type { ActionOutcome, FmValue, RunResult } from './types';
@@ -9,6 +9,9 @@ export interface VaultPort {
 	read(path: string): Promise<string>;
 	create(path: string, content: string): Promise<void>;
 	modify(path: string, content: string): Promise<void>;
+	/** Lesen-Ändern-Schreiben in einem Zug (`vault.process`): `fn` bekommt den Stand im Augenblick des Schreibens, ist rein (kann wiederholt laufen) und liefert den neuen Inhalt;
+	 *  liefert es den Stand unverändert, wird nichts geschrieben. Zurück kommt, was danach in der Datei steht. */
+	process(path: string, fn: (content: string) => string): Promise<string>;
 	append(path: string, content: string): Promise<void>;
 	exists(path: string): Promise<boolean>;
 	mkdir(path: string): Promise<void>;

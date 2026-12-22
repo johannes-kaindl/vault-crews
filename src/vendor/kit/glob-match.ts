@@ -1,4 +1,4 @@
-// vendored from code-kit@0.129.2, src/ts/pure/glob-match.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.131.0, src/ts/pure/glob-match.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** A small glob on whole paths: `**` crosses folders (`**` followed by `/` may also be nothing), `*` stays inside one segment,
  *  everything else is literal (also `?`, `[`, `{`). Case counts; a caller that does not want that folds both sides.
  *
@@ -12,6 +12,10 @@
  *  regex version took exponential time on many stars, and its `**` stopped at a line break, so `_crews/**` did not match a name
  *  with one. Pure, no import. */
 export function globMatch(pattern: string, path: string): boolean {
+  // What stands before the first star is literal: most paths are out here, without the position sets.
+  const star = pattern.indexOf("*");
+  if (star === -1) return path === pattern;
+  if (!path.startsWith(pattern.slice(0, star))) return false;
   const n = path.length;
   let reach = new Uint8Array(n + 1);
   reach[0] = 1;

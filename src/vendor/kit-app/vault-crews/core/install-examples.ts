@@ -1,9 +1,11 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/core/install-examples.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/install-examples.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { VaultPort } from "./ports";
 import type { Lang } from "../../../kit/i18n";
 import * as DE from "./example-assets";
 import * as EN from "./example-assets-en";
 import { normalizeVaultDir } from "../../../kit/vault-path";
+import { CliActionError } from "../../../kit/cli-contract";
+import { errorMessage } from "../../../kit/error-message";
 
 /** Pfade (relativ zur Crew-Wurzel) und Inhalte der Beispiel-Crews je Sprache. Die Dateinamen
  *  tragen die Sprache der Vault-Oberfläche mit (`task-triage.md` / `notiz-tagger.md` …), damit
@@ -43,6 +45,42 @@ function exampleAssets(lang: Lang): { path: string; content: string }[] {
   ];
 }
 
+/** Ein Lauf, der nach den ersten Dateien abbrach: `created` liegt schon im Vault. */
+export class ExampleInstallError extends Error {
+  constructor(readonly created: string[], cause: unknown) {
+    super(errorMessage(cause));
+    this.name = "ExampleInstallError";
+  }
+}
+
+/** Die Crew-Wurzel als Ziel: leer (Vault-Wurzel), `..` und versteckte Ordner (auch der Konfigurationsordner) werden vor jedem
+ *  Anlegen abgelehnt, auch im Trockenlauf. */
+function exampleBase(root: string): string {
+  const base = normalizeVaultDir(root);
+  if (base === "" || base.split("/").some((part) => part.startsWith("."))) {
+    throw new CliActionError("refused", "the crew folder is not a visible folder inside the vault", 'Set "Crew folder" in the settings of Vault Crews.');
+  }
+  return base;
+}
+
+/** Was ein Aufruf von {@link installExampleCrews} schreiben würde: die fehlenden Dateien mit Inhalt und die vorhandenen, die
+ *  stehen bleiben. Liest nur. */
+export async function planExampleCrews(
+  vault: VaultPort,
+  root: string,
+  lang: Lang,
+): Promise<{ base: string; create: { path: string; content: string }[]; skipped: string[] }> {
+  const base = exampleBase(root);
+  const create: { path: string; content: string }[] = [];
+  const skipped: string[] = [];
+  for (const asset of exampleAssets(lang)) {
+    const path = `${base}/${asset.path}`;
+    if (await vault.exists(path)) skipped.push(path);
+    else create.push({ path, content: asset.content });
+  }
+  return { base, create, skipped };
+}
+
 /**
  * Installiert die sechs mitgelieferten Beispiel-Crews (Task-Triage,
  * Daily-Briefing, Notiz-Tagger, Reifegrad-Tagger, Eingangsordner einsortieren, Transkript einordnen) + ihre Agenten + das
@@ -57,20 +95,27 @@ export async function installExampleCrews(
   root: string,
   lang: Lang,
 ): Promise<{ created: string[]; skipped: string[] }> {
-  const base = normalizeVaultDir(root);
+  const { base, create, skipped } = await planExampleCrews(vault, root, lang);
   await vault.mkdir(`${base}/agents`);
   await vault.mkdir(`${base}/teams`);
   await vault.mkdir(`${base}/runs`);
 
   const created: string[] = [];
-  const skipped: string[] = [];
-  for (const asset of exampleAssets(lang)) {
-    const path = `${base}/${asset.path}`;
+  for (const { path, content } of create) {
+    // Zwischen Planung und Anlegen kann die Datei entstanden sein (Sync, zweiter Aufruf): sie bleibt, der Rest wird geschrieben.
     if (await vault.exists(path)) {
       skipped.push(path);
       continue;
     }
-    await vault.create(path, asset.content);
+    try {
+      await vault.create(path, content);
+    } catch (e) {
+      if (await vault.exists(path)) {
+        skipped.push(path);
+        continue;
+      }
+      throw new ExampleInstallError(created, e);
+    }
     created.push(path);
   }
   return { created, skipped };

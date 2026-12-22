@@ -1,4 +1,4 @@
-// vendored from code-kit@0.129.2, src/ts/pure/path-guard.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.131.0, src/ts/pure/path-guard.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** A deny list of glob patterns that guards files (a write boundary for an agent, a sync, an export): is this path denied?
  *
  *  A path counts as denied if the path as given OR its file system reading (`folder-scope` `filesystemPath`) matches, and the
@@ -19,13 +19,30 @@
 import { filesystemPath } from "./folder-scope";
 import { globMatch } from "./glob-match";
 
+/** The file system reading of a pattern, per pattern text: a caller asks about thousands of paths with the same few patterns. Emptied
+ *  when a caller keeps inventing patterns. */
+const readings = new Map<string, string | null>();
+const MAX_READINGS = 1000;
+
+function readingOf(pattern: string): string | null {
+  let read = readings.get(pattern);
+  if (read === undefined) {
+    if (readings.size >= MAX_READINGS) readings.clear();
+    read = filesystemPath(pattern);
+    readings.set(pattern, read);
+  }
+  return read;
+}
+
 export function isDenied(path: string, denylist: readonly string[]): boolean {
   if (denylist.length === 0) return false;
   const fs = filesystemPath(path);
   if (fs === null) return true;
   return denylist.some((pattern) => {
     if (globMatch(pattern, path)) return true;
-    const read = filesystemPath(pattern);
-    return read !== null && (globMatch(read, path) || globMatch(read, fs));
+    const read = readingOf(pattern);
+    if (read === null) return false;
+    // Mostly the reading is the pattern and the path themselves: then there is nothing new to ask.
+    return (read !== pattern && globMatch(read, path)) || ((read !== pattern || fs !== path) && globMatch(read, fs));
   });
 }

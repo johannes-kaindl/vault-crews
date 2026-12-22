@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/css.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/css.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — das CSS des Plugins (Welle 42): die eigenen Regeln zwischen den Kit-Konstanten der Bausteine, die Lauf-Panel, Modale und Einstellungs-Tab zeichnen. Das Kit injiziert kein CSS: das Plugin kopiert
 // `VAULT_CREWS_CSS` mit Kopf in seine `styles.css` (`npm run styles`); der Verdrahtungstest des Plugins vergleicht beide. Die Reihenfolge entspricht der bisherigen `styles.css` (Kaskade). Nur Theme-Variablen (UI-STANDARD §3).
 import { COLLAPSIBLE_CSS } from "../../kit-obsidian/collapsible";
@@ -242,6 +242,7 @@ const OWN_4 = `
 .vault-crews-history-row:hover {
   background: var(--background-modifier-hover);
 }
+.vault-crews-history-row:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 
 /* ── Statuszeile (persistent während eines Laufs, trägt den EINZIGEN Abbrechen) */
 
@@ -306,6 +307,7 @@ const OWN_5 = `
   cursor: pointer;
   text-decoration: underline;
 }
+.vault-crews-notice-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
 
 /* obsidian-kit collapsible — COLLAPSIBLE_CSS, verbatim (section "Request"). The kit injects no CSS itself; the consumer pastes it. */
 `;

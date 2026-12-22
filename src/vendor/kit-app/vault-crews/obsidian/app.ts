@@ -1,9 +1,10 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
 // Reihenfolge in `load` (PROF-OBS-07): registerI18n() + Sprache ZUERST, vor addCommand/addRibbonIcon/addSettingTab — sonst rendern die t()-Aufrufe die Keys.
 // Netzwerk nur über die injizierten Transports (nie globales fetch); das Undo-Netz läuft git-frei über den Kit-Lauf `run-snapshot` (app.vault.adapter).
+// Regel: `reloadSettings` speichert nicht; die vereinigten `lastRuns` stehen bis zum nächsten eigenen Speichern nur im Speicher.
 import { probeModelList } from "../../../kit-obsidian/endpoint-probe";
 import { noteName } from "../../../kit/rel-path";
 import {
@@ -55,7 +56,7 @@ import { crewsCliActions, crewsCliState, type CrewsCliHost } from "./cli";
 import { registerCliActions } from "../../../kit-obsidian/cli-actions";
 import { confirmAction } from "../../../kit-obsidian/confirm";
 import { safeFileName } from "../../../kit-obsidian/safe-file-name";
-import { installExampleCrews } from "../core/install-examples";
+import { installExampleCrews, planExampleCrews } from "../core/install-examples";
 import { findEndpointManager } from "../../../kit-obsidian/endpoint-source";
 import { resolveEndpointSource, type EndpointSourceResult } from "../../../kit/endpoint-source";
 import { sanitizeRequestSettings, type FamilyId } from "../../../kit/sampling-profiles";
@@ -67,7 +68,7 @@ import { hydrateLocalEndpoints, prepareLocalEndpoints } from "../../../kit-obsid
 import { createRequestPort } from "./request-port";
 import { installFolderHide, type FolderHideHandle } from "../../../kit-obsidian/folder-hide";
 import { createStatusBarItem, statusBarEnabled, type StatusBarItemHandle } from "../../../kit-obsidian/status-bar-item";
-import { noticeWithLink, NOTICE_WITH_LINK_MS } from "./run-notice";
+import { NOTICE_WITH_LINK_MS, showNoticeWithLink } from "./run-notice";
 import { ObsidianMetadataPort, ObsidianVaultPort } from "./vault-port";
 import { RequestUrlJsonTransport } from "./transports";
 import { requestUrlTransport, xhrSseTransport } from "../../../kit-obsidian/chat-transport";
@@ -160,6 +161,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   get app(): App { return this.plugin.app; }
 
   private lastRuns: LastRuns = {};
+  private settingTab: SettingsTab | null = null;
   private teamCache: TeamListEntry[] = [];
   // Dateien mit crew-kind:, die flach im crewRoot liegen. Werden nicht geladen — ohne
   // Hinweis sieht das im Panel aus wie ein leerer Vault.
@@ -218,6 +220,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
 
     const settingsTab = new SettingsTab(this.plugin, this);
     this.plugin.addSettingTab(settingsTab);
+    this.settingTab = settingsTab;
     this.plugin.register(settingsTab.detachUpdateOnShow);
     this.registerStaticCommands();
     // Die Befehle am Obsidian-CLI (`vault-crews:status` und die Aktionen aus `obsidian/cli.ts`); auf einer App ohne die API geschieht nichts.
@@ -264,7 +267,33 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   // ── Settings-Persistenz (SettingsHost) ─────────────────────────────────────
 
   async loadSettings(): Promise<void> {
-    const raw = (await this.plugin.loadData()) as Record<string, unknown> | null;
+    this.readSettings((await this.plugin.loadData()) as Record<string, unknown> | null);
+  }
+
+  /** data.json kam von außen (Sync): derselbe Prüfweg wie beim Start, ohne zu speichern. */
+  reloadSettings(data: Record<string, unknown>): void {
+    const own = this.lastRuns;
+    const crewRoot = this.settings.crewRoot;
+    this.readSettings(data);
+    // Läufe dieses Geräts fallen nicht hinter einen älteren Stand zurück; je Team gilt der jüngere Lauf, ein Zurücknehmen bleibt.
+    for (const [teamId, mine] of Object.entries(own)) {
+      const other = this.lastRuns[teamId];
+      if (other === undefined || other.when < mine.when) this.lastRuns[teamId] = mine;
+      else if (other.runId === mine.runId) this.lastRuns[teamId] = { ...other, undoable: other.undoable && mine.undoable };
+    }
+    this.applyFolderHide();
+    this.statusItem?.setVisible(statusBarEnabled(this.settings.showStatusBar));
+    this.settingTab?.update();
+    if (this.settings.crewRoot !== crewRoot) {
+      void this.refreshTeams().then(() => {
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CREWS)) {
+          if (leaf.view instanceof RunPanelView) leaf.view.refreshFromVault();
+        }
+      }).catch(() => {});
+    }
+  }
+
+  private readSettings(raw: Record<string, unknown> | null): void {
     this.settings = mergeSettings(DEFAULT_SETTINGS, raw);
     // Alte data.json: Liste roher URL-Strings plus ein globales `defaultModel`. Beides
     // wird hier einmalig hochgezogen — danach trägt jede Zeile ihr eigenes Modell.
@@ -716,6 +745,11 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       errorText: (errorKind) => EN[`notice.errorKind.${errorKind}`] ?? errorKind,
       prepareUndo: () => this.prepareUndo(),
       abortRunning: () => this.queue.abortRunning(),
+      planExamples: async () => {
+        const plan = await planExampleCrews(this.vault, this.settings.crewRoot, getLang());
+        return { create: plan.create.map((f) => f.path), skipped: plan.skipped };
+      },
+      installExamples: () => this.writeExamples(),
     };
   }
 
@@ -756,7 +790,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  sieht „0 Dateien“ gleich aus, egal ob die Quelle leer war oder das Modell schwieg. */
   private showRunNotice(teamId: string, result: RunResult): void {
     const text = runNoticeText(this.teamName(teamId), result, this.managerReasonText());
-    new Notice(noticeWithLink(text, t("notice.run.openLog"), () => { this.openCrewLog(teamId); }), NOTICE_WITH_LINK_MS);
+    showNoticeWithLink(text, t("notice.run.openLog"), () => { this.openCrewLog(teamId); });
   }
 
   /** Der Grund des LLM Endpoint Managers für „kein Endpunkt“ als Satz, oder null ohne Grund. */
@@ -1013,13 +1047,19 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
 
   private async runInstallExamples(): Promise<void> {
     try {
-      const { created } = await installExampleCrews(this.vault, this.settings.crewRoot, getLang());
+      const { created } = await this.writeExamples();
       new Notice(created.length > 0 ? t("notice.install.ok", created.length) : t("notice.install.exists"));
-      await this.refreshTeams();
-      this.registerTeamCommands();
     } catch {
       new Notice(t("notice.errorKind.io"));
     }
+  }
+
+  /** Schreiben und Crew-Liste nachziehen: der Befehl und `vault-crews:install-examples` rufen dasselbe. */
+  private async writeExamples(): Promise<{ created: string[]; skipped: string[] }> {
+    const done = await installExampleCrews(this.vault, this.settings.crewRoot, getLang());
+    // Die Dateien liegen schon da: ein Fehler beim Neuladen der Liste macht den Aufruf nicht zum Fehlschlag (der Vault-Wächter lädt nach).
+    await this.refreshTeams().then(() => { this.registerTeamCommands(); }, (e: unknown) => { console.error("vault-crews: crew list not reloaded", e); });
+    return done;
   }
 
   private async openLastRunLog(): Promise<void> {
@@ -1203,8 +1243,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     const path = `${this.settings.crewRoot}/runs/${runId}/run.md`;
     try {
       if (await this.vault.exists(path)) {
-        const cur = await this.vault.read(path);
-        if (!cur.includes(t("undo.logMarker"))) await this.vault.modify(path, `${cur}\n${t("undo.logMarker")}\n`);
+        await this.vault.process(path, (cur) => (cur.includes(t("undo.logMarker")) ? cur : `${cur}\n${t("undo.logMarker")}\n`));
       }
     } catch { /* best effort */ }
   }

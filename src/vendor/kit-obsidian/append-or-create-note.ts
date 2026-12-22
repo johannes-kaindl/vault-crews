@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/obsidian/append-or-create-note.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/obsidian/append-or-create-note.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Text an eine Notiz anhängen oder die Notiz damit anlegen (Welle 47, E37), ohne still zu überschreiben. Vorlage: lingotuner `obsidian/logbook-io.ts` (`appendLogEntry`); zweiter Träger vault-crews
 // `obsidian/vault-port.ts` `append` (prüfte und legte ohne Reservierung an, ohne Elternordner). koda-agent ist kein Träger: `create` und `append` sind dort getrennte Modi.
 // Anlass der Reservierung: Obsidians `vault.create` wirft bei zwei gleichzeitigen Aufrufen mit demselben Pfad nicht, der zweite überschreibt den ersten (`path-reservation`).

@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.159.2"
+      "ref": "0.161.0"
     },
     "code-kit": {
-      "ref": "0.129.2"
+      "ref": "0.131.0"
     }
   },
   "targets": [
@@ -113,7 +113,8 @@
         "unknown-overrides",
         "link-sources",
         "output-target",
-        "shared-settings"
+        "shared-settings",
+        "endpoint-origin"
       ],
       "rewrite": [
         [
@@ -208,7 +209,9 @@
         "replace-file-safely",
         "request",
         "safe-redirect-request",
-        "shared-settings"
+        "shared-settings",
+        "activatable",
+        "external-settings"
       ],
       "rewrite": [
         [

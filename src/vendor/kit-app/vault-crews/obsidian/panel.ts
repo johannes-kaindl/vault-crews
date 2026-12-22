@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Run-Panel (Spec §6.2 + UI-STANDARD §4): ein einziger View mit interner
 // Tab-Navigation (Titel → Hub-Tab-Leiste mit Panels → optionale Statuszeile). Die Tab-Leiste
 // ist der Kit-Hub (`buildHubInto`); die View hält runState (aus Orchestrator-Events), den
@@ -21,6 +21,7 @@ import {
   type BodyVM, type NavState, type RunState,
   type RunSummary, type StatusLineVM, type SummaryVM,
 } from "../core/panel-view-model";
+import { makeActivatable } from "../../../kit-obsidian/activatable";
 
 export const VIEW_TYPE_CREWS = "vault-crews-panel";
 
@@ -297,7 +298,7 @@ export class RunPanelView extends ItemView {
           const list = section.createDiv({ cls: "vault-crews-history-list" });
           for (const crew of body.crews) {
             const row = list.createDiv({ cls: "vault-crews-history-row", text: crew.text });
-            row.addEventListener("click", () => { this.host.openCrewLog(crew.teamId); });
+            makeActivatable(row, () => { this.host.openCrewLog(crew.teamId); });
           }
         }
         return;

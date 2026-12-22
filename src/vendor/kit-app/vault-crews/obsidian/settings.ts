@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { PluginSettingTab, Setting, type Plugin, type SettingDefinitionItem, type SettingDefinitionRender } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { clampInt } from "../../../kit/num";
@@ -147,6 +147,9 @@ export function endpointStrings(): EndpointListStrings {
     ariaAdd: t("settings.connection.aria.add"),
     ariaApiKey: (url) => t("settings.connection.aria.apiKey", url),
     ariaModel: (url) => t("settings.connection.aria.model", url),
+    insecureHttp: kit.insecureHttp,
+    insecureHttpDesc: kit.insecureHttpDesc,
+    insecureHttpBlocked: kit.insecureHttpBlocked,
     emptyModel: kit.emptyModel,
     contextText: (ctx) => kit.contextText?.(ctx) ?? "",
     modelHint: (key) =>

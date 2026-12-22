@@ -1,10 +1,11 @@
-// vendored from obsidian-kit@0.159.2, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // The plugin's actions at the Obsidian CLI (`vault-crews:<name>`), under the contract of the kit (`cli-actions`).
 // Each action translates what the plugin already does into an answer; the work stays in `main.ts` and the core. No action starts a
 // run, calls a model or shows an endpoint address or a key. The answers are English and do not go through the plugin's i18n.
 import { utcIso } from "../../../kit/local-stamp";
 import type { UndoPreparation } from "../core/undo-plan";
 import type { RunStatus } from "../core/types";
+import { ExampleInstallError } from "../core/install-examples";
 import type { CliAction } from "../../../kit-obsidian/cli-actions";
 import { CliActionError, cliCount, cliStateText, type CliOutcome } from "../../../kit/cli-contract";
 import type { CrewInfo } from "../../../kit/vault-crews-source";
@@ -55,6 +56,10 @@ export interface CrewsCliHost {
   prepareUndo(): Promise<UndoPreparation>;
   /** The call behind "Abort current run"; `false` when no run is under way. */
   abortRunning(): boolean;
+  /** What "Install example crews" would write and what it would leave. Writes nothing. */
+  planExamples(): Promise<{ create: string[]; skipped: string[] }>;
+  /** The call behind "Install example crews": writes the missing files and reloads the crew list. */
+  installExamples(): Promise<{ created: string[]; skipped: string[] }>;
 }
 
 const runLogPath = (crewRoot: string, runId: string): string => `${crewRoot}/runs/${runId}/run.md`;
@@ -187,6 +192,18 @@ async function previewUndo(host: CrewsCliHost): Promise<CliOutcome> {
   };
 }
 
+function examplesOutcome(folder: string, created: readonly string[], skipped: readonly string[], act: boolean): CliOutcome {
+  const data = { crew_folder: folder, create: created, kept: skipped };
+  if (created.length === 0) return { summary: "All example crew files are there already.", effect: "unchanged", data };
+  return {
+    summary: `${act ? "Installed" : "Would install"} ${cliCount(created.length, "example crew file")} in ${folder}; ${skipped.length} there already and left as they are.`,
+    details: created.map((p) => `create: ${p}`),
+    effect: "created",
+    paths: created,
+    data,
+  };
+}
+
 const nothingRunning = (): CliOutcome => ({ summary: "No run is under way.", effect: "unchanged", data: { running: null } });
 
 function abortOutcome(host: CrewsCliHost, act: boolean): CliOutcome {
@@ -229,6 +246,25 @@ export function crewsCliActions(host: CrewsCliHost): CliAction[] {
       preview: () => previewUndo(host),
       // Never called by the kit for an action with `review`.
       run: () => { throw new CliActionError("needs-review", "an undo is applied in the app", 'Run the command "Undo last run" in Obsidian.'); },
+    },
+    {
+      name: "install-examples",
+      description: 'Write the example crews, their agents and the runs view into the crew folder, like the command "Install example crews". '
+        + "Only missing files are written; a file that is there stays as it is.",
+      writes: true,
+      dryRun: true,
+      writesTo: { description: "Files under teams/, agents/ and runs/ in the crew folder.", state: "crew_folder" },
+      preview: async () => {
+        const plan = await host.planExamples();
+        return examplesOutcome(host.settings().crewRoot, plan.create, plan.skipped, false);
+      },
+      run: async () => {
+        const done = await host.installExamples().catch((e: unknown) => {
+          if (!(e instanceof ExampleInstallError)) throw e;
+          throw new CliActionError("failed", `only a part of the example files was written: ${e.message}`, "Call the action again for the rest.", { effect: "created", paths: e.created });
+        });
+        return examplesOutcome(host.settings().crewRoot, done.created, done.skipped, true);
+      },
     },
     {
       name: "abort",

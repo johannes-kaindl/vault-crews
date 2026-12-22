@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `vault-crews:install-examples` on the Obsidian CLI (with dry-run).
+
+### Fixed
+
+- Servers in your home network with an API key can be allowed in the plugin's own endpoint list ("Allow unencrypted in the home network").
+
+### Changed
+
+- The plugin is built with obsidian-kit 0.161.0 and code-kit 0.131.0.
+
 ## [0.37.2] — 2026-12-17
 
 ### Security
