@@ -90,6 +90,7 @@ A plugin command in a vault that is not the default vault is only reached with `
 | `vault-crews:list-crews` | | Reads: the crews with their name, description, whether the crew file is valid, whether they accept notes and where they may write |
 | `vault-crews:last-run` | | Reads: crew, status, time, number of files written, error class and the path of the run log |
 | `vault-crews:undo` | `dry-run` | Preview only: what **Undo last run** would move back, restore or put into the trash. The app asks before it undoes, so the command line never writes it |
+| `vault-crews:install-examples` | `dry-run` | Writes the missing example crews, agents and the runs view into the crew folder, like **Install example crews**; a file that is there stays as it is |
 | `vault-crews:abort` | `dry-run` | Cancels the run that is under way, like **Abort current run** |
 
 The command line does not start crews.
@@ -147,6 +148,8 @@ $ obsidian vault-crews:abort format=json
 
 If the **LLM Endpoint Manager** plugin is installed, the endpoint (and its API key and model) comes from there and the settings show the manager's picker instead of the list above; without it, the list above is used as before.
 
+**API key and plain `http`.** A key is only sent over `https` or to this device. For a server elsewhere in your network that only speaks `http`, the row shows the switch **Allow unencrypted in the home network** once it has a key and such an address; until you turn it on, the key is not sent. Anyone on the network path can then read it. With the LLM Endpoint Manager, allow it in the settings of that endpoint there.
+
 Endpoint and timeout changes take effect with the next run; no plugin reload is needed.
 
 <img src="https://raw.githubusercontent.com/johannes-kaindl/vault-crews/main/docs/images/run-log.png" width="600" alt="A run log note: frontmatter with status ok, undoable true, one write, one LLM call, duration and model, followed by the per-task sections">
@@ -195,7 +198,7 @@ Documented rather than silently missing:
 - **Raw LLM output on validation failure is captured under `runs/<id>/artifacts/`.** Whenever a task's output fails schema/source-binding validation, the raw model response is written to `artifacts/<taskId>-1.txt`; if the one repair attempt also fails validation, its raw response is written to `artifacts/<taskId>-2.txt`. This feeds the test-fixture corpus of real broken model outputs and is written under the run directory — it is never counted as a vault write, never touches `max_writes`, and is not snapshotted for undo. Successful runs write no artifacts at all.
 - **The raw text of a successful call is in the run folder only with the call log.** Without the setting "Record every model call", a run writes raw answers to `artifacts/` only for an invalid answer or a repair. With it, every request and answer is in `calls.jsonl.gz`; images do not appear in the call log, because no collector reads any.
 - **The failure log opens `run.md` at the top, not scrolled to the failed task.** "View failure" opens the run's log file via `workspace.getLeaf().openFile()` with no ephemeral scroll state — you land at the top of the note and scroll to the relevant `##` section yourself.
-- **Moving a note can damage a linking note that is not valid UTF-8.** When Obsidian moves a note and updates the links in other notes, it reads those notes as UTF-8; one in another encoding (for example Latin-1) loses its non-ASCII characters, and the undo snapshot does not hold it. This also happens when you rename a file by hand.
+- **Renaming or moving a note by hand can damage a linking note that is not valid UTF-8.** When Obsidian updates the links in other notes, it reads those notes as UTF-8; one in another encoding (for example Latin-1) loses its non-ASCII characters. A crew refuses such a move before anything is changed.
 - **Undoing a move made by 0.34.0 or older.** A moved note that is not valid UTF-8 is listed as changed since the run and left unticked even if nobody touched it; tick it and it moves back byte for byte.
 - **Aborting a run is cooperative — and the panel is honest about it.** "Cancel" / "Abort current run" sets the abort flag, which is observed between tasks and inside the LLM stream; when it bites you get `status: aborted` with partial writes (undoable). With a fast local model a whole run can finish in 1–2 s, so a click can land after the last checkpoint and the run completes normally — that is *correct* (the work was already done), not a lost click. The panel reflects this truthfully: while aborting it shows "Abort requested…", and if the run finished first it states "the run finished before the abort took effect — nothing was aborted" rather than freezing on a spinner. There is deliberately no mechanism to throw away already-completed work.
 

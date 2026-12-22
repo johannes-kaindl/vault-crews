@@ -1008,6 +1008,19 @@ async function anlegen(cdp: Cdp, pfad: string): Promise<string> {
 const PANEL_SEL = `.workspace-leaf-content[data-type="vault-crews-panel"]`;
 const PANEL = `document.querySelector('${PANEL_SEL}')`;
 
+/** Bei Rot: je Panel-Blatt, wo es steht, ob Obsidian es aufgeschoben hat und was darin gezeichnet ist. */
+async function panelBefund(cdp: Cdp): Promise<string> {
+  return await cdp.evaluate<string>(`
+    return JSON.stringify(app.workspace.getLeavesOfType("vault-crews-panel").map((l) => ({
+      seite: l.getRoot() === app.workspace.rightSplit ? "rechts" : l.getRoot() === app.workspace.leftSplit ? "links" : "mitte",
+      aufgeschoben: Boolean(l.isDeferred),
+      sichtbar: l.view.containerEl.getBoundingClientRect().width > 0,
+      tab: l.view.containerEl.querySelector('.okit-hub-tab[aria-selected="true"]')?.textContent ?? null,
+      inhalt: l.view.containerEl.innerHTML.slice(0, 200),
+    })));
+  `).catch((e) => String(e));
+}
+
 /**
  * Misst die drei Lagen, in denen das Panel bis 0.9.5 schwieg — und misst dabei zwei davon
  * in EINEM Zug: die verirrte Datei wird angelegt, **während das Panel offen steht**. Sie
@@ -1080,7 +1093,7 @@ async function panelMessungen(cdp: Cdp): Promise<void> {
   const inhaltDa = await wartetAuf(cdp,
     `${PANEL}.querySelector(".vault-crews-team-list, .vault-crews-empty")`);
   record("Panel — Inhalt ist gerendert, bevor gemessen wird", inhaltDa,
-    inhaltDa ? "Team-Liste oder Empty-State steht" : "weder Liste noch Empty-State nach 6s");
+    inhaltDa ? "Team-Liste oder Empty-State steht" : `weder Liste noch Empty-State nach 6s · ${await panelBefund(cdp)}`);
 
   // Hub-Tab-Leiste (Kit `buildHubInto`, seit Welle 20): Gegenstand ist die Leiste selbst, nicht der Inhalt.
   // Der Text der Beschriftung ist sprachabhängig, deshalb Anzahl, Rolle und Icon statt Wortlaut.

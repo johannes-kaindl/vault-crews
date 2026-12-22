@@ -27,6 +27,7 @@ Each entry starts with what you see — the wording is the plugin's own English 
 | Timeout — network unreachable (wrong network / VPN off?). | The machine is not reachable from here. |
 | Responds, but is not an OpenAI-compatible endpoint — wrong path/service? | Something answers, but it is not a chat-completions server. |
 | Access denied — API key missing or invalid. | The server wants an API key. Enter it on that row. |
+| The key is not sent: this address is plain http to another device. (below the row) | The server has a key but its address is `http` on another device. Use `https`, or turn on **Allow unencrypted in the home network** in that row (with the LLM Endpoint Manager: in the settings of that endpoint there). Anyone on the network path can read the key. |
 | Not reachable — followed by the error text | Anything else; the text after the dash is what the connection reported. |
 
 Local servers almost always need a port, for example `http://localhost:1234/v1`.
