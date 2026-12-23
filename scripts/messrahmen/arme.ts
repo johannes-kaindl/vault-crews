@@ -1,6 +1,7 @@
 /** Messrahmen: die Arme einer Messung und die Schema-Hülle für den Arm `schema`.
  *
  *  Ein Arm ändert genau eine Größe gegenüber `basis` (Rolle mit Berufsbild, `max_tokens` großzügig, kein erzwungenes Schema):
+ *  - `gross`: `max_tokens` 16384 statt 4096 (am 26B verbraucht das Denken das Budget; Messkriterium: Anteil „abgeschnitten“);
  *  - `knapp`: `max_tokens` 1536 statt 4096 (der Wert, an dem die Beispiel-Crew Eingangsordner am 2026-11-16 in 3 von 10 Läufen abgeschnitten wurde);
  *  - `regeln`: die Rolle als reine Regelliste statt mit Berufsbild (zwei Fassungen je Crew im Fixture);
  *  - `schema`: `response_format: json_schema` auf dem Draht (Opt-in, nur JSON-Familien). Das Plugin kennt den Modus nicht (`AGENTS.md`, Gotcha „Kein
@@ -8,10 +9,10 @@
  *    (Felder und Typen), keine Wertemengen: Pfade, Tags und Ordner prüft weiter der Validator des Plugins. */
 import type { SseTransport } from '../../src/vendor/kit/chat-client';
 
-export const ARME = ['basis', 'knapp', 'regeln', 'schema'] as const;
+export const ARME = ['basis', 'gross', 'knapp', 'regeln', 'schema'] as const;
 export type Arm = (typeof ARME)[number];
 
-export const MAX_TOKENS = { grosszuegig: 4096, knapp: 1536 } as const;
+export const MAX_TOKENS = { gross: 16384, grosszuegig: 4096, knapp: 1536 } as const;
 
 /** Die Ausgabefamilien der vier Mess-Crews. */
 export type Familie = 'frontmatter.set' | 'note.file' | 'notes.create' | 'section.write';
@@ -21,7 +22,7 @@ export interface ArmEinstellung { rolle: 'berufsbild' | 'regeln'; maxTokens: num
 export function armEinstellung(arm: Arm): ArmEinstellung {
 	return {
 		rolle: arm === 'regeln' ? 'regeln' : 'berufsbild',
-		maxTokens: arm === 'knapp' ? MAX_TOKENS.knapp : MAX_TOKENS.grosszuegig,
+		maxTokens: arm === 'knapp' ? MAX_TOKENS.knapp : arm === 'gross' ? MAX_TOKENS.gross : MAX_TOKENS.grosszuegig,
 		schema: arm === 'schema',
 	};
 }

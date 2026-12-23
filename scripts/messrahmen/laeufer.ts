@@ -32,6 +32,8 @@ export const FAMILIE: Record<Crew, Familie> = {
 const CREW_ROOT = '_crews';
 /** Grenzen wie die Standardwerte des Plugins (`DEFAULT_SETTINGS`, `MAX_LLM_CALLS_CEILING`, `MAX_NOTE_BYTES` in `src/vendor/kit-app/vault-crews/obsidian/app.ts`). */
 const LIMITS = { maxWrites: 10, maxLlmCalls: 64, wallClockMs: 10 * 60_000, maxNoteBytes: 65_536, callTimeoutMs: 300_000, stallTimeoutMs: 60_000 };
+/** 16384 Token brauchen am 26B länger als die fünf Minuten je Aufruf; die Zeitgrenze soll nicht das Budget messen. */
+const LIMITS_GROSS = { ...LIMITS, wallClockMs: 45 * 60_000, callTimeoutMs: 20 * 60_000 };
 
 export interface LaufOptionen {
 	fixturesDir: string;
@@ -105,6 +107,7 @@ class SpeicherSnapshot implements SnapshotStore {
 /** Führt einen Lauf aus und legt Vault und `lauf.json` unter `laufDir(...)` ab. Ein Arm, der für die Familie nicht gilt, wirft. */
 export async function fuehreLaufAus(o: LaufOptionen): Promise<{ dir: string; meta: LaufMeta }> {
 	const familie = FAMILIE[o.crew];
+	const limits = o.arm === 'gross' ? LIMITS_GROSS : LIMITS;
 	if (!armGilt(o.arm, familie)) throw new Error(`Arm ${o.arm} gilt nicht für ${o.crew} (${familie})`);
 	const vault = baueVault(o.fixturesDir, o.crew, o.arm);
 	const callLog = createCallRecorder();
@@ -119,7 +122,7 @@ export async function fuehreLaufAus(o: LaufOptionen): Promise<{ dir: string; met
 		fetchJsonTransport,
 		(url, model, apiKey) => fetchModelContext(withAuth(apiKey), normalizeEndpoint(url), model.trim(), { timers: nodeClock }),
 		nodeClock,
-		{ callTimeoutMs: LIMITS.callTimeoutMs, stallTimeoutMs: LIMITS.stallTimeoutMs },
+		{ callTimeoutMs: limits.callTimeoutMs, stallTimeoutMs: limits.stallTimeoutMs },
 	);
 	const probe = createBackendProbe(withAuth(o.apiKey));
 	const abweichungen: Deviation[] = [];
@@ -136,7 +139,7 @@ export async function fuehreLaufAus(o: LaufOptionen): Promise<{ dir: string; met
 		reporter: { emit: () => { /* kein Panel */ } },
 		settings: {
 			crewRoot: CREW_ROOT, configDir: '.obsidian', endpoints: [endpoint], deniedEndpoints: [],
-			limits: LIMITS, undoHistoryDepth: 15, request: DEFAULT_REQUEST_SETTINGS,
+			limits, undoHistoryDepth: 15, request: DEFAULT_REQUEST_SETTINGS,
 		},
 		abort: new AbortController().signal,
 		callLog,

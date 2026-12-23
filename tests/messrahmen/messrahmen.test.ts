@@ -107,6 +107,10 @@ describe('Messrahmen: Arme', () => {
 		await expect(fuehreLaufAus({ fixturesDir: FIXTURES, crew: 'zusammenfassung', arm: 'schema', endpunkt: attrappe.url, modell: 'attrappe/richtig', ausDir: aus, nr: 99 })).rejects.toThrow(/gilt nicht/);
 	});
 
+	it('gross sendet max_tokens 16384', async () => {
+		expect((await lauf('anlegen', 'richtig', 'gross')).body.max_tokens).toBe(16384);
+	});
+
 	it('knapp sendet max_tokens 1536, regeln die Regelfassung der Rolle', async () => {
 		const k = await lauf('anlegen', 'richtig', 'knapp');
 		expect(k.body.max_tokens).toBe(1536);
