@@ -15,7 +15,7 @@ const fuelle = (text: string, inhalt: string): string => {
   const a = abschnitt(text);
   return `${a.davor}\n${inhalt}\n${a.danach}`;
 };
-const GUT = "Beans are planted and the carrots need water. The hose leaks and seeds have to be ordered.";
+const GUT = "- Beans are planted and the carrots need water.\n- The hose leaks and seeds have to be ordered.";
 
 describe("Listing-Fixture", () => {
   it("die Übersicht trägt die Marker, die der Code für die Crew sucht", () => {
@@ -39,15 +39,16 @@ describe("Listing-Fixture", () => {
 describe("pruefeDigest", () => {
   const vorher = lies(ZIEL);
 
-  it("nimmt zwei englische Sätze im Abschnitt an", () => {
+  it("nimmt zwei englische Listenpunkte im Abschnitt an", () => {
     expect(pruefeDigest(vorher, fuelle(vorher, GUT))).toBe(GUT);
   });
 
   it.each([
     ["ungefüllt", vorher],
-    ["deutsch", fuelle(vorher, "Die Bohnen sind gesetzt und die Karotten brauchen Wasser. Der Schlauch ist undicht.")],
-    ["ein Satz", fuelle(vorher, "The beans are planted and the hose is leaking.")],
-    ["Liste", fuelle(vorher, "- The beans are planted and in the bed.\n- The hose is leaking.")],
+    ["deutsch", fuelle(vorher, "- Die Bohnen sind gesetzt.\n- Der Schlauch ist undicht.")],
+    ["ein Punkt", fuelle(vorher, "- The beans are planted and the hose is leaking.")],
+    ["Fließtext", fuelle(vorher, "The beans are planted and in the bed. The hose is leaking.")],
+    ["mit Überschrift", fuelle(vorher, `## Summary\n${GUT}`)],
     ["außerhalb geändert", fuelle(vorher, GUT).replace("[[Tools]]", "[[Other]]")],
   ])("lehnt ab: %s", (_name, nachher) => {
     expect(() => pruefeDigest(vorher, nachher)).toThrow();

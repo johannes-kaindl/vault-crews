@@ -25,9 +25,13 @@ export function istEnglisch(text: string): boolean {
   return (text.match(/\b(the|is|are|and|to|be|a|need|needs|has|have|should|while|but)\b/gi)?.length ?? 0) >= 2;
 }
 
-export const saetze = (text: string): number => text.split(/[.!?]+(?=\s|$)/).filter((s) => s.trim() !== "").length;
+/** Text der Listenpunkte ohne Zeichen; `null`, sobald eine Zeile etwas anderes ist (Überschrift, Einleitung, Fließtext). */
+export function punkte(text: string): string[] | null {
+  const zeilen = text.split("\n").map((z) => z.trim()).filter((z) => z !== "");
+  return zeilen.every((z) => /^[-*] +\S/.test(z)) ? zeilen.map((z) => z.replace(/^[-*] +/, "")) : null;
+}
 
-/** Liefert den neuen Abschnitt; wirft, wenn der Lauf nicht genau diesen Abschnitt mit zwei kurzen englischen Sätzen gefüllt hat. */
+/** Liefert den neuen Abschnitt; wirft, wenn der Lauf nicht genau diesen Abschnitt mit zwei kurzen englischen Listenpunkten gefüllt hat. */
 export function pruefeDigest(vorher: string, nachher: string): string {
   const alt = abschnitt(vorher);
   const neu = abschnitt(nachher);
@@ -35,8 +39,9 @@ export function pruefeDigest(vorher: string, nachher: string): string {
   const t = neu.inhalt;
   if (t === "" || t === alt.inhalt) throw new Error("der Abschnitt ist nicht gefüllt");
   if (!istEnglisch(t)) throw new Error(`die Antwort ist nicht englisch: ${t}`);
-  if (/^\s*(#|[-*] )/m.test(t)) throw new Error(`die Antwort ist kein Fließtext: ${t}`);
-  if (saetze(t) !== 2) throw new Error(`${saetze(t)} statt 2 Sätze: ${t}`);
+  const liste = punkte(t);
+  if (liste === null) throw new Error(`die Antwort ist keine reine Liste (Überschrift oder Fließtext): ${t}`);
+  if (liste.length !== 2) throw new Error(`${liste.length} statt 2 Punkte: ${t}`);
   if (t.length > HOECHSTLAENGE) throw new Error(`${t.length} Zeichen, höchstens ${HOECHSTLAENGE}: ${t}`);
   return t;
 }

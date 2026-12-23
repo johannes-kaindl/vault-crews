@@ -16,7 +16,7 @@ tasks:
   - id: summarise
     kind: llm
     instruction: >
-      Answer in English, two short sentences.
+      Two bullets in English, no heading.
     agent: digest-writer
     inputs: [collect]
     output: {family: section.write, max_chars: 300}

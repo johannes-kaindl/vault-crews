@@ -31,7 +31,7 @@ import type { Schritt } from "../../../tools/obsidian-cdp/sequenz.js";
 import { aufnehmen, ergebnisSchreiben } from "../../../tools/obsidian-cdp/sequenz-aufnahme.js";
 import { capture, type Rect } from "../../../tools/obsidian-cdp/shot.js";
 import { buildHerkunft, stagingVaultDir } from "../../../tools/obsidian-cdp/vault.js";
-import { PLATZHALTER, pruefeDigest, TEAM_ID, ZIEL } from "./listing-pruefung.js";
+import { abschnitt, PLATZHALTER, pruefeDigest, punkte, TEAM_ID, ZIEL } from "./listing-pruefung.js";
 
 const PLUGIN_ID = "vault-crews";
 const REPO_NAME = "vault-crews";
@@ -217,7 +217,8 @@ async function laufEnde(cdp: Cdp): Promise<void> {
 /** Der Abschnitt auf der Platte ist gefüllt und englisch, und die Leseansicht zeigt ihn. */
 async function ergebnisPruefen(cdp: Cdp, vorher: string): Promise<string> {
   const digest = pruefeDigest(vorher, zielAufPlatte());
-  const wort = digest.split(/\s+/).slice(0, 3).join(" ");
+  // Die Leseansicht zeigt die Punkte ohne Zeichen: gesucht wird der Anfang des ersten Punkts.
+  const wort = (punkte(digest)?.[0] ?? "").split(/\s+/).slice(0, 3).join(" ");
   erwarte(await pollUntil<boolean>(cdp, `return (${ABSCHNITT_JS})?.text.includes(${JSON.stringify(wort)}) ?? false;`, 8_000, 200), "die Leseansicht zeigt den neuen Abschnitt nicht");
   return digest;
 }
@@ -269,7 +270,7 @@ const MOTIVE: Motiv<Cdp>[] = [
       const box = await szene(cdp, BILD, CREW_NOTIZ, "source");
       const stelle = await lage(cdp, "write_scope bis Auftrag", `(() => {
         const z = [...document.querySelectorAll(".workspace-split.mod-root .cm-line")];
-        const a = z.find((e) => e.textContent.startsWith("write_scope")), b = z.find((e) => e.textContent.includes("two short sentences"));
+        const a = z.find((e) => e.textContent.startsWith("write_scope")), b = z.find((e) => e.textContent.includes("Two bullets in English"));
         if (!a || !b) return null;
         const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
         return { x: p.x, y: p.y, width: p.width, height: q.bottom - p.y };
@@ -280,7 +281,7 @@ const MOTIVE: Motiv<Cdp>[] = [
     },
   },
   {
-    name: "ergebnis", mobil: false, hauptstelle: ".workspace-split.mod-root .markdown-preview-view p",
+    name: "ergebnis", mobil: false, hauptstelle: ".workspace-split.mod-root .markdown-preview-view li",
     async run(cdp) {
       const box = await szene(cdp, BILD, ZIEL, "preview");
       const vorher = zielAufPlatte();
@@ -314,6 +315,7 @@ async function sequenz(cdp: Cdp, herkunft: Herkunft): Promise<string> {
   await merke("Abschnitt", ABSCHNITT_JS);
   let gestartet = 0;
   let fertig = 0;
+  let laufbildSicher = false;
   let digest = "";
   let kartePx = 0;
   const schritte: Schritt[] = [
@@ -324,18 +326,21 @@ async function sequenz(cdp: Cdp, herkunft: Herkunft): Promise<string> {
         await klickMit("Run", RUN);
         await zeigerWeg(cdp);
         erwarte(await pollUntil<boolean>(cdp, `return !!${sichtbar(".vault-crews-task-row")};`, 10_000, 30), "kein Bild vom laufenden Lauf (Panel zeigt keine Schritte)");
-        await merke("Panel", sichtbar(".vault-crews-panel .vault-crews-content"));
       },
     },
     {
       key: "Ok", kind: "key", target: "Abschnitt", halt: 1,
       aktion: async () => {
+        // Läuft die Crew hier noch, ist das vorige Bild sicher während des Laufs entstanden.
+        laufbildSicher = await cdp.evaluate<boolean>(`return ${beschaeftigt};`);
         await laufEnde(cdp);
-        fertig = Date.now();
+        fertig = await cdp.evaluate<number>(`return Object.values(${P}.lastRuns)[0].when;`);
         digest = await ergebnisPruefen(cdp, vorher);
         await sleep(400);
         await merke("Abschnitt-gefuellt", ABSCHNITT_JS);
         await merke("Karte", KARTE);
+        const a = await lage(cdp, "Abschnitt", ABSCHNITT_JS);
+        erwarte(a.y + a.height <= box.y + box.height, `der gefüllte Abschnitt ragt ${Math.ceil(a.y + a.height - box.y - box.height)} px unter den Ausschnitt`);
         kartePx = await schriftAn(cdp, ".vault-crews-summary-files");
       },
     },
@@ -369,35 +374,40 @@ async function sequenz(cdp: Cdp, herkunft: Herkunft): Promise<string> {
   const ergebnis = await aufnehmen(cdp, SEQUENZ.name, schritte, { outDir: join(OUT_DIR, SEQUENZ.name), modus: "schritt", clip: box, scale: DICHTE / dpr, anschlag: 0.1, vorhalt: 0.8, herkunft: herk });
   herk.wartezeit_ms = fertig - gestartet;
   herk.antwort = digest;
+  herk.laufbild_waehrend_lauf = laufbildSicher;
   protokoll[SEQUENZ.name] = { modell: MODELL, antwort: digest, wartezeit_ms: herk.wartezeit_ms };
   // Die kleinste Schrift, die man im Clip lesen muss: die Ergebniskarte im Panel.
   const schrift = await sequenzSchrift(cdp, async () => kartePx, ergebnis.pixel_je_css);
   erwarte(Math.abs(schrift.dichte - DICHTE) < 0.05, `Sequenz: Dichte ${schrift.dichte} statt ${DICHTE}`);
   const imClip = schrift.schrift_px * Math.min(CLIP_KASTEN.breite / box.width, CLIP_KASTEN.hoehe / box.height);
   erwarte(imClip >= CLIP_KASTEN.schrift - 0.05, `Panel-Schrift im Clip ${imClip.toFixed(1)} px, mindestens ${CLIP_KASTEN.schrift}`);
-  console.log(`      · Wartezeit Run bis Ok ${String(herk.wartezeit_ms)} ms, Schrift im Clip ${imClip.toFixed(1)} px, Antwort: ${digest}`);
+  console.log(`      · Wartezeit Run bis Ok ${String(herk.wartezeit_ms)} ms, Schrift im Clip ${imClip.toFixed(1)} px, Laufbild ${laufbildSicher ? "während des Laufs" : "nicht sicher während des Laufs (ansehen)"}, Antwort: ${digest}`);
   for (const s of stellen) console.log(`      · Stelle ${s.key} ${JSON.stringify(s.stelle)}`);
   return ergebnisSchreiben(join(OUT_DIR, SEQUENZ.name), { ...ergebnis, ...schrift });
 }
 
 // --- Messlauf --------------------------------------------------------------------
 
-/** Maße im Clipfenster mit stehender Ergebniskarte: passt sie samt Knöpfen, und welche Zeile schneidet eine Kante? */
+/** Maße im Clipfenster nach dem Lauf: passt die Ergebniskarte samt Knöpfen, und welche Zeile in Panel oder Notiz schneidet eine Kante? */
 const masse = (cdp: Cdp, box: Rect): Promise<Record<string, unknown>> => cdp.evaluate(`
   const unten = ${box.y + box.height}, oben = ${box.y};
   const panel = ${sichtbar(".vault-crews-panel")};
   const karte = ${KARTE};
   const undo = ${UNDO};
   const geschnitten = [];
-  const gang = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
-  for (let n = gang.nextNode(); n; n = gang.nextNode()) {
-    if (!n.textContent.trim()) continue;
-    const b = document.createRange(); b.selectNodeContents(n);
-    for (const z of b.getClientRects()) if (z.height > 0 && ((z.top < unten - 1 && z.bottom > unten + 1) || (z.top < oben - 1 && z.bottom > oben + 1))) { geschnitten.push(n.textContent.trim()); break; }
+  for (const wurzel of [panel, ${sichtbar(".workspace-split.mod-root .markdown-preview-view")}]) {
+    const gang = document.createTreeWalker(wurzel, NodeFilter.SHOW_TEXT);
+    for (let n = gang.nextNode(); n; n = gang.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const b = document.createRange(); b.selectNodeContents(n);
+      for (const z of b.getClientRects()) if (z.height > 0 && ((z.top < unten - 1 && z.bottom > unten + 1) || (z.top < oben - 1 && z.bottom > oben + 1))) { geschnitten.push(n.textContent.trim()); break; }
+    }
   }
+  const abschnitt = ${ABSCHNITT_JS};
   return {
     karte_hoehe_noetig: Math.ceil(karte.getBoundingClientRect().bottom - oben),
     undo_unterkante: Math.ceil(undo.getBoundingClientRect().bottom - oben),
+    abschnitt_unterkante: abschnitt ? Math.ceil(abschnitt.y + abschnitt.height - oben) : null,
     fenster_hoehe: ${box.height},
     panel_oberkante: Math.round(panel.getBoundingClientRect().top - oben),
     geschnittene_zeilen: geschnitten,
@@ -431,12 +441,13 @@ async function messung(cdp: Cdp): Promise<void> {
       m.run_bis_ok_ms = Date.now() - t0;
       m.erster_text_ms = ersterText;
       m.gedankenblock = await cdp.evaluate<boolean>(`return !!document.querySelector(".okit-stream-reasoning");`);
-      m.antwort = await ergebnisPruefen(cdp, vorher);
-      await sleep(500);
+      await sleep(800);
+      m.antwort = abschnitt(zielAufPlatte()).inhalt;
       if (n === 1) {
         m.masse = await masse(cdp, box);
         writeFileSync(join(ablage(), "messung-karte.png"), await capture(cdp, box, 2));
       }
+      await ergebnisPruefen(cdp, vorher);
       await klick(cdp, "Undo", UNDO);
       erwarte(await pollUntil<boolean>(cdp, `return !!${RESTORE};`, 10_000, 100), "Undo öffnet keinen Dialog");
       await sleep(500);

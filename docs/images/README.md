@@ -88,7 +88,7 @@ JSON daneben. Zustand: Standard-Theme dunkel, Notiz links, Panel rechts, keine R
 Nur Desktop.
 
 Die Antworten sind echt (`qwen/qwen4-35b-a3b` in LM Studio, `thinking: off`, Durchreicher nur für CORS). Ein Lauf, dessen
-Antwort nicht zwei kurze englische Sätze sind, der Text außerhalb des Abschnitts ändert oder nach dem Undo die Datei nicht
+Antwort nicht genau zwei kurze englische Listenpunkte ohne Überschrift sind, der Text außerhalb des Abschnitts ändert oder nach dem Undo die Datei nicht
 bytegleich zurücklässt, endet rot und schreibt kein Bild.
 
 | Aufnahme | muss zeigen |
@@ -97,7 +97,11 @@ bytegleich zurücklässt, endet rot und schreibt kein Bild.
 | `digest-undo` (Sequenz, 830 × 340) | Ruhe mit leerem Abschnitt und *Run*; laufender Lauf; gefüllter Abschnitt und Ergebniskarte; Undo-Dialog; wieder der alte Abschnitt |
 | `vorher` (600 × 740) | die Übersicht mit „No digest yet.“, Panel mit *Run* |
 | `bedienung` (600 × 740) | die Crew-Notiz im Quelltext (`write_scope`, Schritte, Auftrag), Panel mit *Run* |
-| `ergebnis` (600 × 740) | die Übersicht mit zwei Sätzen im Abschnitt, Panel mit Ergebniskarte |
+| `ergebnis` (600 × 740) | die Übersicht mit zwei Punkten im Abschnitt, Panel mit Ergebniskarte |
+
+Wartezeit: Ein Lauf dauert bei vorgeladenem Modell rund eine Sekunde (Messlauf 2026-12-23: 0,7 bis 1,1 s). Der Clip kürzt
+sie deshalb nicht; zeigt er sie länger als gemessen (`herkunft.wartezeit_ms` in `sequenz.json`), nennt die
+README-Unterschrift des Clips den gemessenen Wert, das Modell und dass es vorgeladen war.
 
 Beispieldaten: `docs/images/fixture/listing/notes/` (Übersicht mit den Markern `<!-- crew:reading-digest -->`, zwei kurze
 Gartennotizen, eine Crew, ein Agent). `tests/listing-pruefung.test.ts` prüft Marker, Crew-Datei und die Prüfregeln ohne
