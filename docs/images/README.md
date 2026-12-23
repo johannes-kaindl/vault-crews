@@ -79,3 +79,34 @@ dass ein Feature wirklich durchläuft. Drei Befunde aus diesem Lauf:
    scheitert dann im Preflight mit „The team or agent file has an error — check its
    fields"; der konkrete Fehler steht erst im Lauf-Protokoll. Das ist absichtlich so
    (die Zeile soll startbar bleiben), kostet aber beim Schreiben einer Crew einen Umweg.
+
+## Store listing
+
+Die Aufnahmen für die Store-Bilder und den README-Clip (gebaut in clipwerk, `plugins/vault-crews/`) macht
+`scripts/listing.ts` (`npm run listing`), nicht `shots.ts`. Sie landen in `out/listing/` (nicht im Git), je Bild mit einer
+JSON daneben. Zustand: Standard-Theme dunkel, Notiz links, Panel rechts, keine Ribbon, keine Titelzeilen, keine Hinweise.
+Nur Desktop.
+
+Die Antworten sind echt (`qwen/qwen4-35b-a3b` in LM Studio, `thinking: off`, Durchreicher nur für CORS). Ein Lauf, dessen
+Antwort nicht zwei kurze englische Sätze sind, der Text außerhalb des Abschnitts ändert oder nach dem Undo die Datei nicht
+bytegleich zurücklässt, endet rot und schreibt kein Bild.
+
+| Aufnahme | muss zeigen |
+|---|---|
+| `messung` (kein Bild) | drei Läufe samt Undo: Zeiten, Antworten, nötige Höhe der Ergebniskarte im Clipfenster, Dialog |
+| `digest-undo` (Sequenz, 830 × 340) | Ruhe mit leerem Abschnitt und *Run*; laufender Lauf; gefüllter Abschnitt und Ergebniskarte; Undo-Dialog; wieder der alte Abschnitt |
+| `vorher` (600 × 740) | die Übersicht mit „No digest yet.“, Panel mit *Run* |
+| `bedienung` (600 × 740) | die Crew-Notiz im Quelltext (`write_scope`, Schritte, Auftrag), Panel mit *Run* |
+| `ergebnis` (600 × 740) | die Übersicht mit zwei Sätzen im Abschnitt, Panel mit Ergebniskarte |
+
+Beispieldaten: `docs/images/fixture/listing/notes/` (Übersicht mit den Markern `<!-- crew:reading-digest -->`, zwei kurze
+Gartennotizen, eine Crew, ein Agent). `tests/listing-pruefung.test.ts` prüft Marker, Crew-Datei und die Prüfregeln ohne
+Obsidian. Nach dem Lauf steht der Vault wieder wie nach `shots -- --setup`.
+
+```bash
+npm run build && npm run shots -- --setup
+# Zweitinstanz, eigener Port, Lock; Arbeitsbaum committet
+npm run listing -- --port <port> --only messung
+npm run listing -- --port <port> --only digest-undo
+npm run listing -- --port <port> --only vorher,bedienung,ergebnis
+```

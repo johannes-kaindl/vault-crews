@@ -15,3 +15,7 @@ node_modules/
 tools/panel-harness/harness.js
 .gui-smoke.mjs
 .shots.mjs
+
+# Store-Aufnahmen (npm run listing)
+out/
+.listing.mjs
