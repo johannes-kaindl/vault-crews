@@ -8,7 +8,9 @@ Local models are treated as weak, unreliable executors. The orchestrator decides
 
 > 🇬🇧 English · [🇩🇪 Deutsch](https://github.com/johannes-kaindl/vault-crews/blob/main/README.de.md)
 
-<p align="center"><img src="https://raw.githubusercontent.com/johannes-kaindl/vault-crews/main/docs/images/hero.png" width="600" alt="The run panel during a run: the collect task done, the summarise task running, and the model's reasoning streaming into the open Thinking section"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/johannes-kaindl/vault-crews/main/docs/images/hero-clip.webp" width="800" alt="The Reading digest crew beside an overview note: a click on Run starts it, the empty Digest section fills with two bullet points, a click on Undo opens the restore dialog, and Restore 1 file brings the previous text back"></p>
+
+The clip shortens the wait: this run took 5.3 s with a local model (`qwen/qwen4-35b-a3b` in LM Studio, already loaded).
 
 ## Features
 

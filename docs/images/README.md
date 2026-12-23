@@ -12,7 +12,7 @@ Maintainers. Prüfung: `npm run shots:check`.
 
 | Datei | Klasse | referenziert von | muss zeigen |
 |---|---|---|---|
-| `hero.png` | hero | README.md, README.de.md | Das Run-Panel **während** eines Laufs: der Live-Text des Modells wächst mit, der aufklappbare „Thinking"-Bereich steht offen, die Statuszeile nennt den laufenden Task. Das ist der Unterschied zu einem Fortschrittsbalken — man sieht, **was** das Modell gerade schreibt. Aufgenommen wird das ganze Fenster in einer Höhe von 640 px (`HERO_HOEHE` in `scripts/shots.ts`): in einem 900 px hohen Fenster besteht unter dem Inhalt ein Drittel der Bildhöhe aus leerer Fläche (readme_lint `image-whitespace`, 41 % identische Zeilen gegen höchstens 25 %), in 640 px rückt die Statuszeile mit dem Abbrechen-Knopf nach oben und nichts wird abgeschnitten. |
+| `hero-clip.webp` | hero-video | README.md, README.de.md | Der README-Clip aus clipwerk (`plugins/vault-crews`, gebaut mit `bin/plugin-stueck vault-crews`) aus der Aufnahme `digest-undo` (§ Store listing; Aufnahme-Commit `8cdbbeb`, Vault Crews 0.38.0, Obsidian 1.15.1, `qwen/qwen4-35b-a3b` in LM Studio): **Run**, laufender Lauf, der gefüllte Abschnitt, **Undo**, **Restore 1 file**, wieder der alte Text. Jede Handlung wird neben ihrer Stelle angesagt, bevor sie geschieht. Die gekürzte Wartezeit nennt die Unterschrift unter dem Bild. 12 s, 1280 px breit, animiertes WebP. Nicht von `npm run shots` aufgenommen. |
 | `settings-endpoints.png` | feature | README.md, README.de.md | Die Endpunkt-Liste in den Einstellungen: eine Zeile mit URL, API-Schlüssel und Modell-Auswahl, die Rolle daneben („aktiv"), darunter die Kontextlänge des Modells („Context: …"), darunter die Fähigkeiten des gewählten Modells. Belegt die Aussage der README, dass lokale und gehostete Anbieter in **einer** Fallback-Liste stehen dürfen. |
 | `crew-file.png` | feature | README.md, README.de.md | Eine Crew als das, was sie ist: eine Notiz. Frontmatter mit `crew-kind: team`, `write_scope` und den Tasks, darunter die erklärende Prosa. Zeigt, dass eine Crew editierbar ist, ohne das Plugin zu verlassen. |
 | `run-log.png` | feature | README.md, README.de.md | Das Protokoll eines Laufs (`run.md`) im Lesemodus: Status je Task, Dauer, Modell, und die Liste der geschriebenen Dateien. Belegt die Nachvollziehbarkeit, die die README zusagt. |
@@ -20,7 +20,7 @@ Maintainers. Prüfung: `npm run shots:check`.
 
 ## Was der Lauf voraussetzt
 
-- **Kein Modell nötig:** `hero.png`, `run-log.png` und `history-undo.png` entstehen aus einem **echten Lauf des Plugins** (Orchestrator, Aufgabenkette, Streaming-Antwortbereich, Protokoll, Verlauf) gegen den zentralen LLM-Stub (`tools/obsidian-cdp/llm-stub.ts`), den `scripts/shots.ts` selbst startet und beendet: die Oberfläche ist echt, nur die Worte des Modells sind festgelegt (ein Gedankengang und ein Digest, mit festem Takt). Es braucht weder LM Studio noch CORS. `--modell <id>` nennt nur den Modellnamen, den der Stub meldet und den die Zeile im Bild zeigt (Standard `qwen/qwen3.6-35b-a3b`).
+- **Kein Modell nötig:** `run-log.png` und `history-undo.png` entstehen aus einem **echten Lauf des Plugins** (Orchestrator, Aufgabenkette, Streaming-Antwortbereich, Protokoll, Verlauf) gegen den zentralen LLM-Stub (`tools/obsidian-cdp/llm-stub.ts`), den `scripts/shots.ts` selbst startet und beendet: die Oberfläche ist echt, nur die Worte des Modells sind festgelegt (ein Gedankengang und ein Digest, mit festem Takt). Es braucht weder LM Studio noch CORS. `--modell <id>` nennt nur den Modellnamen, den der Stub meldet und den die Zeile im Bild zeigt (Standard `qwen/qwen3.6-35b-a3b`).
 - Aufnahmesprache ist **Englisch** (App-weit, `localStorage["language"]`), Beispieldaten
   sind generisch — keine echten Personen, Firmen oder Nummern.
 
@@ -56,7 +56,7 @@ npm run build && npm run shots -- --setup         # Vault aus dem Fixture bauen
 
 #   Zweitinstanz starten (Rezept s. o.), Aufnahme-Vault einmalig als vertrauenswürdig markieren
 npm run shots -- --port <port>
-npm run shots -- --port <port> --only hero.png    # ein Bild nachziehen
+npm run shots -- --port <port> --only run-log.png # ein Bild nachziehen
 npm run shots -- --list                           # Vertrag anzeigen
 ```
 
@@ -99,9 +99,9 @@ bytegleich zurücklässt, endet rot und schreibt kein Bild.
 | `bedienung` (600 × 740) | die Crew-Notiz im Quelltext (`write_scope`, Schritte, Auftrag), Panel mit *Run* |
 | `ergebnis` (600 × 740) | die Übersicht mit zwei Punkten im Abschnitt, Panel mit Ergebniskarte |
 
-Wartezeit: Ein Lauf dauert bei vorgeladenem Modell rund eine Sekunde (Messlauf 2026-12-23: 0,7 bis 1,1 s). Der Clip kürzt
-sie deshalb nicht; zeigt er sie länger als gemessen (`herkunft.wartezeit_ms` in `sequenz.json`), nennt die
-README-Unterschrift des Clips den gemessenen Wert, das Modell und dass es vorgeladen war.
+Wartezeit: Bei vorgeladenem Modell maßen drei Messläufe 0,7 bis 1,3 s, die Aufnahme zum Clip 5,3 s (`herkunft.wartezeit_ms` in
+`sequenz.json`, 2026-12-23). Der Clip kürzt sie; die README-Unterschrift nennt den Wert der Aufnahme, das Modell und dass es
+vorgeladen war.
 
 Beispieldaten: `docs/images/fixture/listing/notes/` (Übersicht mit den Markern `<!-- crew:reading-digest -->`, zwei kurze
 Gartennotizen, eine Crew, ein Agent). `tests/listing-pruefung.test.ts` prüft Marker, Crew-Datei und die Prüfregeln ohne

@@ -25,14 +25,14 @@
  * #   ... Aufnahme-Vault einmalig als vertrauenswürdig markieren (oder bereiteInstanzVor)
  *
  * npm run shots -- --port <port>
- * npm run shots -- --port <port> --only hero.png
+ * npm run shots -- --port <port> --only run-log.png
  * npm run shots -- --list
  * python3 ~/.claude/hooks/obsidian-cdp-lock.py release
  * ```
  *
  * ## Was hier anders ist als in einem Rendering-Plugin
  *
- * Drei der fünf Bilder (`hero.png`, `history-undo.png`, `run-log.png`) zeigen einen **echten Lauf des Plugins**
+ * Zwei der vier Bilder (`history-undo.png`, `run-log.png`) zeigen einen **echten Lauf des Plugins**
  * gegen den zentralen LLM-Stub (`tools/obsidian-cdp/llm-stub.ts`), nicht gegen ein geladenes Modell: derselbe Strom bei
  * jeder Aufnahme, kein JIT-Laden, keine Abhängigkeit von LM Studio. Plugin, Orchestrator und Panel laufen echt; nur die
  * Antwort des Servers ist festgelegt. Ein nachgestellter Panel-Zustand würde den eigenen Eingriff dokumentieren statt das
@@ -80,17 +80,12 @@ const THUMB_WIDTH = 380;
 const PADDING = 10;
 const FENSTER_BREITE = 1440;
 const FENSTER_HOEHE = 900;
-/** `hero.png` zeigt das ganze Fenster. Unter dem Inhalt (Notiz, Panel-Kopf) bliebe im 900 px hohen Fenster eine leere Fläche, über die ein Drittel der
- *  Bildhöhe aus identischen Zeilen besteht (readme_lint `image-whitespace`, 41 % statt der erlaubten 25 %). Ein niedrigeres Fenster lässt die Statuszeile mit
- *  dem Abbrechen-Knopf rücken und kürzt die Leere, ohne etwas abzuschneiden. */
-const HERO_HOEHE = 640;
-/** Muss im Endpunkt antworten und denken können — sonst bleibt der „Thinking"-Bereich
- *  leer und `hero.png` zeigt nicht das, was der Vertrag zusagt. */
+/** Muss im Endpunkt antworten und denken können. */
 const MODELL_STANDARD = "qwen/qwen3.6-35b-a3b";
 /** Die Lauf-Bilder laufen gegen den zentralen LLM-Stub (`tools/obsidian-cdp/llm-stub.ts`), nicht gegen ein geladenes
  *  Modell: derselbe Strom bei jeder Aufnahme, kein JIT-Laden, keine Abhängigkeit von LM Studio. Inhalt: ein Denkblock, der
  *  zu den vier Fixture-Notizen passt, und ein Digest, den der Orchestrator als gültige `section.write`-Antwort annimmt
- *  (reiner Text, höchstens 700 Zeichen, drei Sätze). Takt und Länge sind so gewählt, dass das Bild MITTEN im Strom entsteht. */
+ *  (reiner Text, höchstens 700 Zeichen, drei Sätze). */
 const DENKEN = [
   "The four notes are about one thing: the move off the old scheduler.",
   "Migration plan says twelve jobs run on the new one since Monday, nothing failed, but the retry config was copied over verbatim.",
@@ -137,9 +132,7 @@ _No digest yet. Run the crew from the panel._
 
 interface Shot {
   name: string;
-  klasse: "hero" | "feature" | "detail";
-  /** Fensterhöhe für dieses Bild; ohne Angabe `FENSTER_HOEHE`. */
-  hoehe?: number;
+  klasse: "feature" | "detail";
   /** Stellt den Zustand her und liefert den Ausschnitt (null = nicht aufnehmbar). */
   run(cdp: Cdp): Promise<Rect | null>;
 }
@@ -218,26 +211,6 @@ async function panelBox(cdp: Cdp): Promise<Rect | null> {
   return { ...rahmen, height: Math.round(hoehe) };
 }
 
-/** Wartet, bis der Lauf Text produziert — und gibt zurück, ob welcher kam.
- *  Auf ARBEIT warten, nicht auf eine Sekundenzahl: ein Bild „mitten im Strom" ist sonst
- *  entweder leer (Modell lädt noch per JIT) oder schon fertig. */
-async function stromLaeuft(cdp: Cdp, mindestZeichen: number): Promise<boolean> {
-  const da = await pollUntil<boolean>(cdp, `
-    // Den Think-Bereich SOFORT aufklappen, nicht erst vor der Aufnahme: er ist ein
-    // <details>, und zugeklappt hat sein Inhalt die Breite 0. Ein Sichtbarkeitsfilter
-    // (der anderswo richtig ist) zaehlt ihn dann als nicht vorhanden — der Poll wartete
-    // auf Text, der die ganze Zeit da war.
-    const d = document.querySelector(".okit-stream-reasoning");
-    if (d) d.open = true;
-    // Die Klassen des Kit-Stream-Bereichs (buildStreamArea); die frueheren
-    // .vault-crews-live-* und details.vault-crews-think gibt es seit 6173b64 nicht mehr.
-    const teile = [...document.querySelectorAll(".okit-stream-tail, .okit-stream-reasoning pre")];
-    const laenge = teile.reduce((n, e) => n + e.textContent.trim().length, 0);
-    return laenge > ${mindestZeichen};
-  `, 180_000, 400);
-  return Boolean(da);
-}
-
 /** Den ersten Lauf der Fixture-Crew starten. Gibt false zurück, wenn kein Endpunkt
  *  antwortet — dann fehlen die Lauf-Bilder, und das ist eine Aussage, kein Fehler. */
 async function laufStarten(cdp: Cdp): Promise<boolean> {
@@ -264,65 +237,33 @@ async function laufStarten(cdp: Cdp): Promise<boolean> {
   return Boolean(gestartet);
 }
 
+/** Ein frischer, abgeschlossener Lauf: alte Läufe weg, Zielnotiz auf den Fixture-Stand, Crew starten, Ende abwarten. */
+async function frischerLauf(cdp: Cdp): Promise<boolean> {
+  await setPluginSetting(cdp, PLUGIN_ID, "endpoints", endpunkt());
+  // Reste früherer Läufe samt Wiederherstellungs-Dialog gehören nicht ins Bild; die Zielnotiz trägt sonst den alten Digest.
+  await cdp.evaluate(`
+    for (const m of document.querySelectorAll(".modal-container")) m.remove();
+    const f = app.vault.getAbstractFileByPath("Notes/Weekly overview.md");
+    if (f) await app.vault.modify(f, ${JSON.stringify(ZIELNOTIZ)});
+    const runs = app.vault.getAbstractFileByPath("_crews/runs");
+    if (runs && runs.children) for (const kind of [...runs.children]) await app.fileManager.trashFile(kind);
+    await new Promise((r) => setTimeout(r, 400));
+    return true;
+  `);
+  if (!(await panelOeffnen(cdp, true))) return false;
+  if (!(await laufStarten(cdp))) return false;
+  if (!(await laufEnde(cdp))) {
+    console.log("      · der Lauf endete nicht in 90 s");
+    return false;
+  }
+  // Die Toasts des Laufs gehören nicht ins Bild.
+  await clearNotices(cdp);
+  return true;
+}
+
 // --- Rezept ------------------------------------------------------------------
 
 const SHOTS: Shot[] = [
-  {
-    name: "hero.png",
-    klasse: "hero",
-    hoehe: HERO_HOEHE,
-    async run(cdp) {
-      await setPluginSetting(cdp, PLUGIN_ID, "endpoints", endpunkt());
-      // Nach dem Setzen den Weg gehen, den auch der Nutzer geht: die Einstellung allein
-      // stellt den Zustand nicht her, das Plugin baut seinen Client beim Lauf neu.
-      // Reste frueherer, abgebrochener Laeufe abraeumen: sonst begruesst das Bild den
-      // Leser mit dem Wiederherstellungs-Dialog („Obsidian closed unexpectedly…"). Der
-      // ist korrektes Verhalten — aber er zeigt den Zustand der Aufnahme-Maschine, nicht
-      // das Produkt.
-      await cdp.evaluate(`
-        for (const m of document.querySelectorAll(".modal-container")) m.remove();
-        const runs = app.vault.getAbstractFileByPath("_crews/runs");
-        if (runs && runs.children) {
-          for (const kind of [...runs.children]) await app.fileManager.trashFile(kind);
-        }
-        await new Promise((r) => setTimeout(r, 400));
-        return true;
-      `);
-      // Die Zielnotiz auf den Fixture-Stand zuruecksetzen. Frueher Laeufe haben ihren
-      // Digest hineingeschrieben — und ein Modell antwortet nicht immer in der Sprache,
-      // in der das Bild entstehen soll. Jeder Shot stellt seine Voraussetzungen selbst her.
-      await cdp.evaluate(`
-        const f = app.vault.getAbstractFileByPath("Notes/Weekly overview.md");
-        if (f) await app.vault.modify(f, ${JSON.stringify(ZIELNOTIZ)});
-        await new Promise((r) => setTimeout(r, 300));
-        return true;
-      `);
-      // Eine echte Notiz im Hauptbereich: ein leerer „New tab" daneben laesst das Bild
-      // aussehen wie ein Screenshot ohne Kontext.
-      await setAppConfig(cdp, "livePreview", true);
-      await setAppConfig(cdp, "propertiesInDocument", "hidden");
-      await openExisting(cdp, "Notes/Weekly overview.md", "preview");
-      await closeExtraLeaves(cdp);
-      if (!(await panelOeffnen(cdp, true))) return null;
-      if (!(await laufStarten(cdp))) return null;
-      // Genug Text, dass der Strom als Strom erkennbar ist — und der Thinking-Bereich
-      // schon etwas enthält.
-      if (!(await stromLaeuft(cdp, 180))) {
-        console.log("      · kein Live-Text im Panel (Modell geladen? denkt es?)");
-        return null;
-      }
-      await cdp.evaluate(`
-        const d = document.querySelector(".okit-stream-reasoning");
-        if (d) d.open = true;
-        return true;
-      `);
-      // Das GANZE Fenster, nicht nur das Panel: ein Hero muss nach dem Bild-Standard
-      // breiter als hoch sein (H/B <= 1.0), und ein Sidebar-Panel ist per Natur
-      // hochformatig — als Panel-Ausschnitt kam 1.54 heraus. Das ganze Fenster ist
-      // ausserdem die bessere Aussage: links die Notizen, rechts der laufende Lauf.
-      return boxOf(cdp, ".workspace", 0);
-    },
-  },
   {
     name: "settings-endpoints.png",
     klasse: "feature",
@@ -408,6 +349,7 @@ const SHOTS: Shot[] = [
     name: "run-log.png",
     klasse: "feature",
     async run(cdp) {
+      if (!(await frischerLauf(cdp))) return null;
       const log = await cdp.evaluate<string | null>(`
         const dateien = app.vault.getMarkdownFiles()
           .filter((f) => f.path.includes("/runs/") && f.name === "run.md")
@@ -415,7 +357,7 @@ const SHOTS: Shot[] = [
         return dateien.length ? dateien[0].path : null;
       `);
       if (!log) {
-        console.log("      · kein run.md im Vault — erst hero.png aufnehmen (echter Lauf)");
+        console.log("      · kein run.md im Vault — der Lauf hat kein Protokoll geschrieben");
         return null;
       }
       // Reste abgebrochener Laeufe wegraeumen, sonst steht der Wiederherstellungs-Dialog
@@ -433,8 +375,7 @@ const SHOTS: Shot[] = [
       if (!(await openExisting(cdp, log, "source"))) return null;
       await closeExtraLeaves(cdp);
       // Die Aussage ist das ABGESCHLOSSENE Protokoll (status, writes, llm_calls, duration_s): `status:` steht schon im Frontmatter
-      // eines laufenden Laufs (`status: running`, `llm_calls: 0`), `ended:` erst nach dem Ende. Gemessen 2026-10-14: im vollen
-      // Lauf nimmt `hero.png` einen Lauf auf, der beim Bild `run-log.png` noch läuft, und die Bedingung `status:` wurde sofort wahr.
+      // eines laufenden Laufs (`status: running`, `llm_calls: 0`), `ended:` erst nach dem Ende (gemessen 2026-10-14).
       // Ein Timeout bricht ab (requireUntil) statt ein unfertiges Bild zu nehmen.
       await requireUntil(cdp, `(() => {
         const el = [...document.querySelectorAll(".markdown-source-view")]
@@ -453,22 +394,8 @@ const SHOTS: Shot[] = [
     name: "history-undo.png",
     klasse: "feature",
     async run(cdp) {
-      await setPluginSetting(cdp, PLUGIN_ID, "endpoints", endpunkt());
-      // Immer ein eigener, frischer Lauf: ein Lauf aus dem Hero-Bild wurde beim Beenden des Stubs mitten im Strom
-      // abgebrochen und stünde als „Failed" im Verlauf. Ohne geschriebene Datei gäbe es keinen Rückgängig-Knopf.
-      await cdp.evaluate(`
-        const f = app.vault.getAbstractFileByPath("Notes/Weekly overview.md");
-        if (f) await app.vault.modify(f, ${JSON.stringify(ZIELNOTIZ)});
-        const runs = app.vault.getAbstractFileByPath("_crews/runs");
-        if (runs && runs.children) for (const kind of [...runs.children]) await app.fileManager.trashFile(kind);
-        return true;
-      `);
-      if (!(await panelOeffnen(cdp, true))) return null;
-      if (!(await laufStarten(cdp))) return null;
-      if (!(await laufEnde(cdp))) {
-        console.log("      · der Lauf endete nicht in 90 s");
-        return null;
-      }
+      // Immer ein eigener, frischer Lauf: ohne geschriebene Datei gäbe es keinen Rückgängig-Knopf.
+      if (!(await frischerLauf(cdp))) return null;
       const status = await cdp.evaluate<string>(`
         const p = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
         return Object.values(p.lastRuns ?? {}).map((r) => r.status).join(",");
@@ -577,7 +504,7 @@ async function main(): Promise<void> {
   await setWindowSize(cdp, FENSTER_BREITE, FENSTER_HOEHE);
 
   // Der Stub läuft nur für die Lauf-Bilder; Einstellungs- und Datei-Bilder brauchen ihn nicht.
-  const braucht = (n: string): boolean => n === "hero.png" || n === "history-undo.png" || n === "run-log.png";
+  const braucht = (n: string): boolean => n === "history-undo.png" || n === "run-log.png";
   if ((ONLY ? [ONLY] : SHOTS.map((x) => x.name)).some(braucht)) {
     STUB = await startLlmStub({
       models: [MODELL], takt: 90, laenge: 6, nachlaufMs: 400,
@@ -597,7 +524,7 @@ async function main(): Promise<void> {
   for (const shot of geplant) {
     console.log(`\n▶ ${shot.name}`);
     try {
-      await setWindowSize(cdp, FENSTER_BREITE, shot.hoehe ?? FENSTER_HOEHE);
+      await setWindowSize(cdp, FENSTER_BREITE, FENSTER_HOEHE);
       const box = await shot.run(cdp);
       if (!box) {
         fehlend.push(shot.name);

@@ -10,7 +10,9 @@ Lokale Modelle werden als schwache, unzuverlässige Ausführende behandelt. Der 
 >
 > Diese Übersetzung folgt der englischen `README.md`. Bei Abweichungen gilt die englische Fassung.
 
-<p align="center"><img src="https://raw.githubusercontent.com/johannes-kaindl/vault-crews/main/docs/images/hero.png" width="600" alt="Das Run-Panel während eines Laufs: der collect-Task fertig, der summarise-Task läuft, und der Denk-Strom des Modells im geöffneten Thinking-Bereich"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/johannes-kaindl/vault-crews/main/docs/images/hero-clip.webp" width="800" alt="Die Crew „Reading digest“ neben einer Übersichtsnotiz (englische Oberfläche): ein Klick auf „Run“ startet sie, der leere Abschnitt „Digest“ füllt sich mit zwei Listenpunkten, ein Klick auf „Undo“ öffnet den Wiederherstellungs-Dialog, und „Restore 1 file“ holt den alten Text zurück"></p>
+
+Der Clip kürzt die Wartezeit: Dieser Lauf dauerte 5,3 s mit einem lokalen Modell (`qwen/qwen4-35b-a3b` in LM Studio, bereits geladen).
 
 ## Funktionen
 
