@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: reference
+summary: "Vault Crews offers other Obsidian plugins a narrow, versioned API: list the crews, run one (with or without handed-over notes), watch it, wait for the result and cancel it."
+---
+
 # Plugin API v1
 
 Vault Crews offers other Obsidian plugins a narrow, versioned API: list the crews, run one (with or without handed-over notes), watch it, wait for the result and cancel it. The same object also offers two tools for hosts with an agent loop (Koda). What a crew may write comes from its crew file and the Vault Crews settings alone; no caller can widen it.

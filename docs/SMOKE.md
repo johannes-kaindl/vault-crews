@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: internal
+summary: "Zwei Teile: was der Treiber npm run smoke:gui misst, und was Hand und Auge vorbehalten bleibt."
+---
+
 # Smoke-Checkliste
 
 Zwei Teile: was der Treiber `npm run smoke:gui` **misst**, und was Hand und Auge vorbehalten bleibt. Die Aufteilung ist keine Bequemlichkeit — automatisiert wird, was mechanisch entscheidbar ist; „sieht gut aus" bleibt beim Menschen.

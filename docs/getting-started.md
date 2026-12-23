@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: tutorial
+summary: "This walk-through takes you from a fresh install to a crew that has tagged a few notes — and to the undo that takes the tags away again."
+---
+
 # Getting started
 
 This walk-through takes you from a fresh install to a crew that has tagged a few notes — and to the undo that takes the tags away again. It needs about fifteen minutes and a local model server.

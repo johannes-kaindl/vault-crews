@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: internal
+summary: "Aufbau und Grenzen des Plugins, zum Nachschlagen."
+---
+
 # Architektur von vault-crews
 
 Aufbau und Grenzen des Plugins, zum Nachschlagen. Was beim Arbeiten beißt, steht im Kern der `AGENTS.md` und in `.claude/rules/`; das Warum in `decisions.md`.
