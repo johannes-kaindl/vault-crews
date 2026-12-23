@@ -64,6 +64,8 @@ const FOLGE_GEGENPROBE = args.has("folge-gegenprobe");
 const NUR_SCHREIBEN = args.has("nur-schreiben");
 /** Nur den Abschnitt „Plugin-API“ fahren (Stub, kein Modell); die Soll-Liste ist dann nur dieser Abschnitt. */
 const NUR_API = args.has("nur-api");
+const NUR_VORSCHAU = args.has("nur-vorschau");
+const SHOT_VS = process.env.SMOKE_SHOT_DIR;
 /** Nur die Messung (Beispiel-Crew, `--messung <n>` Läufe) — langer Lauf ohne Einstellungen und ohne Stub-Punkte, eigene Soll-Liste. */
 const NUR_MESSUNG = args.has("nur-messung");
 /** Zahl der Läufe der Messung „Eingangsordner einsortieren“ (Standard 10); `SMOKE_MESS_DIR` legt das Ergebnis als JSON ab. */
@@ -148,6 +150,17 @@ const P_API_TOOL = "API — Werkzeugvertrag: run_crew ohne Ja bleibt needs-confi
 const P_API_ENTLADEN = "API — Entladen: offenes wait und neue Aufrufe antworten unloaded, nach dem Aktivieren steht ein neues, leeres API-Objekt da";
 const P_API_ENDE = "API — Abschnitt lief bis zum Ende";
 const API_PUNKTE = [P_API_FLAECHE, P_API_LIST, P_API_FEHLER, P_API_LAUF, P_API_OHNE, P_API_AUSSERHALB, P_API_SCHLANGE, P_API_VOLL, P_API_ZU, P_API_TOOL, P_API_ENTLADEN, P_API_ENDE] as const;
+
+// Vorschau vor dem Schreiben und CLI (Welle 50).
+const P_VS_WARTET = "Vorschau — Crew mit review: true endet wartend, die Notiz bleibt byte-gleich, die Seitenleiste zeigt zwei Karten und „Apply (2)“";
+const P_VS_NEUSTART = "Vorschau — nach dem Neuladen des Plugins wartet der Lauf noch";
+const P_VS_TEIL = "Vorschau — eine Aktion abgewählt und angewandt: nur das Gewählte steht in der Notiz, Rückgängig stellt sie byte-gleich her";
+const P_VS_VERALTET = "Vorschau — Notiz nach dem Lauf geändert: Karten gesperrt, „Apply“ aus, Verwerfen ändert nichts";
+const P_CLI_BEISPIELE = "CLI (echte, fremdes HOME) — install-examples: dry-run nennt die fehlende Datei, der Lauf legt genau sie an";
+const P_CLI_RUN = "CLI (echte, fremdes HOME) — vault-crews:run startet die Crew, der Status nennt danach last_run_outcome";
+const P_VS_ENDE = "Vorschau — Abschnitt lief bis zum Ende";
+const VS_PUNKTE = [P_VS_WARTET, P_VS_NEUSTART, P_VS_TEIL, P_VS_VERALTET, P_CLI_BEISPIELE, P_CLI_RUN, P_VS_ENDE] as const;
+
 
 const PUNKTE = [
   "Alte Endpunkt-Liste wird zu genau einem Eintrag",
@@ -246,9 +259,10 @@ const PUNKTE = [
   P_V_ENDE, P_V_A, P_V_B, P_V_C, P_V_D, P_V_E, P_V_F, P_V_G, P_V_H,
   ...SCHREIB_PUNKTE,
   ...API_PUNKTE,
+  ...VS_PUNKTE,
 ] as const;
 type Punktname = (typeof PUNKTE)[number];
-const bilanz = createBilanz({ punkte: (NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
+const bilanz = createBilanz({ punkte: (NUR_VORSCHAU ? VS_PUNKTE : NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
 const record = (name: Punktname, passed: boolean, detail: string): void => bilanz.record(name, passed, detail);
 /** Der Punkt ist nicht anwendbar (z. B. ein echter Manager ist geladen) — mit Grund, aber nichts gemessen. */
 const skipped = (name: Punktname, reason: string): void => bilanz.skipped(name, reason);
@@ -2775,6 +2789,19 @@ const SW_AGENT_ID = "zz-sw-agent";
 const SW_AGENT = ["---", "crew-kind: agent", "name: ZZ SW", "temperature: 0.1", "max_tokens: 1536", "thinking: off", "---",
   "Du bist ein nüchterner Test-Agent. Du richtest dich nur nach dem Material und der Aufgabe.", ""].join("\n");
 
+/** Die Beispiele „Eingang“ und „Transkript“ warten seit Welle 50 auf Freigabe; die Abschnitte „Schreiben“ und „API“ messen das direkte Schreiben. */
+async function swVorschauSchalter(cdp: Cdp, an: boolean): Promise<void> {
+  const root = await swRoot(cdp);
+  for (const id of ["sort-inbox", "classify-transcript"]) {
+    await cdp.evaluate(`
+      const f = app.vault.getAbstractFileByPath(${JSON.stringify(`${root}/teams/${id}.md`)});
+      if (f) await app.vault.process(f, (t) => t.replace(/^review: (true|false)$/m, "review: ${an}"));
+      return true;`);
+  }
+  await wartetAuf(cdp, `app.metadataCache.getFileCache(app.vault.getAbstractFileByPath(${JSON.stringify(`${root}/teams/classify-transcript.md`)}))?.frontmatter?.review === ${an}`, 8000);
+  await cdp.evaluate(`await ${PLUGIN}.refreshTeams(); return true;`);
+}
+
 async function swRoot(cdp: Cdp): Promise<string> {
   return cdp.evaluate<string>(`return ${PLUGIN}.settings.crewRoot.replace(/\\/+$/, "");`);
 }
@@ -3397,6 +3424,7 @@ async function swEingangInstallieren(cdp: Cdp): Promise<string | null> {
   await cdp.evaluate(`${PLUGIN}.installExamples(); return true;`);
   const da = await wartetAuf(cdp, `app.vault.getAbstractFileByPath(${JSON.stringify(`${root}/teams/sort-inbox.md`)}) && app.vault.getAbstractFileByPath(${JSON.stringify(`${root}/agents/inbox-sorter.md`)})`, 10_000);
   if (!da) return "Beispiel-Crew sort-inbox wurde nicht installiert";
+  await swVorschauSchalter(cdp, false);
   await swCacheBereit(cdp, [`${root}/teams/sort-inbox.md`, `${root}/agents/inbox-sorter.md`]);
   await cdp.evaluate(`await ${PLUGIN}.refreshTeams(); return true;`);
   return cdp.evaluate<string | null>(`return ${PLUGIN}.teamCache.find((t) => t.id === "sort-inbox")?.problem ?? (${PLUGIN}.teamCache.some((t) => t.id === "sort-inbox") ? null : "sort-inbox nicht in der Crew-Liste");`);
@@ -3571,6 +3599,7 @@ function apiAntwort(a: { body: string }): string {
 async function apiVorbereiten(cdp: Cdp): Promise<string | null> {
   const root = await swRoot(cdp);
   await cdp.evaluate(`await ${PLUGIN}.installExamples(); return true;`);
+  await swVorschauSchalter(cdp, false);
   await swSchreibe(cdp, {
     "Transcripts/api-a.md": API_NOTIZ, "Transcripts/api-b.md": API_NOTIZ, "Transcripts/api-c.md": API_NOTIZ, "Transcripts/api-tool.md": API_NOTIZ,
     "Transcripts/api-ohne.md": API_NOTIZ, "Other/api-out.md": API_NOTIZ, "Other/api-tags.md": "---\ntags: [paper]\n---\nTag list.\n",
@@ -3857,6 +3886,134 @@ async function abschnittApi(cdp: Cdp): Promise<void> {
   }
 }
 
+const WARTEND = `document.querySelector(".workspace-leaf-content[data-type='vault-crews-panel'] .vault-crews-waiting-run")`;
+
+/** Karten, Knopftext und Sperren des ersten wartenden Laufs in der Seitenleiste. */
+async function vsStand(cdp: Cdp): Promise<{ karten: string[]; apply: string; aus: boolean } | null> {
+  return cdp.evaluate(`
+    const w = ${WARTEND};
+    if (!w) return null;
+    w.open = true;
+    const b = w.querySelector(".vault-crews-summary-actions button.mod-cta");
+    return { karten: [...w.querySelectorAll(".okit-review-card")].map((k) => k.innerText), apply: b.textContent, aus: b.disabled };`);
+}
+
+async function vsPanel(cdp: Cdp): Promise<boolean> {
+  await cdp.evaluate(`await app.commands.executeCommandById("${PLUGIN_ID}:open-crews-panel"); return true;`);
+  return wartetAuf(cdp, WARTEND, 8000);
+}
+
+async function vsBild(cdp: Cdp, name: string): Promise<void> {
+  if (SHOT_VS) writeFileSync(`${SHOT_VS}/${name}.png`, await capture(cdp));
+}
+
+async function vsLauf(cdp: Cdp, notiz: string): Promise<ApiZusammenfassung> {
+  const a = await apiStart(cdp, API_KLASSE, [notiz]);
+  return apiWarte(cdp, a.ticket ?? "");
+}
+
+/** Die CLI der Zweitinstanz. Nur mit fremdem HOME: ohne den eigenen Socket liefe der Aufruf gegen die reguläre Instanz. */
+function vsCli(heim: string, argumente: string[]): { ok: boolean; effect?: string; summary?: string; data?: any; details?: string[] } {
+  const aus = execFileSync("/Applications/Obsidian.app/Contents/MacOS/Obsidian", [...argumente, "format=json"], { env: { ...process.env, HOME: heim }, timeout: 30_000, encoding: "utf8" });
+  return JSON.parse(aus.slice(aus.indexOf("{")));
+}
+
+async function abschnittVorschau(cdp: Cdp): Promise<void> {
+  const gesichert = await cdp.evaluate<unknown>(`return JSON.parse(JSON.stringify(${PLUGIN}.settings.endpoints));`);
+  const stub = await startLlmStub({ models: ["fake-modell"] });
+  try {
+    stub.setzeAntwort(apiAntwort);
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = ${JSON.stringify([{ url: `http://127.0.0.1:${stub.port}/v1`, model: "fake-modell" }])}; await ${PLUGIN}.saveSettings(); return true;`);
+    const nicht = await apiVorbereiten(cdp);
+    if (nicht) { for (const n of VS_PUNKTE) unmeasured(n, nicht); return; }
+    await swVorschauSchalter(cdp, true);
+    const notiz = "Transcripts/api-a.md";
+    const probe = async (name: Punktname, fn: () => Promise<void>): Promise<void> => {
+      try { await fn(); } catch (e) {
+        if (e instanceof AbbruchAusnahme || istAbgebrochen()) throw e;
+        unmeasured(name, `Treiberfehler: ${swKurz(e instanceof Error ? e.message : String(e), 240)}`);
+      }
+    };
+    await probe(P_VS_WARTET, async () => {
+      const ende = await vsLauf(cdp, notiz);
+      const da = await vsPanel(cdp);
+      const stand = await vsStand(cdp);
+      const gleich = (await swLies(cdp, notiz)) === API_NOTIZ;
+      await vsBild(cdp, "vorschau-wartet");
+      record(P_VS_WARTET, ende.status === "pending" && ende.writes === 0 && da && gleich && stand?.karten.length === 2 && stand.apply === "Apply (2)" && !stand.aus,
+        `Ende ${ende.status}, ${ende.writes} geschrieben · Notiz unverändert ${String(gleich)} · Karten ${stand?.karten.length} · Knopf „${stand?.apply}“ · ${swKurz((stand?.karten ?? []).join(" | "), 240)}`);
+    });
+    await probe(P_VS_NEUSTART, async () => {
+      await pluginNeuLaden(cdp);
+      await cdp.evaluate(`${PLUGIN}.settings.endpoints = ${JSON.stringify([{ url: `http://127.0.0.1:${stub.port}/v1`, model: "fake-modell" }])}; return true;`);
+      const da = await vsPanel(cdp);
+      const stand = await vsStand(cdp);
+      record(P_VS_NEUSTART, da && stand?.apply === "Apply (2)", `Lauf sichtbar ${String(da)} · Knopf „${stand?.apply}“`);
+    });
+    await probe(P_VS_TEIL, async () => {
+      await vsPanel(cdp);
+      await cdp.evaluate(`
+        const k = [...${WARTEND}.querySelectorAll(".okit-review-card")].at(-1);
+        [...k.querySelectorAll("button")].find((b) => b.textContent.trim() === "Leave out").click(); return true;`);
+      await new Promise((r) => setTimeout(r, 500));
+      const vorher = await vsStand(cdp);
+      await vsBild(cdp, "vorschau-abgewaehlt");
+      await cdp.evaluate(`${WARTEND}.querySelector(".vault-crews-summary-actions button.mod-cta").click(); return true;`);
+      await wartetAuf(cdp, `!${WARTEND}`, 15_000);
+      const danach = (await swLies(cdp, notiz)) ?? "";
+      const u = await swRueckgaengig(cdp, API_KLASSE);
+      const zurueck = (await swLies(cdp, notiz)) === API_NOTIZ;
+      record(P_VS_TEIL, vorher?.apply === "Apply (1)" && /type: letter/.test(danach) && !danach.includes("- A letter.") && u.geklickt && zurueck,
+        `Knopf „${vorher?.apply}“ · danach „${swKurz(danach, 120)}“ · Rückgängig geklickt ${String(u.geklickt)}, byte-gleich ${String(zurueck)}`);
+    });
+    await probe(P_VS_VERALTET, async () => {
+      await vsLauf(cdp, notiz);
+      await vsPanel(cdp);
+      const fremd = `${API_NOTIZ}Nachtrag von Hand.\n`;
+      await swSchreibe(cdp, { [notiz]: fremd });
+      await wartetAuf(cdp, `${WARTEND}?.querySelector(".vault-crews-summary-actions button.mod-cta")?.disabled === true`, 8000);
+      const stand = await vsStand(cdp);
+      await vsBild(cdp, "vorschau-veraltet");
+      await cdp.evaluate(`[...${WARTEND}.querySelectorAll(".vault-crews-summary-actions button")].at(-1).click(); return true;`);
+      const weg = await wartetAuf(cdp, `!${WARTEND}`, 10_000);
+      record(P_VS_VERALTET, stand?.aus === true && weg && (await swLies(cdp, notiz)) === fremd, `Knopf „${stand?.apply}“ aus ${String(stand?.aus)} · verworfen ${String(weg)} · ${swKurz((stand?.karten ?? []).join(" | "), 160)}`);
+    });
+    const ud = process.env.UD;
+    const heim = ud ? `${ud}.home` : "";
+    await cdp.evaluate(`require("electron").ipcRenderer.sendSync("cli", true); return true;`).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 2000));
+    if (!heim || !existsSync(join(heim, ".obsidian-cli.sock"))) {
+      const grund = `kein CLI-Socket unter „${heim}/.obsidian-cli.sock“ (nur im Messlauf mit fremdem HOME)`;
+      unmeasured(P_CLI_BEISPIELE, grund); unmeasured(P_CLI_RUN, grund);
+    } else {
+      await probe(P_CLI_BEISPIELE, async () => {
+        const root = await swRoot(cdp);
+        const fehlt = `${root}/teams/note-tagger.md`;
+        await swLoesche(cdp, [fehlt]);
+        const trocken = vsCli(heim, ["vault-crews:install-examples", "dry-run"]);
+        const nochWeg = (await swLies(cdp, fehlt)) === null;
+        const echt = vsCli(heim, ["vault-crews:install-examples"]);
+        const da = (await swLies(cdp, fehlt)) !== null;
+        record(P_CLI_BEISPIELE, trocken.ok && nochWeg && echt.ok && da && JSON.stringify(echt.data?.create) === JSON.stringify([fehlt]),
+          `dry-run ${JSON.stringify(trocken.data?.create)} (geschrieben: ${String(!nochWeg)}) · echt ${JSON.stringify(echt.data?.create)} · Datei da ${String(da)}`);
+      });
+      await probe(P_CLI_RUN, async () => {
+        const start = vsCli(heim, ["vault-crews:run", `crew=${API_KLASSE}`, "notes=Transcripts/api-b.md"]);
+        await wartetAuf(cdp, `${PLUGIN}.queue.isBusy() === false && ${PLUGIN}.waiting.runs.length > 0`, 20_000);
+        const status = vsCli(heim, ["vault-crews:status"]);
+        const gleich = (await swLies(cdp, "Transcripts/api-b.md")) === API_NOTIZ;
+        record(P_CLI_RUN, start.ok && start.effect === "started" && status.data?.state?.last_run_outcome === "incomplete" && status.data?.state?.runs_waiting === 1 && gleich,
+          `${start.summary} · last_run_outcome ${status.data?.state?.last_run_outcome}, runs_waiting ${status.data?.state?.runs_waiting} · Notiz unverändert ${String(gleich)}`);
+      });
+    }
+    record(P_VS_ENDE, true, "Abschnitt lief bis zum Ende");
+  } finally {
+    await apiLeeren(cdp, []);
+    await stub.stop();
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = ${JSON.stringify(gesichert)}; await ${PLUGIN}.saveSettings(); return true;`).catch(() => undefined);
+  }
+}
+
 async function main(): Promise<void> {
   if (!Number.isInteger(PORT) || PORT <= 0) {
     throw new Vorbedingung("--port <port> ist Pflicht (Zweitinstanz, siehe Kopf dieser Datei); kein Standardport.");
@@ -3934,7 +4091,7 @@ async function main(): Promise<void> {
   const aktuellVorRestore = existsSync(dataPfad) ? readFileSync(dataPfad) : null;
   const rettungWeichtAb = rettungVorher !== null
     && (aktuellVorRestore === null || !rettungVorher.equals(aktuellVorRestore));
-  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API) record(
+  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API && !NUR_VORSCHAU) record(
     "Keine liegen gebliebene Rettungskopie aus einem abgebrochenen Vorlauf",
     !rettungWeichtAb,
     rettungWeichtAb
@@ -3996,7 +4153,9 @@ async function main(): Promise<void> {
   const zustand = beimAbbruch(zustandZurueck, "Wirt-Zustand zurücksetzen (data.json, Plugin neu laden, neue Vault-Dateien, Fake-Manager)");
 
   try {
-    if (NUR_MESSUNG) {
+    if (NUR_VORSCHAU) {
+      await abschnittVorschau(cdp);
+    } else if (NUR_MESSUNG) {
       await abschnittMessung(cdp);
     } else if (NUR_API) {
       await abschnittApi(cdp);
@@ -4034,6 +4193,7 @@ async function main(): Promise<void> {
       await abschnittModelle(cdp);
       await abschnittSchreiben(cdp);
       await abschnittApi(cdp);
+      await abschnittVorschau(cdp);
     }
   } finally {
     // Zurueckschreiben und das Ergebnis MESSEN statt darauf vertrauen; nach einem Abbruch räumt das Modul auf.

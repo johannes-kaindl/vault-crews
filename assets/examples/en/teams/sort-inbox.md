@@ -4,7 +4,7 @@ name: Sort inbox
 version: 1
 description: Tags the notes in an inbox folder with existing tags and files each one into a matching folder.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 8
 write_scope:
@@ -65,4 +65,4 @@ Looks at the notes in the `Inbox/` folder (at most 8 per run), adds fitting tags
 
 **Write limit:** `max_writes: 8` counts notes, not actions: a note that is tagged and moved counts once. 8 notes per run stay below the plugin default of 10; for larger batches raise the plugin limit (Settings → Safety → "Max writes per run") first, then `limit` and `max_writes` here.
 
-**No preview yet:** `review: false` means the crew writes right away; the preview comes with a later release. Check the result in the run log and use Undo if needed.
+**Preview before writing:** The run writes nothing at first; its actions wait in the Vault Crews sidebar, where you select them and click “Apply”, or discard them. With `review: false` in this file the crew writes directly.

@@ -4,7 +4,7 @@ name: Eingangsordner einsortieren
 version: 1
 description: Versieht die Notizen eines Eingangsordners mit vorhandenen Tags und legt jede in einen passenden Ordner ab.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 8
 write_scope:
@@ -65,4 +65,4 @@ Sieht sich die Notizen im Ordner `Inbox/` an (höchstens 8 je Lauf), ergänzt pa
 
 **Schreiblimit:** `max_writes: 8` zählt Notizen, nicht Aktionen: eine Notiz, die Tags bekommt und verschoben wird, zählt einmal. 8 Notizen je Lauf bleiben unter dem Plugin-Standard von 10; für größere Stapel zuerst das Plugin-Limit anheben (Einstellungen → Sicherheit → „Max. Schreibvorgänge pro Lauf“), dann `limit` und `max_writes` hier.
 
-**Noch keine Vorschau:** `review: false` heißt, die Crew schreibt sofort; die Vorschau kommt mit einem späteren Release. Prüfe das Ergebnis im Lauf-Protokoll und nutze bei Bedarf Rückgängig.
+**Vorschau vor dem Schreiben:** Der Lauf schreibt zunächst nichts; die Aktionen warten in der Seitenleiste von Vault Crews, wo du sie auswählst und mit „Anwenden“ freigibst oder verwirfst. Mit `review: false` in dieser Datei schreibt die Crew direkt.

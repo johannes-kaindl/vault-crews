@@ -91,6 +91,7 @@ A plugin command in a vault that is not the default vault is only reached with `
 | `vault-crews:status` | | Lists the commands, switches and limits, crew counts, the run that is under way and the last run. No endpoint addresses, no keys |
 | `vault-crews:list-crews` | | Reads: the crews with their name, description, whether the crew file is valid, whether they accept notes and where they may write |
 | `vault-crews:last-run` | | Reads: crew, status, time, number of files written, error class and the path of the run log |
+| `vault-crews:run` | `crew=<id>`, `notes=<path\|path>`, `dry-run` | Starts one crew through the same queue as the sidebar and answers at once; `vault-crews:status` shows `run_active` and `last_run_outcome`. A crew with preview writes nothing until you approve it in the app. Refused while a run is under way |
 | `vault-crews:undo` | `dry-run` | Preview only: what **Undo last run** would move back, restore or put into the trash. The app asks before it undoes, so the command line never writes it |
 | `vault-crews:install-examples` | `dry-run` | Writes the missing example crews, agents and the runs view into the crew folder, like **Install example crews**; a file that is there stays as it is |
 | `vault-crews:abort` | `dry-run` | Cancels the run that is under way, like **Abort current run** |
@@ -167,7 +168,7 @@ A run is an **orchestrator walking a fixed pipeline**, not a model deciding what
 2. **`llm`** — exactly one chat completion, answering against a schema declared by the task's `output:` block. The model sees only the collected material and produces only content — never a path, never a flow decision.
 3. **`actions`** — deterministic application. The validated action list is applied to the vault by code.
 
-Between the model and your notes sit **two independent checks**. Stage 1 (`output-validator`) parses the raw response, validates it against a built-in versioned schema, and binds every path and enum value back to the material actually collected — a path the model invented has nothing to bind to and is rejected. One repair attempt handles malformed JSON. Stage 2 (`action-executor`) re-checks each action immediately before the write, independently of stage 1: against the `write_scope` allowlist and the fixed denylist, the allowed action types and frontmatter keys, and a content hash — if you edited the file after it was collected, that action is skipped rather than overwriting your edit. If more than half of a task's actions fall away, the task fails instead of applying a half-consistent state.
+Between the model and your notes sit **two independent checks**. Stage 1 (`output-validator`) parses the raw response, validates it against a built-in versioned schema, and binds every path and enum value back to the material actually collected — a path the model invented has nothing to bind to and is rejected. One repair attempt handles malformed JSON. Stage 2 (`action-executor`) re-checks each action immediately before the write, independently of stage 1: against the `write_scope` allowlist and the fixed denylist, the allowed action types and frontmatter keys, and a content hash — if you edited the file after it was collected, that action is skipped rather than overwriting your edit. If more than half of a task's actions fall away, the task fails instead of applying a half-consistent state (this threshold does not apply when you approve actions one by one in the preview).
 
 Writes are snapshotted **write-ahead**: a note's pre-run content is copied into a hidden per-run store through the Obsidian vault/adapter API before it is touched. That is why even a crashed or aborted run stays fully undoable, and why no git repository is needed.
 
@@ -286,11 +287,13 @@ With `per_note: true` on the `llm` task the model is called once per note, and t
 - A step must not build on the effect of an earlier step of the same run: appending to a note that the same run creates is not supported. The write steps check against the vault as it was before the run; several steps on an existing note are fine.
 - Free text from the model (the content of new notes, sections, appended text) can contain things you did not want, for example a link, if a note it read led it there. Everything else the model chooses is structurally bound: paths come from the collected material, folders from the crew file, targets from a list, values from a value set. Check the result in `run.md` and use Undo.
 - Two `actions` tasks must not have the same `target` if both allow `section.replace` (also two times `{{input}}`).
-- Crews that allow `note.create`, `note.append` or `note.move` must say `review: false` in this release (see below). **This also applies to hand-written crews from 0.26 that allow `note.create` or `note.append`:** 0.26 accepted them without the field, now they are rejected as `crew_invalid` until `review: false` is added; the shipped crews are not affected.
+- A crew that allows `note.create`, `note.append` or `note.move` and does not set `review` waits for your approval before it writes (see below).
 
 ### Preview (`review`)
 
-`review: false` is required in the team file as soon as a crew can create, append or move notes. `review: true` is rejected with "Vorschau kommt mit dem nächsten Release": the preview before writing (the waiting run) is not built yet, a crew writes right away and you check the result in `run.md` and use Undo. The field is required now so that the later default (`true` for writing crews) does not silently change a crew written in the meantime.
+With `review: true` a run writes nothing at first: its actions wait as cards in the Vault Crews sidebar (“Waiting for approval”), each with the new text or the change. Leave out what you do not want, then **Apply** or **Discard**. Applying checks every note again: one that changed since the run is not written, the others are. Undo works as for any other run. Waiting runs survive a restart.
+
+Without the field, a crew that can create, append or move notes waits for approval; other crews write directly. `review: false` in the team file makes a crew write directly. The shipped examples **Sort inbox** and **Classify transcript** wait for approval.
 
 The older names `output_schema: triage-v1` / `briefing-v1` remain valid as shorthands.
 

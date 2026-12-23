@@ -21,7 +21,7 @@ describe("Verdrahtung", () => {
     expect(mock.commands.map((c) => c.id)).toEqual(["run-crew", "abort-current-run", "undo-last-run", "file-versions", "open-crews-panel", "open-last-run-log", "show-crew-folder", "install-example-crews"]);
     expect(Object.keys(mock.views)).toEqual(["vault-crews-panel"]);
     expect(mock.settingTabs).toHaveLength(1);
-    expect(Object.keys(mock.cliHandlers)).toEqual(["status", "list-crews", "last-run", "undo", "install-examples", "abort"].map((n) => `${MANIFEST.id}:${n}`));
+    expect(Object.keys(mock.cliHandlers)).toEqual(["status", "run", "list-crews", "last-run", "undo", "install-examples", "abort"].map((n) => `${MANIFEST.id}:${n}`));
     const seam = plugin as unknown as Record<string, unknown>;
     for (const name of SEAM) expect(Object.getOwnPropertyDescriptor(plugin, name), name).toBeDefined();
     expect(isVaultCrewsApi(seam.api)).toBe(true);

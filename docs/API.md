@@ -38,6 +38,8 @@ version: 1                                         // the library's tool-provide
 list(): CrewInfo[]
 status(): { running: { ticket: string; crewId: string } | null; queued: number }
 run(crewId: string, opts: { caller: string; notes?: string[] }): Promise<CrewRunTicket | CrewsApiError>
+validate?(file: { kind: "team" | "agent"; path: string; content: string }): Promise<CrewValidation | CrewsApiError>
+template?(kind: "team" | "agent", lang?: "de" | "en"): string
 wait(ticket: string): Promise<CrewRunSummary | CrewsApiError>
 abort(ticket: string): Promise<{ aborted: boolean } | CrewsApiError>
 on(event: "finished", cb: (summary: CrewRunSummary) => void): () => void
@@ -47,6 +49,7 @@ executeTool(name: string, args: Record<string, unknown>, opts?: ProviderCallOpti
 ```
 
 - `list()` is synchronous and empty until Obsidian's layout is ready. `CrewInfo` carries `id` (the file name of the team note), `name`, `description`, `acceptsNotes`, `writeScope` (for display; only Vault Crews decides whether a path fits), `review` and `valid`. A crew file with an error is listed with `valid: false`, `acceptsNotes: false` and an empty `writeScope`.
+- `validate` and `template` are optional (older versions of the plugin do not have them). `validate` checks the text of a crew file as the run would read it and answers `{ valid, errors }`; broken frontmatter is an error line, not a thrown exception. `template` returns the text of an example team or agent note. Both write nothing.
 - `run` returns as soon as the entry is accepted, not when the run ends. It waits for the first build of the crew list and reads the crew file fresh. It takes exactly a crew id, a caller name and up to 20 note paths inside the vault; anything else in the options is ignored. `position: 0` means the run starts now.
 - `caller` is stored in the run log and in the summary: control and format characters become spaces, the name is cut to 80 characters, and it never goes into a prompt.
 - One run at a time. Further `run` calls wait in a queue in memory (at most 20, then `queue-full`). A waiting entry with the same crew and the same paths is not added twice; the existing ticket comes back (a run confirmed through `run_crew` only merges with one confirmed for the same preview). While "Undo last run" writes the old state back, nothing starts and `run` calls wait in the queue. The queue is lost when the plugin unloads.
@@ -88,7 +91,7 @@ The object also fulfils the kit contract `tool-provider` (`version: 1`). `tools(
 - `run_crew` checks the crew first, then calls `confirm` exactly once before the start; without `confirm`, or when it answers anything but `true` or throws, the result is `needs-confirm` and nothing starts.
 - The confirmation holds for the run: when it starts, the crew file it reads is compared with the preview. If it could touch a path that was not listed (a widened `write_scope`, the permission to move notes, another crew folder), the run is `refused` with `errorKind` `scope_changed`, nothing in the crew's scope is written and the queue goes on. A direct `run` carries no confirmed paths: the crew file at the start applies.
 - The preview's `paths` is the upper bound in glob form of what the run can touch: the globs of the crew's `write_scope`, `<crew folder>/runs/**` and `<configDir>/plugins/vault-crews/**` (undo snapshots and the last run). A crew that may move notes also names `**/*.md` and `**/*.canvas`, because Obsidian updates links there.
-- After the confirmation it waits for the end and answers with status, number of writes, the error class in words and the summary in `data`. A `pending` run says that the crew has put its actions up for approval in the Vault Crews sidebar and that nothing has been written yet. This version has no approval view yet, so `pending` does not occur; the contract reserves the value.
+- After the confirmation it waits for the end and answers with status, number of writes, the error class in words and the summary in `data`. A `pending` run says that the crew has put its actions up for approval in the Vault Crews sidebar and that nothing has been written yet.
 - **A host cannot cancel the call.** If the conversation is aborted, the crew keeps running and ends by itself; the command "Abort current run" cancels it.
 - Error mapping: `unknown-crew`, `notes-not-accepted`, `notes-required` and `invalid-input` become `bad-args` (with `field`); `queue-full` and `unloaded` become `unavailable` (with the code in `detail`); `crew-invalid` becomes `failed`.
 

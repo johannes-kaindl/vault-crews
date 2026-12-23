@@ -4,7 +4,7 @@ name: Classify transcript
 version: 1
 description: Sets type and tags of a handed-over note and writes a summary into it.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 10
 write_scope:
@@ -60,4 +60,4 @@ Takes a handed-over note with the text of a transcribed document (for example fr
 
 **Write limit:** `max_writes: 10` counts notes: a note that gets fields and a summary counts once.
 
-**No preview yet:** `review: false` means the crew writes right away; the preview comes with a later release. Check the result in the run log and use Undo if needed.
+**Preview before writing:** The run writes nothing at first; its actions wait in the Vault Crews sidebar, where you select them and click “Apply”, or discard them. With `review: false` in this file the crew writes directly.

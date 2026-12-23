@@ -4,7 +4,7 @@ name: Transkript einordnen
 version: 1
 description: Setzt Art und Tags einer übergebenen Notiz und schreibt eine Zusammenfassung hinein.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 10
 write_scope:
@@ -60,4 +60,4 @@ Nimmt eine übergebene Notiz mit dem Text eines abgeschriebenen Dokuments (etwa 
 
 **Schreiblimit:** `max_writes: 10` zählt Notizen: eine Notiz, die Felder und eine Zusammenfassung bekommt, zählt einmal.
 
-**Noch keine Vorschau:** `review: false` heißt, die Crew schreibt sofort; die Vorschau kommt mit einem späteren Release. Prüfe das Ergebnis im Lauf-Protokoll und nutze bei Bedarf Rückgängig.
+**Vorschau vor dem Schreiben:** Der Lauf schreibt zunächst nichts; die Aktionen warten in der Seitenleiste von Vault Crews, wo du sie auswählst und mit „Anwenden“ freigibst oder verwirfst. Mit `review: false` in dieser Datei schreibt die Crew direkt.
