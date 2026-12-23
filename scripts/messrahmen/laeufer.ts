@@ -19,9 +19,13 @@ import { fetchModelContext } from '../../src/vendor/kit/model-context';
 import { normalizeEndpoint } from '../../src/vendor/kit/endpoint';
 import { authHeaders } from '../../src/vendor/kit/endpoint_config';
 import { DEFAULT_REQUEST_SETTINGS, type BackendId, type Deviation } from '../../src/vendor/kit/sampling-profiles';
+import { registerI18n } from '../../src/vendor/kit-app/vault-crews/strings';
 import { fetchCapability, fetchJsonTransport, fetchSseTransport, nodeClock } from './netz';
 import { antwortSchema, armEinstellung, armGilt, mitSchema, type Arm, type Familie } from './arme';
 import { SpeicherVault } from './speicher-vault';
+
+// Ohne Registrierung gäben die Sprachtexte ihre Schlüssel ans Modell; ohne Sprachwahl gilt Englisch.
+registerI18n();
 
 export const CREWS = ['tags', 'ablegen', 'anlegen', 'zusammenfassung'] as const;
 export type Crew = (typeof CREWS)[number];

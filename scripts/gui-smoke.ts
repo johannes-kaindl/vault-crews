@@ -565,8 +565,8 @@ async function w36Mitschnitt(cdp: Cdp, root: string, basis: string): Promise<voi
       record(P_MS_AN,
         existsSync(gz) && gunzipFehler === "" && zeilen.length === an.chat && an.chat >= 1 && parsbar
           && !/authorization/i.test(text) && !text.includes(W36_KEY) && !jsonlDa
-          && auth.every((a) => a === `Bearer ${W36_KEY}`) && runMd.includes(`Mitschnitt: calls.jsonl.gz (${an.chat} Aufrufe)`),
-        `Lauf ${an.status} · .gz ${existsSync(gz) ? "da" : "FEHLT"} · gunzip -c: ${zeilen.length} Zeilen bei ${an.chat} Chat-Anfrage(n) am Stub · Authorization im Text: ${/authorization/i.test(text) ? "JA" : "nein"} · Schlüssel im Text: ${text.includes(W36_KEY) ? "JA" : "nein"} · .jsonl: ${jsonlDa ? "NOCH DA" : "weg"} · Schlüssel am Draht (Stub sah Bearer): ${auth.every((a) => a === `Bearer ${W36_KEY}`) ? "ja" : "NEIN"} · run.md-Zeile: ${runMd.includes("Mitschnitt: calls.jsonl.gz") ? "da" : "FEHLT"}${gunzipFehler ? ` · gunzip: ${gunzipFehler}` : ""}`);
+          && auth.every((a) => a === `Bearer ${W36_KEY}`) && runMd.includes(`Call log: calls.jsonl.gz (${an.chat} calls)`),
+        `Lauf ${an.status} · .gz ${existsSync(gz) ? "da" : "FEHLT"} · gunzip -c: ${zeilen.length} Zeilen bei ${an.chat} Chat-Anfrage(n) am Stub · Authorization im Text: ${/authorization/i.test(text) ? "JA" : "nein"} · Schlüssel im Text: ${text.includes(W36_KEY) ? "JA" : "nein"} · .jsonl: ${jsonlDa ? "NOCH DA" : "weg"} · Schlüssel am Draht (Stub sah Bearer): ${auth.every((a) => a === `Bearer ${W36_KEY}`) ? "ja" : "NEIN"} · run.md-Zeile: ${runMd.includes("Call log: calls.jsonl.gz") ? "da" : "FEHLT"}${gunzipFehler ? ` · gunzip: ${gunzipFehler}` : ""}`);
     }
 
     // Gegenprobe: Einstellung aus, derselbe Aufbau → keine Datei.
@@ -1467,8 +1467,8 @@ async function w8LeererCollector(cdp: Cdp): Promise<void> {
     `);
     record("Welle 8 — Klick auf den Link öffnet run.md dieses Laufs", geoeffnet === `${runDir}/run.md`, geoeffnet || "keine aktive Datei");
     const runMd = await cdp.evaluate<string>(`return await app.vault.adapter.read(${JSON.stringify(`${runDir}/run.md`)});`);
-    record("Welle 8 — run.md nennt Quelle und übersprungenen Task", /Collector fand 0 passende Notizen in `zz-smoke-leerer-ordner`/.test(runMd) && /Übersprungen: Collector fand 0/.test(runMd),
-      runMd.split("\n").filter((z) => /Collector fand|Übersprungen/.test(z)).join(" / ").slice(0, 160));
+    record("Welle 8 — run.md nennt Quelle und übersprungenen Task", /Collector found 0 matching notes in `zz-smoke-leerer-ordner`/.test(runMd) && /Skipped: Collector found 0/.test(runMd),
+      runMd.split("\n").filter((z) => /Collector found|Skipped/.test(z)).join(" / ").slice(0, 160));
 
     await cdp.evaluate(`await ${PLUGIN}.activatePanel(); await new Promise((r) => setTimeout(r, 900)); return true;`);
     const panelText = await cdp.evaluate<string>(`return (${PANEL})?.innerText ?? "";`);
@@ -3651,7 +3651,7 @@ async function apiLauf(cdp: Cdp): Promise<void> {
   record(P_API_LAUF,
     r.annahme.position === 0 && r.ende.status === "ok" && r.ende.writes === 1 && r.ende.caller === "gui-smoke"
       && /type: letter/.test(notiz) && /scan/.test(notiz) && /paper/.test(notiz) && notiz.includes("- A letter.")
-      && runMd.includes("- Aufrufer: gui-smoke") && runMd.includes("Transcripts/api-a.md")
+      && runMd.includes("- Caller: gui-smoke") && runMd.includes("Transcripts/api-a.md")
       && r.fertig.some((s) => s.ticket === r.annahme.ticket && s.status === "ok") && r.fortschritt.some((p) => p.ticket === r.annahme.ticket && p.taskIndex >= 1 && p.taskTotal === 5),
     `Annahme ${JSON.stringify(r.annahme)} · Ende ${JSON.stringify(r.ende)} · finished ${r.fertig.length}, progress ${r.fortschritt.length} · Notiz „${swKurz(notiz, 160)}"`);
 }
