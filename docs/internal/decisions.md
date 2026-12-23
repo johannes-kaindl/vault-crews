@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: internal
+summary: "Verdichtete Design-Essenz zu den Regeln im Kern (AGENTS.md) und in .claude/rules/."
+---
+
 # Entscheidungen in vault-crews — das Warum
 
 Verdichtete Design-Essenz zu den Regeln im Kern (`AGENTS.md`) und in `.claude/rules/`. Die Herleitungen liegen im Cockpit des Maintainers (CORE-META-14). Vor dem Übernehmen einer Altentscheidung gilt Johannes' Regel: Grund aufsuchen, messen, ob er heute trägt, Ergebnis melden.

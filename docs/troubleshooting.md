@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: how-to
+summary: "Each entry starts with what you see — the wording is the plugin's own English text — then the cause and what to do."
+---
+
 # Troubleshooting
 
 Each entry starts with what you see — the wording is the plugin's own English text — then the cause and what to do. If yours is not here, see [Getting help](#getting-help). Every run also writes a log (`run.md`, next to it `state.json`) that names the failing step; **Open log** in the panel or the notice takes you there.

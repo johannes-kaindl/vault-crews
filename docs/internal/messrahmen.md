@@ -1,3 +1,9 @@
+---
+plugin: vault-crews
+bereich: internal
+summary: "Der Messrahmen misst, wie zuverlässig der Ablauf einer Crew mit einem lokalen Modell ist, bevor der Ablauf (Weiche, Prüfrunde, Schema-Modus) für Stufe 2 erweitert wird."
+---
+
 # Messrahmen für den Crew-Ablauf
 
 ## Zweck
