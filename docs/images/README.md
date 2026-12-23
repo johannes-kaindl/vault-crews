@@ -94,7 +94,7 @@ bytegleich zurücklässt, endet rot und schreibt kein Bild.
 | Aufnahme | muss zeigen |
 |---|---|
 | `messung` (kein Bild) | drei Läufe samt Undo: Zeiten, Antworten, nötige Höhe der Ergebniskarte im Clipfenster, Dialog |
-| `digest-undo` (Sequenz, 830 × 340) | Ruhe mit leerem Abschnitt und *Run*; laufender Lauf; gefüllter Abschnitt und Ergebniskarte; Undo-Dialog; wieder der alte Abschnitt |
+| `digest-undo` (Sequenz, 790 × 314) | Ruhe mit leerem Abschnitt und *Run*; laufender Lauf; gefüllter Abschnitt und Ergebniskarte; Undo-Dialog; wieder der alte Abschnitt |
 | `vorher` (600 × 740) | die Übersicht mit „No digest yet.“, Panel mit *Run* |
 | `bedienung` (600 × 740) | die Crew-Notiz im Quelltext (`write_scope`, Schritte, Auftrag), Panel mit *Run* |
 | `ergebnis` (600 × 740) | die Übersicht mit zwei Punkten im Abschnitt, Panel mit Ergebniskarte |

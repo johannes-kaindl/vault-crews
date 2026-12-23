@@ -43,8 +43,11 @@ const CREW_NOTIZ = `_crews/teams/${TEAM_ID}.md`;
 const DICHTE = 4;
 /** Standbilder: Notiz und Panel nebeneinander, hoch genug für den gedimmten Hintergrund der Bilder 1 und 3 (Höhe ≥ 1,227 × Breite). */
 const BILD = { breite: 600, hoehe: 740, leiste: 300 };
-/** Clip: breit, Notiz links, Panel rechts. 13 px Panel-Schrift bleiben bis 344 px Fensterhöhe über 26 px im Clip. */
-const SEQUENZ = { name: "digest-undo", breite: 830, hoehe: 340, leiste: 320 };
+/**
+ * Clip: breit, Notiz links, Panel rechts. Die Karte schreibt 12 px, für 26 px im Clip darf der Ausschnitt höchstens 797 × 317 sein.
+ * Gemessen an 830 × 340: die Karte braucht 281 px, das Panel schneidet 32 px über der Unterkante ab, die erste Listenzeile der Notiz beginnt bei 315,5 px.
+ */
+const SEQUENZ = { name: "digest-undo", breite: 790, hoehe: 314, leiste: 320 };
 /** Fenster des Clips im Video (clipwerk, Kasten für breite Sequenzen) und kleinste Schrift darin. */
 const CLIP_KASTEN = { breite: 1728, hoehe: 688, schrift: 26 };
 const MESSLAEUFE = 3;
@@ -341,6 +344,9 @@ async function sequenz(cdp: Cdp, herkunft: Herkunft): Promise<string> {
         await merke("Karte", KARTE);
         const a = await lage(cdp, "Abschnitt", ABSCHNITT_JS);
         erwarte(a.y + a.height <= box.y + box.height, `der gefüllte Abschnitt ragt ${Math.ceil(a.y + a.height - box.y - box.height)} px unter den Ausschnitt`);
+        // Nicht die Box, sondern das Bild zählt: das Panel schneidet vor der Unterkante ab.
+        const karteGanz = await cdp.evaluate<boolean>(`const k = ${KARTE}; const r = k.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.bottom - 2); return !!t && (t === k || k.contains(t));`);
+        erwarte(karteGanz, "die Ergebniskarte ist unten abgeschnitten");
         kartePx = await schriftAn(cdp, ".vault-crews-summary-files");
       },
     },
