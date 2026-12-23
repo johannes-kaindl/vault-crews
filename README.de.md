@@ -4,7 +4,7 @@ Autonome lokale LLM-Agenten-Teams („Crews") auf deinem Obsidian-Vault laufen l
 
 Lokale Modelle werden als schwache, unzuverlässige Ausführende behandelt. Der Orchestrator entscheidet über *Ablauf, Pfade und Schreibvorgänge*; das Modell entscheidet ausschließlich über *Inhalt*, innerhalb enger, schema-validierter Verträge. Jede Ausgabe wird eingeschränkt und dann geprüft, bevor sie deinen Vault berührt.
 
-[![Lizenz: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](https://github.com/johannes-kaindl/vault-crews/blob/main/LICENSE) [![Doku: CC BY-SA 4.0](https://img.shields.io/badge/docs-CC%20BY--SA%204.0-lightgrey.svg)](https://github.com/johannes-kaindl/vault-crews/blob/main/LICENSE-DOCS) [![Release](https://img.shields.io/github/v/release/johannes-kaindl/vault-crews?label=release)](https://github.com/johannes-kaindl/vault-crews/releases) [![Obsidian](https://img.shields.io/badge/obsidian-1.15.1%2B%20·%20nur%20Desktop-purple)](https://obsidian.md)
+[![Lizenz: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](https://github.com/johannes-kaindl/vault-crews/blob/main/LICENSE) [![Doku: CC BY-SA 4.0](https://img.shields.io/badge/docs-CC%20BY--SA%204.0-lightgrey.svg)](https://github.com/johannes-kaindl/vault-crews/blob/main/LICENSE-DOCS) [![Release](https://img.shields.io/github/v/release/johannes-kaindl/vault-crews?label=release)](https://github.com/johannes-kaindl/vault-crews/releases) [![Obsidian](https://img.shields.io/badge/obsidian-1.16.2%2B%20·%20nur%20Desktop-purple)](https://obsidian.md)
 
 > [🇬🇧 English](https://github.com/johannes-kaindl/vault-crews/blob/main/README.md) · 🇩🇪 Deutsch
 >

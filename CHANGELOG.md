@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Requires Obsidian 1.16.2 or later.
+
+### Fixed
+
+- Docs: the README badge names the required Obsidian version and the denylist names the crew root folder.
+
 ## [0.38.0] — 2026-12-22
 
 ### Added
