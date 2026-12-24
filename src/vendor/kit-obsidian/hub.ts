@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/obsidian/hub.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/obsidian/hub.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { Menu, setIcon, setTooltip } from "obsidian";
 
 /**
@@ -438,10 +438,9 @@ export const HUB_CSS = `
   flex: 0 0 auto;
   border-bottom: 1px solid var(--background-modifier-border);
 }
-/* box-shadow: none nimmt dem nativen <button> nur seinen Ruhe-Schatten. Obsidians
-   Fokusring bleibt: button:focus-visible { box-shadow: 0 0 0 3px … } hat mit (0,1,1) die
-   höhere Spezifität als .okit-hub-tab (0,1,0) — geprüft in Obsidians app.css. */
-.okit-hub-tab {
+/* Selektor button.okit-hub-tab (0,1,1) statt .okit-hub-tab (0,1,0): Obsidians 'button'-Regel (0,1,1) malte sonst den Knopfgrund in die Leiste. So stark wie Obsidians 'button:focus-visible'
+   und später im Stylesheet, hebt box-shadow: none auch dessen Fokusring auf; darum setzt die Regel 'button.okit-hub-tab:focus-visible' ihn unten selbst. */
+button.okit-hub-tab {
   display: flex;
   flex: 1 1 auto;                  /* (2) Basis = Inhaltsbreite, sonst bricht nichts um */
   min-width: 0;                    /* (3) hebt min-width:auto auf, sonst sprengt ein langes Label die Zeile */
@@ -466,8 +465,9 @@ export const HUB_CSS = `
 /* Option iconOnlyBelow (seit Welle 40): unter der Breite zeigt jeder Tab nur das Icon; das Label-Element ist weg, der Name steht im aria-label am Tab. */
 .okit-hub-tabs.is-icon-only .okit-hub-tab-label { display: none; }
 .okit-hub-tabs.is-icon-only .okit-hub-tab { min-width: calc(var(--size-4-10) + var(--size-4-1)); padding-inline: var(--size-4-2); }   /* 44 px Tippfläche */
-.okit-hub-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
-.okit-hub-tab.is-active { color: var(--text-normal); border-bottom-color: var(--interactive-accent); }
+button.okit-hub-tab:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+button.okit-hub-tab:focus-visible { box-shadow: 0 0 0 3px var(--background-modifier-border-focus); }
+button.okit-hub-tab.is-active { color: var(--text-normal); border-bottom-color: var(--interactive-accent); }
 /* Menü-Modus (Option overflow "menu", seit 0.107.0): die Leiste bleibt einzeilig, was nicht passt, liegt hinter dem Knopf.
    Die Tabs behalten Flex-Basis auto und dürfen nur schrumpfen, wenn ein einzelner Tab breiter ist als die Zeile (dann kürzt das Label-Span). is-measuring
    zwingt die natürliche Breite, mit der das Skript misst; is-overflow nimmt einen Tab aus der Zeile, er bleibt über das Menü erreichbar. */

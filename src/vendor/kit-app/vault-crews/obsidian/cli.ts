@@ -1,14 +1,14 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/cli.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // The plugin's actions at the Obsidian CLI (`vault-crews:<name>`), under the contract of the kit (`cli-actions`).
-// Each action translates what the plugin already does into an answer; the work stays in `main.ts` and the core. No action starts a
-// run, calls a model or shows an endpoint address or a key. The answers are English and do not go through the plugin's i18n.
+// Each action translates what the plugin already does into an answer; the work stays in `main.ts` and the core. Only `run` starts a
+// run (through the queue of the plugin API, so a crew writes what its file and the settings allow). No action shows an endpoint address or a key. The answers are English and do not go through the plugin's i18n.
 import { utcIso } from "../../../kit/local-stamp";
 import type { UndoPreparation } from "../core/undo-plan";
 import type { RunStatus } from "../core/types";
 import { ExampleInstallError } from "../core/install-examples";
 import type { CliAction } from "../../../kit-obsidian/cli-actions";
-import { CliActionError, cliCount, cliStateText, type CliOutcome } from "../../../kit/cli-contract";
-import type { CrewInfo } from "../../../kit/vault-crews-source";
+import { CliActionError, cliCount, cliStateText, type CliOutcome, type CliRunOutcome } from "../../../kit/cli-contract";
+import type { CrewInfo, CrewRunStatus, CrewRunTicket, CrewsApiError } from "../../../kit/vault-crews-source";
 
 /** The last run as the history card of the panel shows it, with the id of its crew. */
 export interface CliLastRun {
@@ -49,7 +49,13 @@ export interface CrewsCliHost {
   listCrews(): CrewInfo[];
   strayCrewFiles(): number;
   queueStatus(): { running: { ticket: string; crewId: string } | null; queued: number };
+  /** Zahl der Läufe, die auf die Freigabe warten (anwenden lässt sich nur in der App). */
+  waitingRuns(): number;
   lastRun(): CliLastRun | null;
+  /** How the last run of the queue ended since the plugin was loaded, whether it wrote or not; `null` before the first. */
+  lastOutcome(): CrewRunStatus | null;
+  /** The call behind `api.run`: checks the crew file fresh and puts the run into the queue. */
+  startRun(crewId: string, notes: string[]): Promise<CrewRunTicket | CrewsApiError>;
   fileExists(path: string): Promise<boolean>;
   errorText(errorKind: string): string;
   /** The first half of "Undo last run": what it would put back. Writes nothing. */
@@ -70,6 +76,49 @@ function undoWriteScope(host: CrewsCliHost): string {
   const last = host.lastRun();
   if (last === null || !last.undoable) return "";
   return cliStateText(host.listCrews().find((c) => c.id === last.crewId)?.writeScope.join(", ") ?? "");
+}
+
+/** The status of a run in the words of the contract. A run that waits for approval has written nothing of what it set out to do. */
+function runOutcome(status: CrewRunStatus | null): CliRunOutcome {
+  switch (status) {
+    case null: return "never";
+    case "ok": return "ok";
+    case "partial":
+    case "pending": return "incomplete";
+    case "aborted": return "cancelled";
+    case "failed":
+    case "refused": return "failed";
+  }
+}
+
+/** What a call of `run` names: the crew and the notes, checked against the crew list. Throws what keeps the run from starting. */
+async function plannedRun(host: CrewsCliHost, values: Readonly<Record<string, string>>): Promise<{ crew: CrewInfo; notes: string[] }> {
+  const id = values.crew?.trim() ?? "";
+  if (id === "") throw new CliActionError("usage", "no crew is named", 'Give crew=<id>; the ids are listed by "list-crews".');
+  await host.crewsReady();
+  const crew = host.listCrews().find((c) => c.id === id);
+  if (crew === undefined) throw new CliActionError("not-found", `there is no crew with the id ${cliStateText(id)}`, 'The ids are listed by "list-crews".');
+  if (!crew.valid) throw new CliActionError("refused", "the crew file has an error", "Open the crew in Obsidian.");
+  const notes = (values.notes ?? "").split("|").map((n) => n.trim()).filter((n) => n !== "");
+  if (notes.length > 0 && !crew.acceptsNotes) throw new CliActionError("usage", "this crew does not accept notes", "Leave notes= away.");
+  if (notes.length === 0 && crew.acceptsNotes) throw new CliActionError("usage", "this crew needs notes", "Give notes=<path> (several with |).");
+  const { running, queued } = host.queueStatus();
+  if (running !== null || queued > 0) throw new CliActionError("refused", "a run is already under way", 'Wait for it (status), or stop it with "abort".');
+  return { crew, notes };
+}
+
+function runStartedOutcome(crew: CrewInfo, notes: readonly string[], ticket: string | null): CliOutcome {
+  const approval = crew.review ? " It asks for approval: the planned actions wait in the sidebar of the plugin and nothing is written before that." : "";
+  return {
+    summary: `${ticket === null ? "Would start" : "Started"} the crew ${crew.id}.${approval}`,
+    effect: "started",
+    details: [
+      `writes to: ${crew.writeScope.join(", ") || "nothing"}`,
+      ...notes.map((n) => `note: ${n}`),
+      "Follow it with the status command (run_active, last_run_outcome); the run log is under runs/ in the crew folder.",
+    ],
+    data: { crew_id: crew.id, ticket, notes: [...notes], needs_approval: crew.review },
+  };
 }
 
 /** What `vault-crews:status` shows: switches, limits, counts and the run state. */
@@ -95,8 +144,10 @@ export function crewsCliState(host: CrewsCliHost): Record<string, unknown> {
     run_active: queue.running !== null,
     run_crew: cliStateText(queue.running?.crewId ?? ""),
     runs_queued: queue.queued,
+    runs_waiting: host.waitingRuns(),
     last_run_crew: cliStateText(last?.crewId ?? ""),
     last_run_status: cliStateText(last?.status ?? ""),
+    last_run_outcome: runOutcome(host.lastOutcome()),
     last_run_when: last === null ? "" : iso(last.when),
     last_run_writes: last?.writes ?? 0,
     last_run_error_kind: cliStateText(last?.errorKind ?? ""),
@@ -219,7 +270,40 @@ function abortOutcome(host: CrewsCliHost, act: boolean): CliOutcome {
 
 /** The actions of this plugin; `status` is added by the kit. */
 export function crewsCliActions(host: CrewsCliHost): CliAction[] {
+  // Two calls run side by side; the queue only knows of a run once the crew file has been read.
+  let starting = false;
   return [
+    {
+      name: "run",
+      description: "Run one crew, like its command in the app: a fixed local pipeline that asks a model and writes only inside the write scope of the crew. "
+        + "Answers as soon as the run is in the queue; the status command shows run_active and last_run_outcome. A crew that asks for approval writes nothing: its actions wait in the sidebar of the plugin. "
+        + "Refused while a run is under way.",
+      writes: true,
+      dryRun: true,
+      stateOnly: true,
+      writesTo: { description: "Notes inside the write scope of the crew (list-crews shows it) and the run log under runs/ in the crew folder.", state: "crew_folder" },
+      runs: { state: "run_active", cancel: "abort", last: "last_run_outcome" },
+      params: [
+        { name: "crew", value: "<id>", description: "Id of the crew, as list-crews shows it", required: true },
+        { name: "notes", value: "<path|path>", description: "Vault paths of the notes to hand over, separated by |; only for crews that accept notes" },
+      ],
+      preview: async (call) => {
+        const { crew, notes } = await plannedRun(host, call.values);
+        return runStartedOutcome(crew, notes, null);
+      },
+      run: async (call) => {
+        if (starting) throw new CliActionError("refused", "a run is already being started", "Read its state with the status command.");
+        starting = true;
+        try {
+          const { crew, notes } = await plannedRun(host, call.values);
+          const accepted = await host.startRun(crew.id, notes);
+          if ("error" in accepted) throw new CliActionError(accepted.error === "invalid-input" ? "usage" : "refused", accepted.message, 'Check the call against "list-crews".');
+          return runStartedOutcome(crew, notes, accepted.ticket);
+        } finally {
+          starting = false;
+        }
+      },
+    },
     {
       name: "list-crews",
       description: "List the crews: id, name, description, whether the crew file is valid, whether it accepts notes and where it may write.",

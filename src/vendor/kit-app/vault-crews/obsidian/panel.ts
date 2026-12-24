@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Run-Panel (Spec §6.2 + UI-STANDARD §4): ein einziger View mit interner
 // Tab-Navigation (Titel → Hub-Tab-Leiste mit Panels → optionale Statuszeile). Die Tab-Leiste
 // ist der Kit-Hub (`buildHubInto`); die View hält runState (aus Orchestrator-Events), den
@@ -13,6 +13,8 @@ import { buildStatus, paintStatus } from "../../../kit-obsidian/status-indicator
 import { t } from "../../../kit/i18n";
 import { buildHubInto, type HubController, type HubPanel } from "../../../kit-obsidian/hub";
 import { buildStreamArea, type StreamArea } from "../../../kit-obsidian/stream-area";
+import { buildReviewList, type ReviewListStrings } from "../../../kit-obsidian/review-list";
+import type { WaitingCardVM } from "../core/preview-view";
 import type { RunEvent } from "../core/ports";
 import type { ErrorKind, RunStatus, TaskModel } from "../core/types";
 import type { CrewModelRow } from "../core/model-resolution";
@@ -57,9 +59,29 @@ export interface PanelHost {
   openSettings(): void;
   /** Wie viele Übergaben der Plugin-API auf den laufenden Lauf warten. */
   getQueuedCount(): number;
+  /** Läufe, die auf die Freigabe warten, als fertige Karten. */
+  getWaitingCards(): WaitingCardVM[];
+  /** Läufe, deren Protokoll sich nicht lesen lässt. */
+  getUnreadableRuns(): readonly string[];
+  tickWaiting(runId: string, actionId: string, on: boolean): void;
+  tickAllWaiting(runId: string, on: boolean): void;
+  applyWaiting(runId: string): void;
+  discardWaiting(runId: string): void;
+  openWaitingTarget(runId: string, actionId: string): void;
+  openRunLog(runId: string): void;
 }
 
 const TAB_ICON: Record<NavState, string> = { crews: "users", history: "history" };
+
+function reviewStrings(): ReviewListStrings {
+  return {
+    accept: t("preview.accept"), reject: t("preview.reject"), comment: "", reply: "", resolve: "", reopen: "",
+    acceptAll: t("preview.acceptAll"), rejectAll: t("preview.rejectAll"), openCount: (n) => t("preview.count", n),
+    empty: "", stale: "", orphan: "",
+    kind: { insertion: t("preview.kind.append"), deletion: t("preview.kind.section"), substitution: t("preview.kind.section") },
+    decided: { accepted: t("preview.chosen"), rejected: t("preview.leftOut") },
+  };
+}
 
 export class RunPanelView extends ItemView {
   private runState: RunState = { kind: "idle" };
@@ -77,6 +99,10 @@ export class RunPanelView extends ItemView {
   private thinkOpen = false;
   // Aufklapp-Zustand der Modell-Zeilen je Crew (`<details>`): gehört wie `thinkOpen` zur Navigation und überlebt volle Renders.
   private readonly modelsOpen = new Set<string>();
+
+  // Der Platz der wartenden Läufe und was ein Neuzeichnen nicht verlieren darf (welche Läufe aufgeklappt sind).
+  private waitingHost: HTMLElement | null = null;
+  private readonly waitingOpen = new Map<string, boolean>();
 
   constructor(leaf: WorkspaceLeaf, private readonly host: PanelHost) {
     super(leaf);
@@ -130,9 +156,20 @@ export class RunPanelView extends ItemView {
     this.render();
   }
 
+  /** Der Lauf `runId` wurde rückgängig gemacht oder verworfen: die Ergebnis-Karte bietet „Undo“ nicht mehr an (der Lauf-Zustand kommt aus den Events, nicht aus den Einstellungen). */
+  markUndone(runId: string): void {
+    if (this.runState.kind === "done" && this.runState.result.runId === runId) this.runState = { ...this.runState, result: { ...this.runState.result, undoable: false } };
+    this.render();
+  }
+
   /** Die Zahl wartender Übergaben hat sich geändert: nur der Platz am Panel-Boden wird neu gezeichnet. */
   refreshQueue(): void {
     this.renderStatus();
+  }
+
+  /** Die wartenden Läufe haben sich geändert: nur ihr Abschnitt wird neu gezeichnet, ein laufender Antworttext bleibt stehen. */
+  refreshWaiting(): void {
+    this.renderWaiting();
   }
 
   private render(): void {
@@ -173,7 +210,7 @@ export class RunPanelView extends ItemView {
       // an einem versteckten Knoten, und der nächste onShow zeichnet frisch.
       onHide: () => {
         container?.empty();
-        if (id === "crews") this.streamArea = null;
+        if (id === "crews") { this.streamArea = null; this.waitingHost = null; }
       },
       destroy: () => {},
     };
@@ -194,8 +231,71 @@ export class RunPanelView extends ItemView {
     // container.empty() wirft den bisherigen Streaming-Antwortbereich weg — die Referenz muss
     // bei jedem Neuzeichnen des Crews-Tabs zurückgesetzt werden, sonst zeigt der Fast-Path auf
     // einen toten Node.
-    if (id === "crews") this.streamArea = null;
+    if (id === "crews") {
+      this.streamArea = null;
+      this.waitingHost = container.createDiv({ cls: "vault-crews-waiting" });
+      this.renderWaiting();
+    }
     this.renderBody(container.createDiv({ cls: "vault-crews-content" }), vm.body);
+  }
+
+  private renderWaiting(): void {
+    const root = this.waitingHost;
+    if (root === null) return;
+    const cards = this.host.getWaitingCards();
+    const unreadable = this.host.getUnreadableRuns();
+    const focus = this.focusedPlace(root);
+    root.empty();
+    if (cards.length + unreadable.length === 0) return;
+    root.createDiv({ cls: "vault-crews-section-heading", text: t("preview.section", cards.length + unreadable.length) });
+    cards.forEach((card, i) => { this.renderWaitingCard(root, card, i === 0); });
+    for (const runId of unreadable) this.link(root.createDiv({ cls: "vault-crews-waiting-unreadable" }), t("preview.unreadable", runId), () => { this.host.openRunLog(runId); });
+    if (focus !== null) this.places(root, focus.run)[focus.index]?.focus({ preventScroll: true });
+  }
+
+  private renderWaitingCard(root: HTMLElement, card: WaitingCardVM, oldest: boolean): void {
+    const details = root.createEl("details", { cls: "vault-crews-waiting-run", attr: { "data-run": card.runId } });
+    details.open = this.waitingOpen.get(card.runId) ?? oldest;
+    details.addEventListener("toggle", () => { this.waitingOpen.set(card.runId, details.open); });
+    details.createEl("summary", { cls: "vault-crews-waiting-heading", text: card.heading });
+    for (const hint of card.hints) details.createDiv({ cls: "vault-crews-waiting-hint", text: hint });
+    buildReviewList(details, {
+      items: card.items, strings: reviewStrings(), commentable: false,
+      onAction: (action, id) => {
+        if (action === "jump") this.host.openWaitingTarget(card.runId, id);
+        else if (action === "accept" || action === "reject") this.host.tickWaiting(card.runId, id, action === "accept");
+      },
+      onBulk: (action) => { this.host.tickAllWaiting(card.runId, action === "accept-all"); },
+    });
+    this.link(details, t("preview.openLog"), () => { this.host.openRunLog(card.runId); });
+    const reason = card.phase === "idle" ? card.applyLocked : t("preview.applying");
+    if (reason !== null) details.createDiv({ cls: "vault-crews-waiting-reason", text: reason });
+    const actions = details.createDiv({ cls: "vault-crews-summary-actions" });
+    const apply = actions.createEl("button", { cls: "mod-cta", text: card.applyLabel });
+    apply.disabled = card.applyLocked !== null || card.phase !== "idle";
+    apply.addEventListener("click", () => { this.host.applyWaiting(card.runId); });
+    const discard = actions.createEl("button", { text: card.discardLabel });
+    discard.disabled = card.phase !== "idle";
+    discard.addEventListener("click", () => { this.host.discardWaiting(card.runId); });
+  }
+
+  private link(parent: HTMLElement, text: string, onClick: () => void): void {
+    const a = parent.createEl("a", { cls: "vault-crews-waiting-link", text, attr: { href: "#", role: "button" } });
+    a.addEventListener("click", (ev) => { ev.preventDefault(); onClick(); });
+  }
+
+  /** Die fokussierbaren Elemente eines Laufs, in Dokumentreihenfolge. */
+  private places(root: HTMLElement, run: string): HTMLElement[] {
+    const card = Array.from(root.children as unknown as ArrayLike<HTMLElement>).find((c) => c.getAttribute("data-run") === run);
+    return card ? Array.from(card.querySelectorAll?.<HTMLElement>("summary, button, a, [tabindex]") ?? []) : [];
+  }
+
+  private focusedPlace(root: HTMLElement): { run: string; index: number } | null {
+    const active = root.ownerDocument?.activeElement as HTMLElement | null | undefined;
+    const run = active?.closest?.("[data-run]")?.getAttribute("data-run");
+    if (!active || !run) return null;
+    const index = this.places(root, run).indexOf(active);
+    return index < 0 ? null : { run, index };
   }
 
   private renderStatus(): void {

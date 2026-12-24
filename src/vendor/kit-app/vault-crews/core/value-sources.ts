@@ -1,7 +1,8 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/value-sources.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/value-sources.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Wertemengen aus dem Bestand (`values` an `frontmatter.set`): was ein Feld annehmen darf, wird vor dem Modellaufruf aus dem Vault
  *  gelesen (Tags, Namen von Notizen) oder aus der Crew-Datei genommen (feste Liste) und wie jede andere Wertemenge in Kurzformen
  *  (Slugs) übersetzt. Das Modell sieht nur die Kurzformen; der Executor mappt sie byte-genau zurück (Stufe 2). */
+import { t } from '../../../kit/i18n';
 import { foldCase } from '../../../kit/fold-case';
 import { wikilinkOf } from '../../../kit/frontmatter';
 import { checkFixedFolder } from './paths';
@@ -28,26 +29,26 @@ async function gather(key: string, src: ValueSource, meta: MetadataPort): Promis
 	const label = `values.${key}`;
 	const notes: string[] = [];
 	if (src.kind === 'list') {
-		if (src.list.length > VALUES_MAX) notes.push(`${label}: ${VALUES_MAX} von ${src.list.length} Werten, der Rest fehlt in der Wertemenge`);
+		if (src.list.length > VALUES_MAX) notes.push(t('values.listCut', label, VALUES_MAX, src.list.length));
 		return { entries: src.list.slice(0, VALUES_MAX).map((v) => ({ name: v, value: v })), notes };
 	}
 	if (src.kind === 'tags') {
 		const all = await meta.listTags();
 		// Häufigste zuerst, bei Gleichstand alphabetisch: die Kürzung trifft die seltenen Tags und ist bei jedem Lauf dieselbe.
 		const sorted = [...all].sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
-		if (sorted.length > VALUES_MAX) notes.push(`${label}: ${VALUES_MAX} von ${sorted.length} Tags (die häufigsten zuerst), der Rest fehlt in der Wertemenge`);
+		if (sorted.length > VALUES_MAX) notes.push(t('values.tagsCut', label, VALUES_MAX, sorted.length));
 		return { entries: sorted.slice(0, VALUES_MAX).map((t) => ({ name: t.tag, value: t.tag })), notes };
 	}
 	// limit + 1: kommt mehr zurück als erlaubt, ist die Kürzung erkennbar.
 	const names = await meta.recentNoteNames(src.folder, VALUES_MAX + 1);
 	if (names.length > VALUES_MAX) {
-		notes.push(`${label}: die ${VALUES_MAX} zuletzt geänderten Notizen aus „${src.folder}“; es gibt weitere, sie fehlen in der Wertemenge`);
+		notes.push(t('values.notesCut', label, VALUES_MAX, src.folder));
 	}
 	const entries: Entry[] = [];
 	for (const name of names.slice(0, VALUES_MAX)) {
 		const link = noteLink(name);
 		if (link === null) {
-			notes.push(`${label}: „${name}“ fehlt in der Wertemenge, der Name lässt sich nicht als Wikilink schreiben (nicht erlaubt: [ ] # ^ | und Steuerzeichen, kein leerer Name)`);
+			notes.push(t('values.noLink', label, name));
 			continue;
 		}
 		entries.push({ name, value: link });
@@ -75,7 +76,7 @@ export async function resolveValueTables(
 		for (const e of gathered.entries) {
 			const slug = Object.hasOwn(byName.toSlug, e.name) ? byName.toSlug[e.name] : undefined;
 			if (slug === undefined) {
-				notes.push(`${label}: „${e.name}“ hat keine brauchbare Kurzform und fehlt in der Wertemenge`);
+				notes.push(t('values.noSlug', label, e.name));
 				continue;
 			}
 			if (Object.hasOwn(toSlug, e.value)) continue;   // derselbe Wert zweimal
@@ -85,11 +86,11 @@ export async function resolveValueTables(
 			// Die Kurzform allein (ohne Zähler) zeigt, ob dieser Wert sie mit einem früheren teilen müsste.
 			const base = buildSlugTable([e.name]).toSlug[e.name];
 			if (base !== undefined && base !== slug) {
-				notes.push(`${label}: „${e.name}“ hat die gleiche Kurzform wie „${owner.get(base) ?? base}“ (${base}) und heißt für das Modell ${slug}`);
+				notes.push(t('values.sameSlug', label, e.name, owner.get(base) ?? base, base, slug));
 			}
 		}
 		if (Object.keys(fromSlug).length === 0) {
-			notes.push(`${label}: keine Werte gefunden, jede Antwort für dieses Feld wird abgelehnt`);
+			notes.push(t('values.empty', label));
 		}
 		tables[key] = { toSlug, fromSlug };
 	}
@@ -117,12 +118,12 @@ export async function resolveDestinations(
 		for (const folder of await meta.listFolders(spec.destinationsFrom)) {
 			const name = folder.slice(folder.lastIndexOf('/') + 1);
 			if (foldCase(name) === NO_DESTINATION) {
-				notes.push(`destinations_from: „${folder}“ fehlt in der Liste, der Name „${NO_DESTINATION}“ ist für „Notiz bleibt“ reserviert`);
+				notes.push(t('values.reserved', folder, NO_DESTINATION));
 				continue;
 			}
 			const problem = checkFixedFolder(folder, team, denylist);
 			if (problem !== null) {
-				notes.push(`destinations_from: ${problem}, der Ordner fehlt in der Liste`);
+				notes.push(t('values.folderDropped', problem));
 				continue;
 			}
 			if (seen.has(foldCase(folder))) continue;
@@ -131,10 +132,10 @@ export async function resolveDestinations(
 		}
 		const slots = Math.max(0, DESTINATIONS_FROM_MAX - destinations.length);
 		if (eligible.length > slots) {
-			notes.push(`destinations_from: ${slots} von ${eligible.length} Unterordnern (alphabetisch, höchstens ${DESTINATIONS_FROM_MAX} Ziele), der Rest fehlt in der Liste`);
+			notes.push(t('values.foldersCut', slots, eligible.length, DESTINATIONS_FROM_MAX));
 		}
 		for (const folder of eligible.slice(0, slots)) destinations.push({ folder, when: null });
 	}
-	if (destinations.length === 0) notes.push(`keine Zielordner gefunden, jede Antwort außer ${NO_DESTINATION} wird abgelehnt`);
+	if (destinations.length === 0) notes.push(t('values.noFolders', NO_DESTINATION));
 	return { destinations, notes };
 }

@@ -1,9 +1,10 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Eingebaute, versionierte Output-Schemata (Spec §3.4): bewusst KEINE user-definierbare
  *  Schema-DSL in V1 und kein Ajv (eval-Compile). Jedes Schema validiert das LLM-JSON UND
  *  erzeugt daraus die deterministische Aktionsliste — ein einziger Übergabepunkt.
  *  Quellbindung macht Pfad-Halluzination strukturell unmöglich; Slug-Rück-Mapping passiert
  *  HIER (der Executor kennt keine SlugTables, Skelett-ExecutorContext). */
+import { t } from '../../../kit/i18n';
 import { serializeFrontmatter, wikilinkOf } from '../../../kit/frontmatter';
 import { expandTarget } from './paths';
 import type { Action, CollectedFile, Destination, FmValue, FrontmatterPatchAction, NoteCreateAction, NoteMoveAction, OutputSpec, SchemaId, SlugTableData } from './types';
@@ -22,6 +23,8 @@ export interface SchemaDef {
 	promptContract: string;
 	/** One-Shot-Minimalbeispiel für den Prompt — bei kleinen Modellen wirksamer als Schema-Prosa. */
 	outputExample: string;
+	/** Die Rahmenzeilen des Prompts bleiben deutsch, unabhängig von der Sprache (Wortlaut von briefing-v1, Golden-Test). */
+	germanFrame?: boolean;
 	validate(
 		json: unknown,
 		sources: CollectedFile[],
@@ -43,28 +46,28 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 	return {
 		id: 'frontmatter.set',
 		outputFormat: 'json',
-		promptContract:
-			'Antworte ausschließlich mit einem JSON-Objekt in einem ```json-Block, keine Erklärungen davor oder danach.',
-		outputExample: '{"items": [{"path": "Aufgaben/beispiel.md", "set": {"priority": "mittel", "tags": ["arbeit", "notiz"]}}]}',
+		// Getter: `BUILTIN_SCHEMAS` entsteht beim Laden des Moduls, die Sprache steht erst beim Lauf fest.
+		get promptContract() { return t('prompt.jsonOnly'); },
+		get outputExample() { return t('prompt.triageExample'); },
 		validate(json, sources, slugTables, _target) {
 			const errors: string[] = [];
 			if (!isPlainObject(json) || !Array.isArray(json.items)) {
-				return { ok: false, errors: ['items: fehlt oder ist keine Liste'] };
+				return { ok: false, errors: [`items: ${t('val.missingList')}`] };
 			}
 			const items: unknown[] = json.items;
-			if (items.length > MAX_TRIAGE_ITEMS) errors.push(`items: ${items.length} überschreitet Maximum ${MAX_TRIAGE_ITEMS}`);
+			if (items.length > MAX_TRIAGE_ITEMS) errors.push(`items: ${t('val.overMax', items.length, MAX_TRIAGE_ITEMS)}`);
 			const knownPaths = new Set(sources.map((s) => s.path));
 			const actions: FrontmatterPatchAction[] = [];
 			for (let i = 0; i < items.length; i++) {
 				const item: unknown = items[i];
-				if (!isPlainObject(item)) { errors.push(`items[${i}]: ist kein Objekt`); continue; }
+				if (!isPlainObject(item)) { errors.push(`items[${i}]: ${t('val.notObject')}`); continue; }
 				const path = typeof item.path === 'string' ? reference(item.path, knownPaths) : null;
-				if (path === null) { errors.push(`items[${i}].path: fehlt`); continue; }
+				if (path === null) { errors.push(`items[${i}].path: ${t('val.missing')}`); continue; }
 				if (!knownPaths.has(path)) {
-					errors.push(`items[${i}].path: '${path}' kommt im Quellmaterial nicht vor (Quellbindung)`);
+					errors.push(`items[${i}].path: ${t('val.notInSources', path)}`);
 					continue;
 				}
-				if (!isPlainObject(item.set)) { errors.push(`items[${i}].set: fehlt oder ist kein Objekt`); continue; }
+				if (!isPlainObject(item.set)) { errors.push(`items[${i}].set: ${t('val.missingObject')}`); continue; }
 				const set: Record<string, FmValue> = {};
 				const add: Record<string, (string | number)[]> = {};
 				for (const [rawKey, value] of Object.entries(item.set)) {
@@ -75,7 +78,7 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 					const clean = known ? (v: unknown): unknown => (typeof v === 'string' ? reference(v, known) : v) : newText;
 					const rawValue: unknown = Array.isArray(value) ? value.map(clean) : clean(value);
 					if (allowedKeys !== '*' && !allowedKeys.includes(key)) {
-						errors.push(`items[${i}].set.${key}: Feld nicht in allowed_keys (${allowedKeys.join(', ')})`);
+						errors.push(`items[${i}].set.${key}: ${t('val.keyNotAllowed', allowedKeys.join(', '))}`);
 						continue;
 					}
 					const adding = addTo.includes(key);
@@ -85,7 +88,7 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 						for (const el of rawValue) {
 							if (table) {
 								if (typeof el !== 'string' || !Object.hasOwn(table.fromSlug, el)) {
-									errors.push(`items[${i}].set.${key}: '${String(el)}' ist kein erlaubter Wert (${Object.keys(table.fromSlug).sort().join(', ')})`);
+									errors.push(`items[${i}].set.${key}: ${t('val.notAllowedValue', String(el), Object.keys(table.fromSlug).sort().join(', '))}`);
 									bad = true;
 									break;
 								}
@@ -93,7 +96,7 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 							} else if (typeof el === 'string' || typeof el === 'number') {
 								list.push(el);
 							} else {
-								errors.push(`items[${i}].set.${key}: unzulässiges Listen-Element '${String(el)}'`);
+								errors.push(`items[${i}].set.${key}: ${t('val.badElement', String(el))}`);
 								bad = true;
 								break;
 							}
@@ -103,7 +106,7 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 					}
 					if (table) {
 						if (typeof rawValue !== 'string' || !Object.hasOwn(table.fromSlug, rawValue)) {
-							errors.push(`items[${i}].set.${key}: '${String(rawValue)}' ist kein erlaubter Wert (${Object.keys(table.fromSlug).sort().join(', ')})`);
+							errors.push(`items[${i}].set.${key}: ${t('val.notAllowedValue', String(rawValue), Object.keys(table.fromSlug).sort().join(', '))}`);
 							continue;
 						}
 						if (adding) add[key] = [rawValue]; else set[key] = rawValue;
@@ -111,13 +114,13 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 					}
 					if (adding) {
 						if (typeof rawValue === 'string' || typeof rawValue === 'number') add[key] = [rawValue];
-						else errors.push(`items[${i}].set.${key}: unzulässiger Werttyp (das Feld wird ergänzt, erwartet Text, Zahl oder Liste)`);
+						else errors.push(`items[${i}].set.${key}: ${t('val.badAddType')}`);
 						continue;
 					}
 					if (typeof rawValue === 'string' || typeof rawValue === 'number' || rawValue === null) {
 						set[key] = rawValue;
 					} else {
-						errors.push(`items[${i}].set.${key}: unzulässiger Werttyp`);
+						errors.push(`items[${i}].set.${key}: ${t('val.badType')}`);
 					}
 				}
 				actions.push({ type: 'frontmatter.patch', path, set, remove: [], ...(Object.keys(add).length > 0 ? { add } : {}) });
@@ -128,19 +131,18 @@ export function makeFrontmatterSet(allowedKeys: string[] | '*', addTo: string[] 
 	};
 }
 
-const SECTION_CONTRACT_TAIL = 'als Markdown-Text — kein JSON, keine Code-Fence, keine Erklärungen davor oder danach.';
-const NEUTRAL_EXAMPLE = '## Zusammenfassung\n- Kernaussage eins\n- Kernaussage zwei';
+const BRIEFING_CONTRACT = 'Antworte ausschließlich mit dem fertigen Briefing als Markdown-Text — kein JSON, keine Code-Fence, keine Erklärungen davor oder danach.';
 
 /** Der Text, den ein Modell als reinen Markdown-Text liefert (Denkblöcke und Zaun entfernt der Output-Validator vorher): nicht leer,
  *  höchstens `maxChars`. Gibt die Fehler zurück; `text` ist dann nicht zu verwenden. */
 function checkMarkdown(text: unknown, maxChars: number, target: string | null, action: string): string[] {
 	const errors: string[] = [];
 	if (typeof text !== 'string' || text.trim().length === 0) {
-		errors.push('markdown: leer oder kein Text');
+		errors.push(`markdown: ${t('val.empty')}`);
 	} else if (text.length > maxChars) {
-		errors.push(`markdown: ${text.length} Zeichen überschreiten Maximum ${maxChars}`);
+		errors.push(`markdown: ${t('val.tooLong', text.length, maxChars)}`);
 	}
-	if (target === null) errors.push(`target: actions-Task ohne target kann ${action} nicht anwenden`);
+	if (target === null) errors.push(`target: ${t('val.noTarget', action)}`);
 	return errors;
 }
 
@@ -150,12 +152,11 @@ export function makeSectionWrite(maxChars: number, wording: 'briefing' | 'neutra
 	return {
 		id: 'section.write',
 		outputFormat: 'text',
-		promptContract: wording === 'briefing'
-			? `Antworte ausschließlich mit dem fertigen Briefing ${SECTION_CONTRACT_TAIL}`
-			: `Antworte ausschließlich mit dem fertigen Abschnitt ${SECTION_CONTRACT_TAIL}`,
-		outputExample: wording === 'briefing'
-			? '## Heute fällig\n- Beispiel-Aufgabe\n\n## Überfällig\n- …\n\n## Eine nächste Handlung\n- …'
-			: NEUTRAL_EXAMPLE,
+		get promptContract() { return wording === 'briefing' ? BRIEFING_CONTRACT : t('prompt.sectionContract'); },
+		get outputExample() {
+			return wording === 'briefing' ? '## Heute fällig\n- Beispiel-Aufgabe\n\n## Überfällig\n- …\n\n## Eine nächste Handlung\n- …' : t('prompt.markdownExample');
+		},
+		...(wording === 'briefing' ? { germanFrame: true } : {}),
 		validate(json, _sources, _slugTables, target) {
 			const text = json;
 			const errors = checkMarkdown(text, maxChars, target, 'section.write');
@@ -170,8 +171,8 @@ export function makeTextAppend(maxChars: number, heading: string | null): Schema
 	return {
 		id: 'text.append',
 		outputFormat: 'text',
-		promptContract: `Antworte ausschließlich mit dem Text, der angehängt wird, ${SECTION_CONTRACT_TAIL}`,
-		outputExample: NEUTRAL_EXAMPLE,
+		get promptContract() { return t('prompt.appendContract'); },
+		get outputExample() { return t('prompt.markdownExample'); },
 		validate(json, _sources, _slugTables, target) {
 			const text = json;
 			const errors = checkMarkdown(text, maxChars, target, 'text.append');
@@ -192,11 +193,11 @@ export const TITLE_MAX_CHARS = 120;
  *  `Untitled` (`...`) oder lässt ihn als bloßes Emoji stehen, beides keine Notiz, die jemand finden will. */
 function titleProblem(title: string): string | null {
 	const length = [...title].length;
-	if (length === 0) return 'ist leer';
-	if (length > TITLE_MAX_CHARS) return `${length} Zeichen überschreiten Maximum ${TITLE_MAX_CHARS}`;
-	if (/[/\\]/.test(title)) return 'enthält / oder \\ (der Titel ist ein Dateiname, kein Pfad)';
-	if ([...title].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp < 0x20 || cp === 0x7f; })) return 'enthält Steuerzeichen oder Zeilenumbrüche';
-	if (!/[\p{L}\p{N}]/u.test(title)) return 'braucht mindestens einen Buchstaben oder eine Ziffer';
+	if (length === 0) return t('val.titleEmpty');
+	if (length > TITLE_MAX_CHARS) return t('val.tooLong', length, TITLE_MAX_CHARS);
+	if (/[/\\]/.test(title)) return t('val.titlePath');
+	if ([...title].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp < 0x20 || cp === 0x7f; })) return t('val.titleControl');
+	if (!/[\p{L}\p{N}]/u.test(title)) return t('val.titleNoLetter');
 	return null;
 }
 
@@ -216,25 +217,22 @@ export function makeNotesCreate(spec: Extract<OutputSpec, { family: 'notes.creat
 	return {
 		id: 'notes.create',
 		outputFormat: 'json',
-		promptContract:
-			'Antworte ausschließlich mit einem JSON-Objekt in einem ```json-Block, keine Erklärungen davor oder danach. '
-			+ `Jeder Eintrag in items wird eine neue Notiz: title ist ihr Name (ein Dateiname, kein Pfad, höchstens ${TITLE_MAX_CHARS} Zeichen), `
-			+ `body ihr Text. Höchstens ${spec.maxItems} Einträge; nichts zu tun heißt eine leere Liste.`,
-		outputExample: '{"items": [{"title": "Angebot an Meyer schicken", "body": "Bis Freitag, Vorlage vom letzten Mal."}]}',
+		promptContract: `${t('prompt.jsonOnly')} ${t('prompt.notesContract', TITLE_MAX_CHARS, spec.maxItems)}`,
+		outputExample: t('prompt.notesExample'),
 		validate(json, _sources, _slugTables, _target) {
-			if (!isPlainObject(json) || !Array.isArray(json.items)) return { ok: false, errors: ['items: fehlt oder ist keine Liste'] };
+			if (!isPlainObject(json) || !Array.isArray(json.items)) return { ok: false, errors: [`items: ${t('val.missingList')}`] };
 			const items: unknown[] = json.items;
 			const errors: string[] = [];
-			if (items.length > spec.maxItems) errors.push(`items: ${items.length} überschreitet max_items ${spec.maxItems}`);
+			if (items.length > spec.maxItems) errors.push(`items: ${t('val.overMaxItems', items.length, spec.maxItems)}`);
 			const actions: NoteCreateAction[] = [];
 			for (let i = 0; i < items.length; i++) {
 				const item: unknown = items[i];
-				if (!isPlainObject(item)) { errors.push(`items[${i}]: ist kein Objekt`); continue; }
-				if (typeof item.title !== 'string') { errors.push(`items[${i}].title: fehlt oder ist kein Text`); continue; }
+				if (!isPlainObject(item)) { errors.push(`items[${i}]: ${t('val.notObject')}`); continue; }
+				if (typeof item.title !== 'string') { errors.push(`items[${i}].title: ${t('val.missingText')}`); continue; }
 				const title = normalizeModelChars(item.title).trim();
 				const problem = titleProblem(title);
 				if (problem !== null) { errors.push(`items[${i}].title: ${problem}`); continue; }
-				if (typeof item.body !== 'string') { errors.push(`items[${i}].body: fehlt oder ist kein Text`); continue; }
+				if (typeof item.body !== 'string') { errors.push(`items[${i}].body: ${t('val.missingText')}`); continue; }
 				const body = normalizeModelChars(item.body).trim();
 				actions.push({ type: 'note.create', path: `${folder}/${title}.md`, content: body === '' ? head : `${head}\n${body}\n` });
 			}
@@ -258,39 +256,36 @@ export function makeNoteFile(destinations: Destination[]): SchemaDef {
 	return {
 		id: 'note.file',
 		outputFormat: 'json',
-		promptContract:
-			'Antworte ausschließlich mit einem JSON-Objekt in einem ```json-Block, keine Erklärungen davor oder danach. '
-			+ 'Jeder Eintrag in items ordnet eine Notiz einem Ordner zu: path ist der Pfad der Notiz aus dem Material, '
-			+ `to genau einer der folgenden Ordner, oder ${NO_DESTINATION}, wenn die Notiz bleiben soll. Erlaubte Ordner:\n${lines.join('\n')}`,
-		outputExample: `{"items": [{"path": "Inbox/beispiel.md", "to": "${destinations[0]?.folder ?? 'Projekte/Beispiel'}"}, {"path": "Inbox/offen.md", "to": "${NO_DESTINATION}"}]}`,
+		promptContract: `${t('prompt.jsonOnly')} ${t('prompt.fileContract', NO_DESTINATION, lines.join('\n'))}`,
+		outputExample: `{"items": [{"path": "${t('prompt.fileNote')}", "to": "${destinations[0]?.folder ?? t('prompt.fileFolder')}"}, {"path": "${t('prompt.fileOpen')}", "to": "${NO_DESTINATION}"}]}`,
 		validate(json, sources, _slugTables, _target) {
-			if (!isPlainObject(json) || !Array.isArray(json.items)) return { ok: false, errors: ['items: fehlt oder ist keine Liste'] };
+			if (!isPlainObject(json) || !Array.isArray(json.items)) return { ok: false, errors: [`items: ${t('val.missingList')}`] };
 			const items: unknown[] = json.items;
 			const errors: string[] = [];
-			if (items.length > MAX_FILE_ITEMS) errors.push(`items: ${items.length} überschreitet Maximum ${MAX_FILE_ITEMS}`);
+			if (items.length > MAX_FILE_ITEMS) errors.push(`items: ${t('val.overMax', items.length, MAX_FILE_ITEMS)}`);
 			const knownPaths = new Set(sources.map((s) => s.path));
 			const chosen = new Map<string, string | null>();   // Pfad → Zielpfad (null: bleibt), für Wiederholungen derselben Notiz
 			const actions: NoteMoveAction[] = [];
 			for (let i = 0; i < items.length; i++) {
 				const item: unknown = items[i];
-				if (!isPlainObject(item)) { errors.push(`items[${i}]: ist kein Objekt`); continue; }
-				if (typeof item.path !== 'string') { errors.push(`items[${i}].path: fehlt oder ist kein Text`); continue; }
+				if (!isPlainObject(item)) { errors.push(`items[${i}]: ${t('val.notObject')}`); continue; }
+				if (typeof item.path !== 'string') { errors.push(`items[${i}].path: ${t('val.missingText')}`); continue; }
 				const path = reference(item.path, knownPaths);
 				if (!knownPaths.has(path)) {
-					errors.push(`items[${i}].path: '${path}' kommt im Quellmaterial nicht vor (Quellbindung)`);
+					errors.push(`items[${i}].path: ${t('val.notInSources', path)}`);
 					continue;
 				}
-				if (typeof item.to !== 'string') { errors.push(`items[${i}].to: fehlt oder ist kein Text`); continue; }
+				if (typeof item.to !== 'string') { errors.push(`items[${i}].to: ${t('val.missingText')}`); continue; }
 				const to = reference(item.to, known);
 				if (to !== NO_DESTINATION && !known.has(to)) {
-					errors.push(`items[${i}].to: '${to}' steht nicht in der Liste der Ordner (erlaubt: ${[...known, NO_DESTINATION].join(', ')})`);
+					errors.push(`items[${i}].to: ${t('val.unknownFolder', to, [...known, NO_DESTINATION].join(', '))}`);
 					continue;
 				}
 				const slash = path.lastIndexOf('/');
 				// `none` und der eigene Ordner der Notiz heißen beide „bleibt“: kein Widerspruch, keine Aktion.
 				const goal = to === NO_DESTINATION || path.slice(0, slash < 0 ? 0 : slash) === to ? null : `${to}/${path.slice(slash + 1)}`;
 				if (chosen.has(path)) {
-					if (chosen.get(path) !== goal) errors.push(`items[${i}].path: '${path}' hat zwei verschiedene Ziele`);
+					if (chosen.get(path) !== goal) errors.push(`items[${i}].path: ${t('val.twoTargets', path)}`);
 					continue;
 				}
 				chosen.set(path, goal);
@@ -311,10 +306,10 @@ export function buildSchema(spec: OutputSpec, rt?: SchemaRuntime): SchemaDef {
 		case 'text.append':
 			return makeTextAppend(spec.maxChars, spec.heading);
 		case 'notes.create':
-			if (rt === undefined) throw new Error('notes.create braucht eine SchemaRuntime (Zeitpunkt, Notiz)');
+			if (rt === undefined) throw new Error(t('val.runtimeNotes'));
 			return makeNotesCreate(spec, rt);
 		case 'note.file':
-			if (rt === undefined) throw new Error('note.file braucht eine SchemaRuntime (die Liste der Zielordner)');
+			if (rt === undefined) throw new Error(t('val.runtimeFile'));
 			return makeNoteFile(rt.destinations);
 	}
 }

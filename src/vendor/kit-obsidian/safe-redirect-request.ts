@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/obsidian/safe-redirect-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/obsidian/safe-redirect-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /**
  * `createSafeRedirectRequest` (Welle 48, Task „Token-Kopf bei Weiterleitung auf fremden Ursprung in requestWithTimeout abfangen“): ein Ersatz für
  * `requestUrl`, der eine Weiterleitung auf einen anderen Ursprung nicht mit den Zugangs-Kopfzeilen mitgeht. Er hängt am Port `request` von
@@ -56,6 +56,22 @@ export interface SafeRedirectOptions {
   /** Ersetzt `requestUrl` für Anfragen ohne Zugangsdaten und ohne Node (Test-Port). */
   fallback?: (params: RequestUrlParam) => Promise<RequestUrlResponse>;
 }
+
+/** Stabile Kennung eines Fehlers dieses Ports, damit ein Aufrufer die (englische) Meldung nicht am Wortlaut erkennen muss. */
+export type TransportErrorCode = "redirect-downgrade" | "redirect-cross-origin" | "redirect-unusable" | "redirect-limit" | "certificate" | "no-answer" | "desktop-required";
+
+/** `args`: bei `redirect-limit` die Grenze, bei `certificate` Host und Zertifikatscode, bei `no-answer` die Frist in Millisekunden. */
+export class TransportError extends Error {
+  constructor(readonly code: TransportErrorCode, message: string, readonly args: readonly string[] = []) {
+    super(message);
+  }
+}
+
+const REFUSED = {
+  downgrade: ["redirect-downgrade", "redirect from https to http refused"],
+  "cross-origin": ["redirect-cross-origin", "redirect to another origin refused"],
+  "bad-location": ["redirect-unusable", "redirect to an unusable address refused"],
+} as const;
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const ALWAYS_SECRET = new Set(["cookie", "proxy-authorization", "ocp-apim-subscription-key", "x-access-key", "signature", "key"]);
@@ -120,7 +136,8 @@ const CERT_CODES = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_IS
 function explain(err: Error, url: string): Error {
   const code = (err as Error & { code?: string }).code;
   if (code === undefined || !CERT_CODES.has(code)) return err;
-  return new Error(`the certificate of ${new URL(url).host} is not trusted (${code}); the request carries credentials and was not sent on another way`);
+  const host = new URL(url).host;
+  return new TransportError("certificate", `the certificate of ${host} is not trusted (${code}); the request carries credentials and was not sent on another way`, [host, code]);
 }
 
 /** Vertrauen: die Wurzeln von Node plus der Speicher des Betriebssystems; ohne `getCACertificates` bleibt Nodes Vorgabe. */
@@ -164,7 +181,7 @@ function nodeTransport(timeoutMs: number): RawTransport | null {
         });
       });
       out.on("error", (err) => reject(explain(err, req.url)));
-      out.on("timeout", () => out.destroy(new Error(`no answer within ${timeoutMs} ms`)));
+      out.on("timeout", () => out.destroy(new TransportError("no-answer", `no answer within ${timeoutMs} ms`, [String(timeoutMs)])));
       if (req.body !== undefined) out.write(typeof req.body === "string" ? req.body : new Uint8Array(req.body));
       out.end();
     });
@@ -214,7 +231,7 @@ export function createSafeRedirectRequest(options: SafeRedirectOptions = {}): (p
     if (options.always !== true && !hasCredentials(params)) return fallback(params);
     const transport = options.transport ?? safely(() => nodeTransport(options.hopTimeoutMs ?? 60_000));
     if (!transport) {
-      if (options.withoutNode === "refuse") throw new Error("a request with credentials needs the desktop app (no safe redirect handling here)");
+      if (options.withoutNode === "refuse") throw new TransportError("desktop-required", "a request with credentials needs the desktop app (no safe redirect handling here)");
       return fallback(params);
     }
     const headers: Record<string, string> = { ...(params.headers ?? {}) };
@@ -225,10 +242,11 @@ export function createSafeRedirectRequest(options: SafeRedirectOptions = {}): (p
       const res = await transport(req);
       const location = res.headers["location"];
       if (!REDIRECTS.has(res.status) || location === undefined) return toResponse(res);
-      if (hop >= maxRedirects) throw new Error(`more than ${maxRedirects} redirects`);
+      if (hop >= maxRedirects) throw new TransportError("redirect-limit", `more than ${maxRedirects} redirects`, [String(maxRedirects)]);
       const step = nextHop(req, res.status, location, crossOrigin);
       if ("refused" in step) {
-        throw new Error(step.refused === "downgrade" ? "redirect from https to http refused" : step.refused === "cross-origin" ? "redirect to another origin refused" : "redirect to an unusable address refused");
+        const [code, message] = REFUSED[step.refused];
+        throw new TransportError(code, message);
       }
       req = step.next;
     }

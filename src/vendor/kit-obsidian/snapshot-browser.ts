@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/obsidian/snapshot-browser.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/obsidian/snapshot-browser.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // „Stände dieser Datei“ (Welle 42, K-A, Design Runde A, F2 und F3): jedes schreibende Plugin zeigt die Stände, die es selbst gesichert hat, und holt sie ohne Dateimanager zurück.
 //
 // - **Liste:** die Stände je Datei (`listFileSnapshots`) als `version-list` im Modus `action` mit den Gruppen Heute / Tage / Wochen / Monate, darunter die Läufe aus `listRuns`, die den Pfad berühren (`runTouches`).
@@ -118,6 +118,7 @@ class SnapshotBrowserModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("okit-snap-modal");
+    this.modalEl.addClass("okit-titled-modal");
     this.titleEl.setText(this.s.title);
     void this.start();
   }
@@ -464,6 +465,7 @@ class RunListModal extends Modal {
 
   onOpen(): void {
     this.modalEl.addClass("okit-snap-modal");
+    this.modalEl.addClass("okit-titled-modal");
     this.titleEl.setText(resolveSnapshotBrowserStrings(this.o.strings).allRuns);
     this.list = new RunList(this.app, this.contentEl, this.o);
     void this.list.show();

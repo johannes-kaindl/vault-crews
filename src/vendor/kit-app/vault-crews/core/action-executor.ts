@@ -1,10 +1,12 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
  *  Konsistenz-Schwelle, und erst Phase 2 schreibt. Quelle: Plan-Detail-Anhang Tasks 9-11. */
+import { t } from '../../../kit/i18n';
+import { vaultDirname } from '../../../kit/vault-path';
 import type {
-	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, RunLimits, SlugTableData, TeamDef,
+	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, NoteAppendAction, ResolvedAction, RunLimits, SectionReplaceAction, SlugTableData, TeamDef,
 } from './types';
 import type { VaultPort } from './ports';
 import { normalizeVaultPath } from './paths';
@@ -24,11 +26,17 @@ export interface ExecutorContext {
 	/** Pfade der Notizen, die dieser Lauf bisher geschrieben hat. `max_writes` zählt Notizen, nicht Aktionen: eine Aktion verbraucht
 	 *  nur dann einen Schreibvorgang, wenn ihr Pfad weder hier noch in diesem Durchgang schon vorkommt. */
 	writtenPaths: ReadonlySet<string>;
-	sources: CollectedFile[];
+	sources: readonly Pick<CollectedFile, 'path' | 'contentHash'>[];
+	/** Nur beim Planen: Pfade, die frühere Schritte desselben Plans belegen. */
+	planned?: PlannedPaths;
+	/** Nur beim Anwenden: was die Karte je Aktion gezeigt hat. Weicht die erneute Prüfung davon ab, ist die Aktion `stale`. */
+	expected?: ReadonlyMap<Action, ResolvedAction>;
 	/** Slug-Tabellen der Input-Artefakte (key = Frontmatter-Key); für byte-genaues Rück-Mapping. */
 	slugTables: Record<string, SlugTableData>;
 	/** Denylist mit injiziertem configDir (buildDenylist) — überstimmt jede Whitelist. */
 	denylist: string[];
+	/** Pfade, die das Verhalten eines anderen Plugins bestimmen (Kodas Skills, Arbeiten, Gedächtnis): wie die Sperrliste, mit eigenem Grund. */
+	protectedPath?: (path: string) => boolean;
 	/** Copy-on-Write-Hook (Design-Spec §6): vor jedem ANGEWANDTEN Write mit dem
 	 *  aufgelösten Pfad aufgerufen — der Orchestrator snapshottet hier den Pre-Image.
 	 *  Ein Throw wird wie ein Write-Fehler behandelt (Aktion failed). Optional:
@@ -37,6 +45,9 @@ export interface ExecutorContext {
 	/** Wie `preWrite`, aber für `note.move`: vor dem Verschieben mit altem und neuem Pfad aufgerufen (`preWrite` läuft für eine Verschiebung nicht).
 	 *  Ein Throw heißt: die Aktion ist `failed`, die Notiz bleibt liegen. Optional: Tests/Läufe ohne Undo lassen ihn weg. */
 	preMove?: (from: string, to: string) => Promise<void>;
+	/** Der Stand, auf dem gleich geschrieben (oder der verschoben) wird: bei `note.append`/`section.replace` der im `process`-Callback gelesene, sonst unmittelbar davor gelesen. Weicht er vom Stand beim
+	 *  Sichern ab, hat jemand dazwischen geändert, und das Rückgängig darf ihn nicht stillschweigend überschreiben. Darf nicht werfen. */
+	sawBase?: (path: string, current: string) => void;
 	/** Direkt nach einem gelungenen Schreiben: `text` ist genau das, was die Aktion geschrieben hat; `null`, wenn Obsidian den Inhalt bildet (`frontmatter.patch`) und er von der Platte zu
 	 *  lesen ist. Darf nicht werfen (die Aktion ist angewandt). */
 	postWrite?: (path: string, text: string | null) => Promise<void>;
@@ -52,6 +63,9 @@ export interface ExecutorContext {
 	 *  (weder gesammelter noch eigener Stand) bleibt `stale`. Optional: Tests und Läufe ohne frühere Schreibschritte lassen es weg. */
 	ownHashes?: ReadonlyMap<string, string>;
 }
+
+/** Pfade, die frühere Schritte desselben Plans belegen; gefaltet (`foldCase`). */
+export interface PlannedPaths { written: ReadonlySet<string>; taken: ReadonlySet<string>; movedAway: ReadonlySet<string> }
 
 export const CREW_MARKER = (teamId: string): { start: string; end: string } => ({
 	start: `<!-- crew:${teamId} -->`,
@@ -80,7 +94,7 @@ function outcomeOf(
 
 /** Die Schreibstelle liegt in einer CriticMarkup-Marke: mit der Entscheidung über den Vorschlag ginge der Text der Crew (oder der Vorschlag) verloren. */
 class OpenMarkError extends Error {
-	constructor() { super('offene Änderung oder Kommentar an der Schreibstelle — zuerst entscheiden'); }
+	constructor() { super(t('why.openMark')); }
 }
 
 /** Wirft, wenn eine Marke (auch Kommentar und Hervorhebung) eine der Stellen `points` in `text` umschließt. Gelesen wie `machineReadText`: das Frontmatter zählt nicht. */
@@ -117,8 +131,8 @@ function findHeadingLine(lines: string[], heading: string): number {
 function mapFmValue(key: string, value: FmValue, ctx: ExecutorContext): { ok: true; value: FmValue } | { ok: false; reason: string } {
 	const table = Object.hasOwn(ctx.slugTables, key) ? ctx.slugTables[key] : undefined;
 	const tooBig = (el: string | number | null): boolean => typeof el === 'string' && byteLength(el) > ctx.limits.maxNoteBytes;
-	const tooBigReason = `Wert für '${key}' überschreitet maxNoteBytes (${ctx.limits.maxNoteBytes})`;
-	const unknownReason = (el: string): string => `Wert '${el}' für '${key}' nicht in enumerierter Wertemenge`;
+	const tooBigReason = t('why.valueTooBig', key, ctx.limits.maxNoteBytes);
+	const unknownReason = (el: string): string => t('why.valueUnknown', el, key);
 	if (Array.isArray(value)) {
 		const list: (string | number)[] = [];
 		for (const el of value) {
@@ -145,11 +159,14 @@ function mapFmValue(key: string, value: FmValue, ctx: ExecutorContext): { ok: tr
 async function validateAction(action: Action, ctx: ExecutorContext, vault: VaultPort): Promise<ValidatedAction> {
 	const v: ValidatedAction = { action, path: '', to: '', outcome: null, mappedSet: null, mappedAdd: null };
 
+	// Beim Planen ist eine weggeplante Notiz nicht mehr da und ein geplantes Ziel belegt, wie im direkten Lauf nach dem früheren Schritt.
+	const exists = async (p: string): Promise<boolean> => ctx.planned?.movedAway.has(foldCase(p)) === true ? false : vault.exists(p);
+	const taken = async (p: string): Promise<boolean> => ctx.planned?.taken.has(foldCase(p)) === true || exists(p);
 	// 1. Pfad-Normalisierung — '..' ist hart verboten
 	try {
 		v.path = normalizeVaultPath(action.path);
 	} catch {
-		v.outcome = outcomeOf(action, 'rejected', `Pfad ungültig ('..' oder NUL): ${action.path}`);
+		v.outcome = outcomeOf(action, 'rejected', t('why.pathInvalid', action.path));
 		return v;
 	}
 	// 1b. Der Dateiname einer neuen Notiz ist ein Modellvorschlag: durch die Namensrichtlinie, bevor die Wächter ihn sehen.
@@ -158,24 +175,28 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		const name = ctx.safeName(v.path.slice(slash + 1));
 		// Ein Sanitizer (auch ein Fremdplugin) liefert ein Segment; alles andere ist kein Dateiname und schreibt nichts.
 		if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
-			v.outcome = outcomeOf(action, 'rejected', `Dateiname von der Namensrichtlinie nicht brauchbar: ${action.path}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.nameUnusable', action.path));
 			return v;
 		}
 		v.path = `${v.path.slice(0, slash + 1)}${name}`;
 	}
 	// 2. Denylist überstimmt jede Whitelist
 	if (isDenied(v.path, ctx.denylist)) {
-		v.outcome = outcomeOf(action, 'rejected', `Pfad auf Denylist: ${v.path}`);
+		v.outcome = outcomeOf(action, 'rejected', t('why.denied', v.path));
+		return v;
+	}
+	if (ctx.protectedPath?.(v.path) === true) {
+		v.outcome = outcomeOf(action, 'rejected', t('why.kodaProtected', v.path));
 		return v;
 	}
 	// 3. write_scope-Whitelist des Teams
 	if (!ctx.team.writeScope.some((g) => globMatch(g, v.path))) {
-		v.outcome = outcomeOf(action, 'rejected', `Pfad außerhalb write_scope: ${v.path}`);
+		v.outcome = outcomeOf(action, 'rejected', t('why.outOfScope', v.path));
 		return v;
 	}
 	// 4. Aktionstyp + typspezifische Checks
 	if (!ctx.task.allowedActions.includes(action.type)) {
-		v.outcome = outcomeOf(action, 'rejected', `Aktionstyp nicht in allowed_actions: ${action.type}`);
+		v.outcome = outcomeOf(action, 'rejected', t('why.actionType', action.type));
 		return v;
 	}
 	if (action.type === 'note.move') {
@@ -183,40 +204,44 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		try {
 			v.to = normalizeVaultPath(action.to);
 		} catch {
-			v.outcome = outcomeOf(action, 'rejected', `Zielpfad ungültig ('..' oder NUL): ${action.to}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.targetInvalid', action.to));
 			return v;
 		}
 		if (isDenied(v.to, ctx.denylist)) {
-			v.outcome = outcomeOf(action, 'rejected', `Ziel auf Denylist: ${v.to}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.targetDenied', v.to));
+			return v;
+		}
+		if (ctx.protectedPath?.(v.to) === true) {
+			v.outcome = outcomeOf(action, 'rejected', t('why.kodaProtected', v.to));
 			return v;
 		}
 		if (!ctx.team.writeScope.some((g) => globMatch(g, v.to))) {
-			v.outcome = outcomeOf(action, 'rejected', `Ziel außerhalb write_scope: ${v.to}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.targetOutOfScope', v.to));
 			return v;
 		}
 		if (!v.path.endsWith('.md') || !v.to.endsWith('.md')) {
-			v.outcome = outcomeOf(action, 'rejected', `nur .md-Dateien erlaubt: ${v.path} → ${v.to}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.mdOnly', `${v.path} → ${v.to}`));
 			return v;
 		}
-		if (!(await vault.exists(v.path))) {
-			v.outcome = outcomeOf(action, 'failed', `Quelle existiert nicht: ${v.path}`);
+		if (!(await exists(v.path))) {
+			v.outcome = outcomeOf(action, 'failed', t('why.noSource', v.path));
 			return v;
 		}
-		const slash = v.to.lastIndexOf('/');
-		if (slash > 0 && !(await vault.exists(v.to.slice(0, slash)))) {
-			v.outcome = outcomeOf(action, 'rejected', `Zielordner existiert nicht (wird nicht angelegt): ${v.to.slice(0, slash)}`);
+		const folder = vaultDirname(v.to);
+		if (folder && !(await vault.exists(folder))) {
+			v.outcome = outcomeOf(action, 'rejected', t('why.noFolder', folder));
 			return v;
 		}
-		if (await vault.exists(v.to)) {
-			v.outcome = outcomeOf(action, 'rejected', `Zielpfad belegt — note.move überschreibt nie: ${v.to}`);
+		if (await taken(v.to)) {
+			v.outcome = outcomeOf(action, 'rejected', t('why.targetTaken', v.to));
 			return v;
 		}
 		// Obsidian zieht beim Verschieben die Verweise nach und schreibt dafür jede verlinkende Notiz als UTF-8 neu: eine Latin-1-Notiz verlöre ihre Umlaute, ohne dass ein Schnappschuss ihre Bytes hält.
 		// Deshalb vorab abweisen (nichts verschoben, nichts gesichert), mit den Pfaden.
 		const bad = await vault.nonUtf8Linkers(v.path);
 		if (bad.length > 0) {
-			const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? ` und ${bad.length - 5} weitere` : '');
-			v.outcome = outcomeOf(action, 'rejected', `verlinkende Notiz(en) nicht UTF-8 — Obsidian schriebe sie beim Verschieben mit Ersatzzeichen neu, nichts verschoben: ${shown}`);
+			const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? t('why.andMore', bad.length - 5) : '');
+			v.outcome = outcomeOf(action, 'rejected', t('why.linkersNotUtf8', shown));
 			return v;
 		}
 	} else if (action.type === 'frontmatter.patch') {
@@ -224,7 +249,7 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		const allowed = ctx.task.allowedKeys ?? [];
 		const badKey = keys.find((k) => !allowed.includes(k));
 		if (badKey !== undefined) {
-			v.outcome = outcomeOf(action, 'rejected', `Key nicht in allowed_keys: ${badKey}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.badKey', badKey));
 			return v;
 		}
 		// set und add laufen durch dieselbe Prüfung: Größe, Wertemenge, Rück-Mapping der Kurzformen auf die Originalwerte.
@@ -242,36 +267,36 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 			mappedAdd[key] = r.value as (string | number)[];
 		}
 		v.mappedAdd = mappedAdd;
-		if (!(await vault.exists(v.path))) {
-			v.outcome = outcomeOf(action, 'failed', `Datei existiert nicht: ${v.path}`);
+		if (!(await exists(v.path))) {
+			v.outcome = outcomeOf(action, 'failed', t('why.noFile', v.path));
 			return v;
 		}
 		v.mappedSet = mapped;
 	} else if (action.type === 'note.create') {
 		if (!v.path.endsWith('.md')) {
-			v.outcome = outcomeOf(action, 'rejected', `nur .md-Dateien erlaubt: ${v.path}`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.mdOnly', v.path));
 			return v;
 		}
-		if (await vault.exists(v.path)) {
-			v.outcome = outcomeOf(action, 'rejected', `existiert bereits — note.create überschreibt nie: ${v.path}`, 'exists');
+		if (await taken(v.path)) {
+			v.outcome = outcomeOf(action, 'rejected', t('why.exists', v.path), 'exists');
 			return v;
 		}
 		if (byteLength(action.content) > ctx.limits.maxNoteBytes) {
-			v.outcome = outcomeOf(action, 'rejected', `content überschreitet maxNoteBytes (${ctx.limits.maxNoteBytes})`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.contentTooBig', ctx.limits.maxNoteBytes));
 			return v;
 		}
 	} else if (action.type === 'note.append') {
-		if (!(await vault.exists(v.path))) {
-			v.outcome = outcomeOf(action, 'failed', `Ziel existiert nicht: ${v.path} — zuerst anlegen`);
+		if (!(await exists(v.path))) {
+			v.outcome = outcomeOf(action, 'failed', t('why.createFirst', v.path));
 			return v;
 		}
 		if (byteLength(action.content) > ctx.limits.maxNoteBytes) {
-			v.outcome = outcomeOf(action, 'rejected', `content überschreitet maxNoteBytes (${ctx.limits.maxNoteBytes})`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.contentTooBig', ctx.limits.maxNoteBytes));
 			return v;
 		}
 		const current = await vault.read(v.path);
 		if (action.heading !== null && findHeadingLine(readableLines(current), action.heading) === -1) {
-			v.outcome = outcomeOf(action, 'failed', `Heading '${action.heading}' nicht gefunden in ${v.path}`);
+			v.outcome = outcomeOf(action, 'failed', t('why.headingIn', action.heading, v.path));
 			return v;
 		}
 		const blocked = openMarkReason(() => appendContent(current, action.heading, action.content), v.path);
@@ -281,20 +306,20 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		}
 	} else {
 		// section.replace
-		if (!(await vault.exists(v.path)) && ctx.task.createIfMissing !== true) {
-			v.outcome = outcomeOf(action, 'failed', `Ziel existiert nicht: ${v.path} — zuerst anlegen (create_if_missing: false)`);
+		if (!(await exists(v.path)) && ctx.task.createIfMissing !== true) {
+			v.outcome = outcomeOf(action, 'failed', t('why.createFirstNoCreate', v.path));
 			return v;
 		}
 		const marker = CREW_MARKER(ctx.team.id);
 		if (action.content.includes(marker.start) || action.content.includes(marker.end)) {
-			v.outcome = outcomeOf(action, 'rejected', `content enthält Crew-Marker — abgelehnt zum Schutz vor Marker-Injection`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.markerInjection'));
 			return v;
 		}
 		if (byteLength(action.content) > ctx.limits.maxNoteBytes) {
-			v.outcome = outcomeOf(action, 'rejected', `content überschreitet maxNoteBytes (${ctx.limits.maxNoteBytes})`);
+			v.outcome = outcomeOf(action, 'rejected', t('why.contentTooBig', ctx.limits.maxNoteBytes));
 			return v;
 		}
-		if (await vault.exists(v.path)) {
+		if (await exists(v.path)) {
 			const current = await vault.read(v.path);
 			const blocked = openMarkReason(() => replaceSection(current, ctx.team.id, action.content), v.path);
 			if (blocked !== null) {
@@ -312,12 +337,12 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 				current = await vault.read(v.path);
 			} catch {
 				// Die Datei verschwand zwischen der Existenzprüfung (oder ihrem Auslassen bei create_if_missing) und dem Lesen.
-				v.outcome = outcomeOf(action, 'failed', `Datei nicht mehr vorhanden: ${v.path}`);
+				v.outcome = outcomeOf(action, 'failed', t('why.gone', v.path));
 				return v;
 			}
 			const hash = fnv1a(current);
 			if (hash !== src.contentHash && hash !== ctx.ownHashes?.get(v.path)) {
-				v.outcome = { action, result: 'stale', reason: `Datei seit Collect geändert: ${v.path}` };
+				v.outcome = { action, result: 'stale', reason: t('why.stale', v.path) };
 				return v;
 			}
 		}
@@ -343,7 +368,7 @@ function appendContent(current: string, heading: string | null, content: string)
 	const lines = current.split('\n');
 	const seen = readableLines(current);
 	const start = findHeadingLine(seen, heading);
-	if (start === -1) throw new Error(`Heading '${heading}' nicht gefunden`);
+	if (start === -1) throw new Error(t('why.heading', heading));
 	let end = lines.length;
 	for (let i = start + 1; i < lines.length; i++) {
 		if (/^#{1,6}\s/.test(seen[i] ?? '')) {
@@ -367,7 +392,7 @@ function replaceSection(current: string, teamId: string, content: string): strin
 		// Ein einsamer End-Marker ohne Start ist beschädigt; sonst frischer Block ans Ende.
 		const strayEnd = current.indexOf(end);
 		if (strayEnd !== -1) {
-			throw new Error(`Crew-Marker beschädigt (start=${si}, end=${strayEnd}) — Block manuell reparieren`);
+			throw new Error(t('why.markerBroken', si, strayEnd));
 		}
 		const base = current === '' || current.endsWith('\n') ? current : `${current}\n`;
 		const next = `${base}\n${start}\n${content}\n${end}\n`;
@@ -379,7 +404,7 @@ function replaceSection(current: string, teamId: string, content: string): strin
 	// trotzdem hier abgesichert) Marker-String vom vorigen Lauf als Ende gefunden wird.
 	const ei = current.indexOf(end, si + start.length);
 	if (ei === -1) {
-		throw new Error(`Crew-Marker beschädigt (start=${si}, end=${ei}) — Block manuell reparieren`);
+		throw new Error(t('why.markerBroken', si, ei));
 	}
 	const from = si + start.length;
 	// Beide Fassungen: ein Vorschlag, der in den Block hineinragt, verlöre durch das Ersetzen seine eine Klammer (nur alt sichtbar); der neue Text darf keinen aufmachen (nur neu sichtbar).
@@ -391,41 +416,61 @@ function replaceSection(current: string, teamId: string, content: string): strin
 	return next;
 }
 
+/** Der Text nach der Aktion. Derselbe Code, mit dem geschrieben wird; wirft wie das Schreiben (Marke, Überschrift). `current: null`: die Notiz fehlt. */
+export function renderAction(action: NoteAppendAction | SectionReplaceAction, teamId: string, current: string | null): string {
+	if (action.type === 'note.append') {
+		if (current === null) throw new Error(t('why.createFirst', action.path));
+		return appendContent(current, action.heading, action.content);
+	}
+	// replaceSection('') erzeugt einen führenden Zeilenumbruch (Append-Semantik) — im frisch angelegten File unerwünscht.
+	if (current === null) return replaceSection('', teamId, action.content).replace(/^\n/, '');
+	return replaceSection(current, teamId, action.content);
+}
+
 /** Schreibt die Aktion. Liefert den geschriebenen Text, `null`, wo Obsidian ihn bildet (Frontmatter, Verschiebung). */
 async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: VaultPort): Promise<string | null> {
 	const action = v.action;
+	// Ohne Callback-Zugriff auf den Text (Frontmatter, Verschiebung): direkt vor dem Schreiben lesen. Unlesbar heißt: nichts zu vergleichen, die Aktion selbst meldet es.
+	if (action.type === 'frontmatter.patch' || action.type === 'note.move') {
+		try { ctx.sawBase?.(v.path, await vault.read(v.path)); } catch { /* s. o. */ }
+	}
+	const seen = (current: string): string => { ctx.sawBase?.(v.path, current); return current; };
 	if (action.type === 'frontmatter.patch') {
 		if (v.mappedAdd !== null) await vault.patchFrontmatter(v.path, v.mappedSet ?? {}, action.remove, v.mappedAdd);
 		else await vault.patchFrontmatter(v.path, v.mappedSet ?? {}, action.remove);
 	} else if (action.type === 'note.move') {
 		await vault.rename(v.path, v.to);
 	} else if (action.type === 'note.create') {
-		const slash = v.path.lastIndexOf('/');
-		if (slash > 0) await vault.mkdir(v.path.slice(0, slash)); // wie bei section.replace: mkdir ist idempotent + rekursiv (VaultPort); Wurzelziele legen keinen Ordner an
+		const folder = vaultDirname(v.path);
+		if (folder) await vault.mkdir(folder); // wie bei section.replace: mkdir ist idempotent + rekursiv (VaultPort); Wurzelziele legen keinen Ordner an
 		await vault.create(v.path, action.content);
 		return action.content;
 	} else if (action.type === 'note.append') {
-		return vault.process(v.path, (current) => appendContent(current, action.heading, action.content));
+		return vault.process(v.path, (current) => renderAction(action, ctx.team.id, seen(current)));
 	} else {
 		if (!(await vault.exists(v.path))) {
-			const slash = v.path.lastIndexOf('/');
-			if (slash > 0) await vault.mkdir(v.path.slice(0, slash)); // mkdir ist idempotent + rekursiv (VaultPort)
-			// replaceSection('') erzeugt einen führenden Zeilenumbruch (Append-Semantik) —
-			// im frisch angelegten File unerwünscht, daher strippen.
-			const fresh = replaceSection('', ctx.team.id, action.content).replace(/^\n/, '');
+			const folder = vaultDirname(v.path);
+			if (folder) await vault.mkdir(folder); // mkdir ist idempotent + rekursiv (VaultPort)
+			const fresh = renderAction(action, ctx.team.id, null);
 			await vault.create(v.path, fresh);
 			return fresh;
 		}
-		return vault.process(v.path, (current) => replaceSection(current, ctx.team.id, action.content));
+		return vault.process(v.path, (current) => renderAction(action, ctx.team.id, seen(current)));
 	}
 	return null;
 }
 
-export async function executeActions(
-	actions: Action[],
-	ctx: ExecutorContext,
-	vault: VaultPort,
-): Promise<{ outcomes: ActionOutcome[]; writes: string[]; moves: { from: string; to: string }[]; taskFailed: boolean }> {
+function resolvedOf(v: ValidatedAction): ResolvedAction {
+	return {
+		path: v.path,
+		...(v.action.type === 'note.move' ? { to: v.to } : {}),
+		...(v.mappedSet !== null ? { set: v.mappedSet } : {}),
+		...(v.mappedAdd !== null ? { add: v.mappedAdd } : {}),
+	};
+}
+
+/** Phase 1 samt Schwelle: ALLE Aktionen validieren, bevor irgendetwas geschrieben wird. */
+async function checkActions(actions: Action[], ctx: ExecutorContext, vault: VaultPort): Promise<{ validated: ValidatedAction[]; taskFailed: boolean }> {
 	let taskFailed = false;
 
 	// Phase 1: ALLE Aktionen validieren, bevor irgendetwas geschrieben wird.
@@ -435,22 +480,22 @@ export async function executeActions(
 	const plannedCreates = new Set<string>();
 	const plannedTargets = new Set<string>();   // Pfade, die in diesem Durchgang neu belegt werden (note.create, Ziel von note.move)
 	const plannedMoveSources = new Set<string>();
-	const alreadyWritten = new Set([...ctx.writtenPaths].map(foldCase));
+	const alreadyWritten = new Set([...[...ctx.writtenPaths].map(foldCase), ...(ctx.planned?.written ?? [])]);
 	for (const action of actions) {
 		const v = await validateAction(action, ctx, vault);
 		if (v.outcome === null) {
 			const key = foldCase(v.path);
 			const targetKey = action.type === 'note.move' ? foldCase(v.to) : key;
 			if (action.type === 'note.create' && plannedCreates.has(key)) {
-				v.outcome = outcomeOf(action, 'rejected', `derselbe Pfad zweimal in einem Durchgang: ${v.path}`, 'duplicate');
+				v.outcome = outcomeOf(action, 'rejected', t('why.pathTwice', v.path), 'duplicate');
 			} else if (action.type === 'note.move' && plannedMoveSources.has(key)) {
 				// Ohne `code`: nur Ablehnungen von note.create nehmen sich aus der Konsistenz-Schwelle.
-				v.outcome = outcomeOf(action, 'rejected', `dieselbe Quelle zweimal verschoben in einem Durchgang: ${v.path}`);
+				v.outcome = outcomeOf(action, 'rejected', t('why.sourceTwice', v.path));
 			} else if ((action.type === 'note.move' || action.type === 'note.create') && plannedTargets.has(targetKey)) {
-				v.outcome = outcomeOf(action, 'rejected', `derselbe Zielpfad zweimal in einem Durchgang: ${action.type === 'note.move' ? v.to : v.path}`);
+				v.outcome = outcomeOf(action, 'rejected', t('why.targetTwice', action.type === 'note.move' ? v.to : v.path));
 			} else if (!alreadyWritten.has(key) && !budgeted.has(key) && alreadyWritten.size + budgeted.size + 1 > ctx.team.maxWrites) {
 				// 6. Schreiblimit (Notizen aus dem Lauf + in diesem Task budgetierte Notizen)
-				v.outcome = outcomeOf(action, 'rejected', `write_limit: max_writes (${ctx.team.maxWrites}) erreicht`);
+				v.outcome = outcomeOf(action, 'rejected', `write_limit: ${t('why.writeLimit', ctx.team.maxWrites)}`);
 				taskFailed = true;
 			} else {
 				budgeted.add(key);
@@ -463,20 +508,64 @@ export async function executeActions(
 		validated.push(v);
 	}
 
+	// Beim Anwenden: nie etwas schreiben, das die Vorschau nicht so gezeigt hat (Namensrichtlinie geändert, Zustandsdatei verändert).
+	if (ctx.expected !== undefined) {
+		for (const v of validated) {
+			if (v.outcome !== null) continue;
+			const shown = ctx.expected.get(v.action);
+			if (shown === undefined || JSON.stringify(shown) !== JSON.stringify(resolvedOf(v))) {
+				v.outcome = { action: v.action, result: 'stale', reason: t('why.previewDiffers') };
+			}
+		}
+	}
+
 	// Konsistenz-Schwelle: > 50 % rejected/stale → Task-Fail, KEINE Aktion anwenden.
 	// Ablehnungen mit `code` (Titel belegt, Titel doppelt) zählen weder im Zähler noch im Nenner.
+	// Beim Anwenden (`expected`) entfällt die Schwelle: sie misst die Güte einer Modellantwort, hier hat der Nutzer jede Aktion einzeln freigegeben,
+	// und eine veraltete darf die frischen nicht mitreißen.
 	const counted = validated.filter((v) => v.outcome?.code === undefined);
 	const invalidCount = counted.filter(
 		(v) => v.outcome !== null && (v.outcome.result === 'rejected' || v.outcome.result === 'stale'),
 	).length;
-	if (counted.length > 0 && invalidCount * 2 > counted.length) {
+	if (ctx.expected === undefined && counted.length > 0 && invalidCount * 2 > counted.length) {
 		taskFailed = true;
 		for (const v of validated) {
 			if (v.outcome === null) {
-				v.outcome = outcomeOf(v.action, 'rejected', 'consistency: > 50% der Aktionen rejected/stale — keine Aktion angewendet');
+				v.outcome = outcomeOf(v.action, 'rejected', `consistency: ${t('why.consistency')}`);
 			}
 		}
 	}
+	return { validated, taskFailed };
+}
+
+/** Phase 1 ohne Phase 2: was bestanden hat, ist `planned`; im Vault wird nichts verändert. */
+export async function planActions(
+	actions: Action[],
+	ctx: ExecutorContext,
+	vault: VaultPort,
+): Promise<{ outcomes: ActionOutcome[]; taskFailed: boolean; paths: PlannedPaths }> {
+	const { validated, taskFailed } = await checkActions(actions, ctx, vault);
+	const written = new Set(ctx.planned?.written);
+	const taken = new Set(ctx.planned?.taken);
+	const movedAway = new Set(ctx.planned?.movedAway);
+	const outcomes = validated.map((v): ActionOutcome => {
+		if (v.outcome !== null) return v.outcome;
+		written.add(foldCase(v.path));
+		if (v.action.type === 'note.create') taken.add(foldCase(v.path));
+		if (v.action.type === 'note.move') { taken.add(foldCase(v.to)); movedAway.add(foldCase(v.path)); }
+		return { action: v.action, result: 'planned', reason: null, resolved: resolvedOf(v) };
+	});
+	return { outcomes, taskFailed, paths: { written, taken, movedAway } };
+}
+
+export async function executeActions(
+	actions: Action[],
+	ctx: ExecutorContext,
+	vault: VaultPort,
+): Promise<{ outcomes: ActionOutcome[]; writes: string[]; moves: { from: string; to: string }[]; taskFailed: boolean }> {
+	const checked = await checkActions(actions, ctx, vault);
+	const { validated } = checked;
+	let { taskFailed } = checked;
 
 	// Phase 2: anwenden.
 	const outcomes: ActionOutcome[] = [];

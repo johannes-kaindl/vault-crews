@@ -1,7 +1,8 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/prompt-builder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/prompt-builder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministischer Prompt-Aufbau (Spec §3.3): jeder llm-Call ist frisch, in sich
  *  vollständig und byte-reproduzierbar (Prompt-Hash als Beweis). Kein Gesprächsverlauf.
  *  Budget-Grundsatz: lieber vor dem Call scheitern oder markiert kürzen als still überlaufen. */
+import { t, withLang } from '../../../kit/i18n';
 import { fnv1a } from './collectors';
 import { contextOverflow, estimateTokens } from '../../../kit/model-context';
 import { LlmCallError } from './ports';
@@ -32,7 +33,7 @@ export function buildPrompt(
 	const fixedChars = system.length + fixedUser.length;
 	if (!fits(fixedChars, budgetTokens)) {
 		throw new LlmCallError(
-			`Instruktion + Output-Vertrag (${estimateTokens(fixedChars, 'cautious')} tokens) überschreiten das Budget (${budgetTokens})`,
+			t('llm.fixedOverBudget', estimateTokens(fixedChars, 'cautious'), budgetTokens),
 			'overflow',
 		);
 	}
@@ -41,7 +42,7 @@ export function buildPrompt(
 	const counts = inputs.map((a) => a.files.length);
 	let truncated = false;
 	for (;;) {
-		const user = buildUser(task, inputs, counts);
+		const user = buildUser(task, inputs, counts, frameText(schema));
 		// `user` trägt die Instruktion schon: gezählt wird `system` + `user`, die Instruktion nicht doppelt.
 		if (fits(system.length + user.length, budgetTokens)) {
 			const messages: LlmMessage[] = [
@@ -52,22 +53,29 @@ export function buildPrompt(
 		}
 		const idx = lastNonEmpty(counts);
 		if (idx < 0) {
-			throw new LlmCallError(`Kontext passt auch leer nicht ins Budget (${budgetTokens})`, 'overflow');
+			throw new LlmCallError(t('llm.emptyOverBudget', budgetTokens), 'overflow');
 		}
 		counts[idx] = (counts[idx] ?? 1) - 1;
 		truncated = true;
 	}
 }
 
+/** Die Rahmenzeilen um Vertrag und Material folgen der Sprache; bei `germanFrame` (briefing-v1) bleiben sie deutsch. */
+type FrameText = (key: string, ...args: (string | number)[]) => string;
+function frameText(schema: SchemaDef): FrameText {
+	return schema.germanFrame === true ? (key, ...args) => withLang('de', () => t(key, ...args)) : (key, ...args) => t(key, ...args);
+}
+
 function buildSystem(agent: AgentDef, inputs: Artifact[], schema: SchemaDef, extraTables?: Record<string, SlugTableData>): string {
 	const parts = [agent.systemPrompt, schema.promptContract];
 	const seen = new Set<string>();
+	const frame = frameText(schema);
 	const addTables = (tables: Record<string, SlugTableData>): void => {
 		for (const [key, table] of Object.entries(tables)) {
 			if (seen.has(key)) continue;
 			seen.add(key);
 			const slugs = Object.keys(table.fromSlug).sort();
-			if (slugs.length > 0) parts.push(`Erlaubte Werte für ${key}: ${slugs.join(', ')}`);
+			if (slugs.length > 0) parts.push(frame('prompt.allowedValues', key, slugs.join(', ')));
 		}
 	};
 	if (extraTables !== undefined) addTables(extraTables);
@@ -77,13 +85,13 @@ function buildSystem(agent: AgentDef, inputs: Artifact[], schema: SchemaDef, ext
 	// vermeiden soll). 'json'-Schemata bekommen den Fence weiterhin, das schärft das Format ein.
 	parts.push(
 		schema.outputFormat === 'json'
-			? `Beispiel der erwarteten Antwort:\n\`\`\`json\n${schema.outputExample}\n\`\`\``
-			: `Beispiel:\n${schema.outputExample}`,
+			? `${frame('prompt.exampleJson')}\n\`\`\`json\n${schema.outputExample}\n\`\`\``
+			: `${frame('prompt.example')}\n${schema.outputExample}`,
 	);
 	return parts.join('\n\n');
 }
 
-function buildUser(task: LlmTaskDef, inputs: Artifact[], counts: number[]): string {
+function buildUser(task: LlmTaskDef, inputs: Artifact[], counts: number[], frame: FrameText): string {
 	const parts = [task.instruction];
 	for (let i = 0; i < inputs.length; i++) {
 		const a = inputs[i];
@@ -91,8 +99,8 @@ function buildUser(task: LlmTaskDef, inputs: Artifact[], counts: number[]): stri
 		const total = a.files.length;
 		const kept = Math.max(0, counts[i] ?? total);
 		const files = a.files.slice(0, kept);
-		const header = `=== KONTEXT: ${a.taskId} (${total} Dateien) ===`;
-		const marker = kept < total ? `\n[gekürzt: ${kept} von ${total} Einträgen enthalten]` : '';
+		const header = frame('prompt.context', a.taskId, total);
+		const marker = kept < total ? `\n${frame('prompt.contextCut', kept, total)}` : '';
 		parts.push(`${header}\n${JSON.stringify({ ...asRecord(a.json), files }, jsonStable)}${marker}`);
 	}
 	return parts.join('\n\n');

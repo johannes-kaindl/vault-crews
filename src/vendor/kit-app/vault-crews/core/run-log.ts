@@ -1,4 +1,6 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/run-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/run-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+import { t } from '../../../kit/i18n';
+import { activeMs } from './run-result';
 import type { ActionOutcome, ErrorKind, NoteRecord, RunState, TaskRecord } from './types';
 
 export const ERROR_KINDS: readonly ErrorKind[] = [
@@ -8,7 +10,7 @@ export const ERROR_KINDS: readonly ErrorKind[] = [
 ];
 
 const OUTCOME_PREFIX: Record<ActionOutcome['result'], string> = {
-  applied: '✓', failed: '✗', rejected: '↷', stale: '⊘',
+  applied: '✓', failed: '✗', rejected: '↷', stale: '⊘', planned: '○', declined: '−',
 };
 
 function iso(ms: number): string {
@@ -18,7 +20,7 @@ function iso(ms: number): string {
 /** Undo-bar = terminaler Lauf, der etwas geschrieben hat (Snapshot existiert). Während
  *  eines laufenden `running`-Zustands noch nicht anbieten — der Lauf kann noch scheitern. */
 function isUndoable(state: RunState): boolean {
-  return state.status !== 'running' && state.writeRegister.length > 0;
+  return state.status !== 'running' && state.status !== 'applying' && state.status !== 'pending' && state.writeRegister.length > 0;
 }
 
 function firstLine(s: string): string {
@@ -29,9 +31,11 @@ function frontmatterLines(state: RunState): string[] {
   const lines: string[] = ['crew-kind: run', `team: ${state.teamId}`, `started: ${iso(state.startedAt)}`];
   if (state.endedAt !== null) lines.push(`ended: ${iso(state.endedAt)}`);
   lines.push(`status: ${state.status}`);
+  if (state.pendingSince !== undefined) lines.push(`pending_since: ${iso(state.pendingSince)}`);
+  if (state.decidedAt !== undefined) lines.push(`decided_at: ${iso(state.decidedAt)}`);
   if (isUndoable(state)) lines.push('undoable: true');
   lines.push(`writes: ${state.writeRegister.length}`, `llm_calls: ${state.llmCalls}`);
-  if (state.endedAt !== null) lines.push(`duration_s: ${Math.round((state.endedAt - state.startedAt) / 1000)}`);
+  if (state.endedAt !== null) lines.push(`duration_s: ${Math.round(activeMs(state) / 1000)}`);
   lines.push(`model: ${state.model}`);
   if (state.alwaysOnThinker) lines.push('always_on_thinker: true');
   if (state.errorTask !== null) lines.push(`error_task: ${state.errorTask}`);
@@ -54,24 +58,24 @@ function groupDigits(n: number): string {
 function noteLine(n: NoteRecord): string {
   const parts = [`- ${NOTE_PREFIX[n.status]} ${n.path}`];
   if (n.reason !== null) parts.push(firstLine(n.reason));
-  if (n.truncated !== null) parts.push(`gekürzt gelesen (${groupDigits(n.truncated.shown)} von ${groupDigits(n.truncated.total)} Zeichen)`);
+  if (n.truncated !== null) parts.push(t('log.truncated', groupDigits(n.truncated.shown), groupDigits(n.truncated.total)));
   return parts.join(' — ');
 }
 
 function taskSection(rec: TaskRecord): string[] {
-  const lines: string[] = [`## ${rec.taskId}`, '', `- Status: ${rec.status}`, `- Dauer: ${((rec.endedAt - rec.startedAt) / 1000).toFixed(1)} s`];
-  if (rec.model !== null) lines.push(`- Modell: ${rec.model}`);
-  if (rec.promptHash !== null) lines.push(`- Prompt-Hash: ${rec.promptHash}`);
-  if (rec.seed !== undefined) lines.push(rec.seedSent === false ? `- Seed: ${rec.seed} (nicht gesendet: dieses Backend nimmt keinen Seed an)` : `- Seed: ${rec.seed}`);
-  if (rec.thinkTokens > 0) lines.push(`- Think-Tokens: ${rec.thinkTokens}`);
+  const lines: string[] = [`## ${rec.taskId}`, '', t('log.status', rec.status), t('log.duration', ((rec.endedAt - rec.startedAt) / 1000).toFixed(1))];
+  if (rec.model !== null) lines.push(t('log.model', rec.model));
+  if (rec.promptHash !== null) lines.push(t('log.promptHash', rec.promptHash));
+  if (rec.seed !== undefined) lines.push(rec.seedSent === false ? t('log.seedNotSent', rec.seed) : t('log.seed', rec.seed));
+  if (rec.thinkTokens > 0) lines.push(t('log.thinkTokens', rec.thinkTokens));
   if (rec.collected !== undefined) {
     lines.push(rec.collected.count === 0
-      ? `- ⚠ Collector fand 0 passende Notizen in \`${rec.collected.source}\` — Ordner/Filter prüfen`
-      : `- Gefunden: ${rec.collected.count} Notiz(en) in \`${rec.collected.source}\``);
+      ? t('log.foundNone', rec.collected.source)
+      : t('log.found', rec.collected.count, rec.collected.source));
   }
-  if (rec.skipReason !== undefined) lines.push(`- Übersprungen: ${rec.skipReason}`);
-  for (const n of rec.valueNotes ?? []) lines.push(`- Wertemenge: ${firstLine(n)}`);
-  if (rec.error !== null) lines.push(`- Fehler (${rec.error.kind}): ${firstLine(rec.error.message)}`);
+  if (rec.skipReason !== undefined) lines.push(t('log.skipped', rec.skipReason));
+  for (const n of rec.valueNotes ?? []) lines.push(t('log.valueSet', firstLine(n)));
+  if (rec.error !== null) lines.push(t('log.error', rec.error.kind, firstLine(rec.error.message)));
   if (rec.artifactJson !== null && rec.artifactJson !== undefined) {
     lines.push('', '```json', JSON.stringify(rec.artifactJson, null, 2), '```');
   }
@@ -83,15 +87,16 @@ function taskSection(rec: TaskRecord): string[] {
 export function buildRunMd(state: RunState): string {
   const parts: string[] = ['---', ...frontmatterLines(state), '---', '', `# Run ${state.runId}`];
   if (state.input !== undefined) {
-    parts.push('', `- Aufrufer: ${firstLine(state.input.caller)}`, ...state.input.notes.map((p) => `- Übergeben: ${firstLine(p)}`));
+    parts.push('', t('log.caller', firstLine(state.input.caller)), ...state.input.notes.map((p) => t('log.input', firstLine(p))));
   }
   if (state.callLog !== undefined) {
     parts.push('', 'failed' in state.callLog
-      ? `- Mitschnitt: nicht gepackt (${firstLine(state.callLog.failed)}); \`calls.jsonl\` bleibt lesbar im Lauf-Ordner`
-      : `- Mitschnitt: ${state.callLog.file} (${state.callLog.calls} Aufrufe)`);
+      ? t('log.callLogFailed', firstLine(state.callLog.failed))
+      : t('log.callLog', state.callLog.file, state.callLog.calls));
   }
+  if (state.status === 'pending') parts.push('', t('log.pending'));
   for (const rec of state.tasks) parts.push('', ...taskSection(rec));
-  if (isUndoable(state)) parts.push('', 'Rückgängig: über das Vault-Crews-Panel (Verlauf → Rückgängig).');
+  if (isUndoable(state)) parts.push('', t('log.undoHint'));
   return `${parts.join('\n')}\n`;
 }
 

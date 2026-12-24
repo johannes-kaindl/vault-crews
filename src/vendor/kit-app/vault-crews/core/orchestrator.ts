@@ -1,25 +1,27 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
  *  nur Inhalte innerhalb enger Verträge; hier lebt Ablauf, Pfade, Schreibgrenzen.
  *  Pure: ausschließlich über injizierte Ports (ports.ts) — kein obsidian-Import. */
+import { t } from '../../../kit/i18n';
 import { noteName } from '../../../kit/rel-path';
-import { buildDenylist, expandTarget, normalizeVaultPath } from './paths';
-import { globMatch } from '../../../kit/glob-match';
+import { isKodaProtected } from '../../../kit/koda-protected';
+import { buildDenylist, expandTarget } from './paths';
 import { parseAgentDef, parseTeamDef } from './crew-parser';
 import { collectorSource, emptyInputSource, runCollector } from './collectors';
 import { buildPrompt } from './prompt-builder';
 import { resolveDestinations, resolveValueTables } from './value-sources';
 import { buildSchema } from './schemas';
 import { validateOutput } from './output-validator';
-import { executeActions, type ExecutorContext } from './action-executor';
-import { buildRunMd, buildStateJson } from './run-log';
+import { executeActions, planActions, type ExecutorContext, type PlannedPaths } from './action-executor';
+import { persistRun, RedactionFailed, takeRunLock, type HeldRunLock } from './run-files';
+import { actionsErrorKind, finalStatusOf, protocolFailure, runResultOf } from './run-result';
+import { WriteSession } from './write-session';
 import { fnv1a } from './collectors';
 import { isAlwaysOnThinker } from './model-info';
 import { resolveTaskModel } from './model-resolution';
 import { buildCrewParams } from './crew-request';
-import { isLinkRetarget } from '../../../kit/link-retarget';
 import { redactKeysInValue } from '../../../kit/redact';
 import { errorMessage as errMsg } from '../../../kit/error-message';
 import { gzipText } from '../../../kit/gzip-text';
@@ -38,7 +40,7 @@ import type {
 } from './ports';
 import type {
 	Action, ActionsTaskDef, AgentDef, Artifact, CollectedFile, CollectorTaskDef, Destination, ErrorKind, LlmTaskDef, NoteRecord,
-	RunInput, RunLimits, RunResult, RunState, RunStatus, SlugTableData, TaskDef, TaskRecord, TeamDef,
+	PlanStep, RunInput, RunLimits, RunResult, RunState, RunStatus, SlugTableData, TaskDef, TaskRecord, TeamDef,
 } from './types';
 import { isPlainObject } from '../../../kit/settings_schema';
 
@@ -75,6 +77,8 @@ export interface RunDeps {
 	callLog?: CallRecorder;
 	/** Namensrichtlinie für den Dateinamen einer vom Modell vorgeschlagenen neuen Notiz (`note.create`), siehe `ExecutorContext.safeName`. */
 	safeName?: (segment: string) => string;
+	/** Kodas Ordner, dessen Skills, Arbeiten und Gedächtnis kein Lauf beschreibt; fehlt die Angabe, ist nichts gesperrt (`""` ist die Vault-Wurzel). */
+	kodaFolder?: () => Promise<string | null>;
 }
 
 type TaskStatus = TaskRecord['status'];
@@ -85,7 +89,7 @@ export const PER_NOTE_MAX = 20;
 /** Die Gesamtgrenze der Collector-Eingabe in Zeichen (`TOTAL_CAP` in collectors.ts), nur für die Meldung. */
 const TOTAL_CAP_CHARS = 262_144;
 /** Name der Einstellung, die `limits.wallClockMs` setzt (EN-Name in Klammern), für die Meldung bei Ablauf der Wanduhr. */
-const WALL_CLOCK_SETTING = 'Zeitlimit (Minuten)';
+const WALL_CLOCK_SETTING = 'settings.safety.wallClockMinutes.name';
 /** Anteil des Kontexts, den das Budget des Prompts freihält (`Kontext - max_tokens - 22 %`). Gemessen am 2026-12-02 (Welle 40) an LM Studio gegen `usage.prompt_tokens`, je 24 Proben aus Markdown, JSON
  *  und Code: die Schätzung (Zeichen / 3,5) liegt unter der echten Zählung, Verhältnis echt/geschätzt Median 1,09 (qwen3.8-27b) und 1,11 (gemma-4-e4b), 95-Prozent-Wert 1,23 und 1,28, Maximum 1,31.
  *  Reserve = 1 - 1/1,28 = 22 %. Vorher 15 %: bei `max_tokens` unter rund einem Drittel des Kontexts konnte der Prompt den Kontext übersteigen. Die Reparatur-Runde (Prompt plus ungültige Antwort) fängt der Overflow-Retry nur beim ersten Aufruf. */
@@ -94,8 +98,6 @@ const CONTEXT_FALLBACK = 8192;
 /** Namen der Mitschnitt-Dateien im Lauf-Ordner: die lesbare Zwischendatei während des Laufs, die gepackte danach. */
 const CALL_LOG_JSONL = 'calls.jsonl';
 const CALL_LOG_GZ = 'calls.jsonl.gz';
-/** Die Aufforderung am Ende der Reparatur-Nachricht (Kit `askUntilValid`, `instruction`): der Ausgangs-Prompt mit dem Format steht davor in der History. */
-const REPAIR_INSTRUCTION = 'Antworte erneut, exakt in dem im System-Prompt geforderten Format.';
 type ValidatedOutput = { ok: true; json: unknown; actions: Action[] };
 
 /** Was für jeden Modellaufruf eines `llm`-Tasks feststeht (Agent, Modell, gesendete Parameter, Budget). */
@@ -127,11 +129,6 @@ export function executeRun(teamPath: string, deps: RunDeps): Promise<RunResult> 
 	return new RunFsm(teamPath, deps).run();
 }
 
-/** Die Schwärzung des Lauf-Zustands warf (fail-closed); es wurde nichts geschrieben. */
-class RedactionFailed extends Error {
-	constructor(reason: string) { super(`Lauf-Zustand nicht schwärzbar: ${reason}`); }
-}
-
 /** Der Stream wurde vom Nutzer abgebrochen, während eine Reparatur-Antwort lief (kein Fehler des Modells). */
 class StreamAborted extends Error {}
 
@@ -140,15 +137,10 @@ class RunFsm {
 	private readonly denylist: string[];
 	private limits: RunLimits;
 	private readonly artifacts = new Map<string, Artifact>();
-	/** Pfad → fnv1a des Stands, den dieser Lauf zuletzt selbst geschrieben hat (Stale-Schutz späterer Schritte). */
-	private readonly ownHashes = new Map<string, string>();
-	/** Der Lauf-Stand ist abgeschlossen; ein zweiter Ausgang (Absturz, dann Schwärzungsfehler) schließt ihn nicht noch einmal. */
-	private sealed = false;
-	/** Je geschriebenem Pfad der Text, den der Lauf selbst hinterlassen hat. Er wird beim Schreiben festgehalten, nicht am Laufende von der Platte gelesen: sonst zählte, was Nutzer oder Sync
-	 *  während des Laufs ändern, als Ergebnis des Laufs, und das Rückgängig überschriebe es mit Haken. */
-	private readonly runTexts = new Map<string, string>();
-	/** Pfade, in die während des Laufs jemand anderes geschrieben hat. Ihr Stand in `runTexts` bleibt der davor, auch wenn der Lauf sie danach noch einmal schreibt (beim Rückgängig: geändert). */
-	private readonly foreign = new Set<string>();
+	private readonly session: WriteSession;
+	/** Nur `review: true`: je Aktions-Schritt, was das Anwenden braucht, und die Pfade, die der Plan schon belegt. */
+	private readonly planSteps: PlanStep[] = [];
+	private plannedPaths: PlannedPaths | undefined;
 	/** Collector-Task-Id → Quelle, fuer Collectors, die 0 Notizen fanden. */
 	private readonly emptyCollectors = new Map<string, string>();
 	private readonly agents = new Map<string, AgentDef>();
@@ -166,8 +158,8 @@ class RunFsm {
 	private aborted = false;   // Watchdog / User-Abbruch
 	/** `acquireLock` hat die endgültige Lauf-Id gewählt; davor ist `state.runId` nur die Vorab-Id (Zeitstempel + Crew). */
 	private runIdFinal = false;
-	/** Die Lauf-Id, mit der DIESER Lauf die Sperre genommen hat; `null`, solange er keine nahm. */
-	private lockRunId: string | null = null;
+	/** Die Sperre, die DIESER Lauf genommen hat; `null`, solange er keine nahm. */
+	private lock: HeldRunLock | null = null;
 	/** Mitschnitt: Zahl der geschriebenen Zeilen, die Zeilen selbst (für das Packen am Ende) und der erste Schreibfehler. */
 	private callNr = 0;
 	private readonly callLines: string[] = [];
@@ -185,6 +177,10 @@ class RunFsm {
 			writeRegister: [], llmCalls: 0, tasks: [], errorTask: null, errorKind: null,
 			...(deps.input !== undefined ? { input: { caller: deps.input.caller, notes: [...deps.input.notes] } } : {}),
 		};
+		this.session = new WriteSession(
+			{ runId: () => this.state.runId, teamId, createdAt: () => this.state.startedAt },
+			{ vault: deps.vault, snapshot: deps.snapshot, now: () => deps.clock.now() },
+		);
 	}
 
 	async run(): Promise<RunResult> {
@@ -249,7 +245,7 @@ class RunFsm {
 				if (res.ok) this.agents.set(agentId, res.value);
 				else errors.push(...res.errors);
 			} catch (e) {
-				errors.push(`${path}: nicht lesbar (${errMsg(e)})`);
+				errors.push(t('run.unreadable', path, errMsg(e)));
 			}
 		}
 		if (errors.length > 0) return { kind: 'crew_invalid', message: errors.join('\n') };
@@ -272,8 +268,7 @@ class RunFsm {
 		if (follows) return null;
 		return {
 			kind: 'links_not_followed',
-			message: 'Die Crew verschiebt Notizen (note.move), aber in Obsidian ist „Interne Links automatisch aktualisieren“ aus '
-				+ '(Einstellungen → Dateien und Links). Obsidian würde im Lauf nach den Links fragen und der Lauf wartete auf einen Klick; die Crew startet deshalb nicht.',
+			message: t('run.linksNotFollowed'),
 		};
 	}
 
@@ -283,7 +278,7 @@ class RunFsm {
 		const active = await resolveActiveEndpointConfig(candidates, (cfg) => this.deps.llm.ping(cfg));
 		if (active === null) {
 			const hint = this.deps.settings.endpointHint;
-			return { kind: 'endpoint_unreachable', message: hint ? `Kein erreichbarer LLM-Endpoint (${hint})` : 'Kein erreichbarer LLM-Endpoint' };
+			return { kind: 'endpoint_unreachable', message: hint ? t('run.noEndpointHint', hint) : t('run.noEndpoint') };
 		}
 		this.activeEndpoint = active;
 		// Das Modell, auf dem der Lauf standardmäßig rechnet — es gehört jetzt zur Leitung,
@@ -305,9 +300,9 @@ class RunFsm {
 			// eines Agenten gilt nur, wenn DIESE Leitung ihn führt — sonst das Modell der Zeile.
 			for (const model of this.effectiveModels()) {
 				if (model === '') {
-					return { kind: 'model_missing', message: 'Für diesen Endpunkt ist kein Modell gewählt' };
+					return { kind: 'model_missing', message: t('run.noModel') };
 				}
-				if (!available.has(model)) return { kind: 'model_missing', message: `Modell nicht geladen: ${model}` };
+				if (!available.has(model)) return { kind: 'model_missing', message: t('run.modelNotLoaded', model) };
 				const info = await this.deps.llm.modelInfo(model);
 				this.modelCtx.set(model, info?.contextLength ?? null);
 				if (isAlwaysOnThinker(model)) this.state.alwaysOnThinker = true;
@@ -317,39 +312,26 @@ class RunFsm {
 			// aus executeRun() entkommen (verletzt "ein fehlgeschlagener Lauf ist immer
 			// sicher/geloggt") — auf denselben Refusal-Pfad wie ein erkannt-unerreichbarer
 			// Endpoint abbilden.
-			return { kind: 'endpoint_unreachable', message: `Endpoint-Abfrage fehlgeschlagen: ${errMsg(e)}` };
+			return { kind: 'endpoint_unreachable', message: t('run.endpointQuery', errMsg(e)) };
 		}
 		this.state.contextLength = this.modelCtx.get(this.activeEndpoint?.model ?? '') ?? null;
 		return null;
 	}
 
 	private async acquireLock(): Promise<Refusal | null> {
-		const path = this.lockPath();
-		const locked = await this.deps.vault.exists(path);
-		const busy: Refusal = { kind: 'io', message: 'Ein anderer Lauf ist aktiv (Run-Lock)' };
-		if (locked && this.isLockHeld(await this.deps.vault.read(path).catch(() => ''))) return busy;
-		// Die endgültige Lauf-Id steht fest, bevor die Sperrdatei sie trägt (die Wiederherstellung nach einem Absturz liest
-		// `runs/<runId>/state.json` aus ihr) und bevor Snapshot oder Ereignisse sie lesen. Die Sperre schützt die Wahl vor
-		// einem Wettlauf; den Lauf-Ordner legt erst `openRun` an.
-		this.state.runId = await this.freeRunId(this.state.runId);
-		this.runIdFinal = true;
-		this.lockRunId = this.state.runId;
-		if (locked) {
-			// Noch einmal beim Schreiben geprüft: zwischen der Prüfung oben und hier kann ein anderer Lauf die Sperre genommen haben.
-			let taken = false;
-			await this.deps.vault.process(path, (current) => {
-				taken = this.isLockHeld(current);
-				return taken ? current : this.lockContent();
-			});
-			if (taken) { this.lockRunId = null; return busy; }
-		} else {
-			// `vault.create` legt keinen Ordner an: in einem Vault, in dem die Crews von Hand angelegt wurden, fehlt
-			// `<crewRoot>/runs/` noch (nur „Install example crews“ erzeugt ihn) — der erste Lauf endete sonst mit io.
-			// `mkdir` ist idempotent und rekursiv (VaultPort).
-			await this.deps.vault.mkdir(path.slice(0, path.lastIndexOf('/')));
-			await this.deps.vault.create(path, this.lockContent());
-		}
-		return null;
+		this.lock = await takeRunLock(
+			{ vault: this.deps.vault, crewRoot: this.deps.settings.crewRoot, now: () => this.deps.clock.now(), wallClockMs: this.limits.wallClockMs },
+			{
+				// Die endgültige Lauf-Id steht fest, bevor Snapshot oder Ereignisse sie lesen; den Lauf-Ordner legt erst `openRun` an.
+				runId: async () => {
+					this.state.runId = await this.freeRunId(this.state.runId);
+					this.runIdFinal = true;
+					return this.state.runId;
+				},
+				startedAt: this.state.startedAt,
+			},
+		);
+		return this.lock === null ? { kind: 'io', message: t('run.locked') } : null;
 	}
 
 	/** Zählt `-2`, `-3`, … an, bis kein Lauf mit dieser Id existiert. Geprüft wird `state.json` (die erste `persist()`
@@ -376,11 +358,11 @@ class RunFsm {
 			if (task === undefined) continue;
 
 			if (this.deps.clock.now() - this.state.startedAt > this.limits.wallClockMs) {
-				this.abortRun(task.id, 'Watchdog: Wanduhr-Limit überschritten');
+				this.abortRun(task.id, t('run.watchdog'));
 				break;
 			}
 			if (this.deps.abort.aborted) {
-				this.abortRun(task.id, 'Lauf vom Benutzer abgebrochen');
+				this.abortRun(task.id, t('run.userAbort'));
 				break;
 			}
 
@@ -419,7 +401,7 @@ class RunFsm {
 			if (artifact.files.length === 0) this.emptyCollectors.set(task.id, rec.collected.source);
 			return 'ok';
 		} catch (e) {
-			return this.failTask(task.id, rec, 'io', `Collector fehlgeschlagen: ${errMsg(e)}`);
+			return this.failTask(task.id, rec, 'io', t('run.collectorFailed', errMsg(e)));
 		}
 	}
 
@@ -430,12 +412,12 @@ class RunFsm {
 		// Nutzer kann „Quelle leer" nicht von „Modell hat sich enthalten" unterscheiden.
 		const emptySource = emptyInputSource(task.inputs, this.emptyCollectors);
 		if (emptySource !== null) {
-			rec.skipReason = `Collector fand 0 passende Notizen in ${emptySource} — Task nicht gestartet`;
+			rec.skipReason = t('run.emptySource', emptySource);
 			return 'skipped';
 		}
 
 		const agent = this.agents.get(task.agent);
-		if (agent === undefined) return this.failLlm(task, rec, 'crew_invalid', `Agent nicht geladen: ${task.agent}`);
+		if (agent === undefined) return this.failLlm(task, rec, 'crew_invalid', t('run.agentMissing', task.agent));
 		rec.model = resolveTaskModel(agent.model, this.activeEndpoint ?? { url: '' }, this.availableModels);
 
 		const ctxLen = this.modelCtx.get(rec.model) ?? CONTEXT_FALLBACK;
@@ -458,7 +440,7 @@ class RunFsm {
 				extraTables = resolved.tables;
 				if (resolved.notes.length > 0) rec.valueNotes = resolved.notes;
 			} catch (e) {
-				return this.failLlm(task, rec, 'io', `Wertemengen nicht lesbar: ${errMsg(e)}`);
+				return this.failLlm(task, rec, 'io', t('run.valuesUnreadable', errMsg(e)));
 			}
 		}
 		let destinations: Destination[] = [];
@@ -468,7 +450,7 @@ class RunFsm {
 				destinations = resolved.destinations;
 				if (resolved.notes.length > 0) rec.valueNotes = resolved.notes;
 			} catch (e) {
-				return this.failLlm(task, rec, 'io', `Zielordner nicht lesbar: ${errMsg(e)}`);
+				return this.failLlm(task, rec, 'io', t('run.foldersUnreadable', errMsg(e)));
 			}
 		}
 		const call: LlmCallContext = { task, rec, agent, model: rec.model, sentModel, wire, thinkingLevel, family, check, sentMax, budget, extraTables, destinations };
@@ -496,7 +478,7 @@ class RunFsm {
 		const unique: string[] = [];
 		for (const f of inputs.flatMap((a) => a.files)) if (!unique.includes(f.path)) unique.push(f.path);
 		if (unique.length === 0) {
-			rec.skipReason = 'Keine Notizen als Eingabe — Task nicht gestartet';
+			rec.skipReason = t('run.noNotes');
 			return 'skipped';
 		}
 		const processed = unique.slice(0, PER_NOTE_MAX);
@@ -517,15 +499,15 @@ class RunFsm {
 		for (let i = 0; i < processed.length; i++) {
 			const path = processed[i] ?? '';
 			if (this.deps.abort.aborted) {
-				this.abortRun(task.id, 'Lauf vom Benutzer abgebrochen');
-				rec.error = { kind: 'aborted', message: 'Lauf vom Benutzer abgebrochen' };
-				skipRest(i, 'Lauf abgebrochen');
+				this.abortRun(task.id, t('run.userAbort'));
+				rec.error = { kind: 'aborted', message: t('run.userAbort') };
+				skipRest(i, t('run.aborted'));
 				status = 'failed';
 				break;
 			}
 			if (this.deps.clock.now() - this.state.startedAt > this.limits.wallClockMs) {
-				status = this.failTask(task.id, rec, 'timeout', `Wanduhr-Limit überschritten (Einstellung „${WALL_CLOCK_SETTING}“)`);
-				skipRest(i, 'Wanduhr-Limit überschritten');
+				status = this.failTask(task.id, rec, 'timeout', t('run.wallClockSetting', t(WALL_CLOCK_SETTING)));
+				skipRest(i, t('run.wallClock'));
 				break;
 			}
 			this.deps.reporter.emit({ type: 'noteStarted', taskId: task.id, index: i + 1, total: processed.length, path });
@@ -537,7 +519,7 @@ class RunFsm {
 
 			let failure: CallFailure | null = null;
 			if (cut !== null && cut.shown === 0) {
-				failure = { ok: false, kind: 'context_overflow', message: `Notiz nicht gelesen: die Gesamtgrenze der Collector-Eingabe (${TOTAL_CAP_CHARS} Zeichen) war schon erreicht`, aborted: false, promptHash: null };
+				failure = { ok: false, kind: 'context_overflow', message: t('run.noteNotRead', TOTAL_CAP_CHARS), aborted: false, promptHash: null };
 			} else {
 				const result = await this.callModel(call, { inputs: noteInputs, label: `${task.id}-n${i + 1}`, notePath: path });
 				if (result.promptHash !== null) hashes.push(result.promptHash);
@@ -555,7 +537,7 @@ class RunFsm {
 				rec.error = { kind: 'aborted', message: failure.message };
 				record.status = 'failed';
 				record.reason = failure.message;
-				skipRest(i + 1, 'Lauf abgebrochen');
+				skipRest(i + 1, t('run.aborted'));
 				status = 'failed';
 				break;
 			}
@@ -564,11 +546,11 @@ class RunFsm {
 			lastError = { kind: failure.kind, message: failure.message };
 			if (task.onError === 'abort') {
 				status = this.failLlm(task, rec, failure.kind, failure.message);
-				skipRest(i + 1, 'Schritt abgebrochen (on_error: abort)');
+				skipRest(i + 1, t('run.stepAborted'));
 				break;
 			}
 		}
-		if (status === 'ok') skipRest(processed.length, `Obergrenze von ${PER_NOTE_MAX} Notizen je Schritt`);
+		if (status === 'ok') skipRest(processed.length, t('run.perNoteMax', PER_NOTE_MAX));
 		if (hashes.length > 0) rec.promptHash = fnv1a(hashes.join('\n'));
 		if (status !== 'ok') return status;
 
@@ -617,7 +599,7 @@ class RunFsm {
 			: { kontext: call.notePath !== null ? `${call.label}: ${call.notePath}` : call.label, versuch: { n: 0 } };
 		let promptHash: string | null = null;
 		const fail = (kind: ErrorKind, message: string): CallFailure => ({ ok: false, kind, message, aborted: false, promptHash });
-		const abortedFailure = (): CallFailure => ({ ok: false, kind: 'aborted', message: 'Stream abgebrochen', aborted: true, promptHash });
+		const abortedFailure = (): CallFailure => ({ ok: false, kind: 'aborted', message: t('run.streamAborted'), aborted: true, promptHash });
 
 		// Primärer Call mit genau einem reaktiven Overflow-Retry (Material halbieren).
 		let result: LlmStreamResult;
@@ -631,7 +613,7 @@ class RunFsm {
 				// Eine einzelne Notiz, die nur gekürzt in den Prompt passt, wird nicht bearbeitet: das Modell sähe eine leere Notiz und
 				// meldete „nichts zu tun“, das Protokoll sagte `ok`.
 				if (perNote && prompt.truncated) {
-					return fail('context_overflow', `Notiz passt allein nicht ins Kontextbudget (${b} Tokens): ${call.notePath ?? ''}`);
+					return fail('context_overflow', t('run.noteOverBudget', b, call.notePath ?? ''));
 				}
 				usedMessages = prompt.messages;
 				result = await this.stream(prompt.messages, params, task.id, check, logCtx);
@@ -677,8 +659,8 @@ class RunFsm {
 			// Darum gilt dort finish_reason length als ungültig; mit stopOnTruncated endet die Aufgabe als output_truncated, ohne
 			// Reparatur und ohne Schreibvorgang (Angleichung an die JSON-Familien, CORE-DATA-01; Welle 38).
 			if (schema.outputFormat === 'text' && lastTruncated) {
-				lastErrors = ['markdown: am Token-Limit abgeschnitten'];
-				return { ok: false, problem: '- markdown: am Token-Limit abgeschnitten' };
+				lastErrors = [`markdown: ${t('val.cutOff')}`];
+				return { ok: false, problem: `- markdown: ${t('val.cutOff')}` };
 			}
 			const v = validateOutput(content, schema, sources, slugTables, target);
 			if (v.ok) return { ok: true, value: v };
@@ -689,7 +671,8 @@ class RunFsm {
 		try {
 			outcome = await askUntilValid(ask, validate, {
 				messages: usedMessages,
-				instruction: REPAIR_INSTRUCTION,
+				// Die Aufforderung am Ende der Reparatur-Nachricht: der Ausgangs-Prompt mit dem Format steht davor in der History.
+				instruction: t('prompt.repair'),
 				maxRetries: this.state.llmCalls < this.limits.maxLlmCalls ? 1 : 0,
 				// Am Token-Limit abgeschnitten UND ungültig: die Reparatur träfe dieselbe Grenze und wäre ein verbrannter Call.
 				// Die Ursache ist ein Budget, nicht das Modell (Fehlerart output_truncated).
@@ -714,99 +697,68 @@ class RunFsm {
 		if (inputs === null) return 'skipped';   // Upstream übersprungen/fehlgeschlagen → Kaskade
 
 		const actions = inputs.flatMap(artifactActions);
+		// Je Actions-Schritt frisch erfragt: der Koda-Ordner ist eine Einstellung, die sich während eines Laufs ändern kann.
+		let kodaFolder: string | null;
+		try {
+			kodaFolder = (await this.deps.kodaFolder?.()) ?? null;
+		} catch (e) {
+			// Welche Pfade gesperrt sind, ist unbekannt: nichts schreiben.
+			return this.failTask(task.id, rec, 'io', errMsg(e));
+		}
 		const ctx: ExecutorContext = {
+			protectedPath: (path) => isKodaProtected(path, kodaFolder),
 			team: this.team as TeamDef, task, limits: this.limits,
 			writtenPaths: new Set(this.uniqueWrites()),
 			...(this.deps.safeName !== undefined ? { safeName: this.deps.safeName } : {}),
 			sources: inputs.flatMap((a) => a.files),
 			slugTables: mergeSlugTables(inputs),
 			denylist: this.denylist,
-			ownHashes: this.ownHashes,
-			// Copy-on-Write: Pre-Image sichern, BEVOR der Executor schreibt (first-write-wins
-			// macht der Store). Ein Throw hier → Aktion failed, nie Write ohne Sicherheitsnetz.
-			preWrite: async (path) => {
-				await this.noticeForeign(path);
-				await this.deps.snapshot.capture(this.state.runId, this.state.teamId, this.state.startedAt, path);
-			},
-			postWrite: (path, text) => this.keepRunText(path, text),
-			// Verschiebung: den Zug write-ahead erfassen, BEVOR rename läuft (Throw → Aktion failed, Notiz bleibt). Ein früher gesicherter
-			// Vorab-Inhalt der Quelle wandert mit auf den neuen Pfad; finalize trägt den Hash am neuen Pfad aus dem Schreibregister nach.
-			preMove: async (from, to) => {
-				// Obsidian zieht beim Zug Verweise in anderen Notizen nach: vorher bei allen geschriebenen prüfen, damit `postMove` nur den eigenen Zug als Laufstand übernimmt.
-				for (const path of this.runTexts.keys()) await this.noticeForeign(path);
-				await this.deps.snapshot.captureMove(this.state.runId, this.state.teamId, this.state.startedAt, from, to);
-			},
-			postMove: (from, to) => this.keepAfterMove(from, to),
 		};
-		const { outcomes, writes, moves, taskFailed } = await executeActions(actions, ctx, this.deps.vault);
+		const { outcomes, taskFailed } = this.team?.review === true ? await this.plan(actions, ctx) : await this.write(actions, ctx);
 		rec.outcomes = outcomes;
 		rec.artifactJson = { actions };
 		for (const outcome of outcomes) this.deps.reporter.emit({ type: 'actionApplied', outcome });
-		for (const w of writes) if (!this.state.writeRegister.includes(w)) this.state.writeRegister.push(w);
-		// Eine verschobene Notiz steht danach unter dem neuen Pfad im Register (sie ist ein Schreibvorgang, nicht zwei); der alte Pfad existiert nicht mehr.
-		for (const m of moves) {
-			const at = this.state.writeRegister.indexOf(m.from);
-			if (at !== -1) this.state.writeRegister[at] = m.to;
-			if (!this.state.writeRegister.includes(m.to)) this.state.writeRegister.push(m.to);
-		}
-
 		if (taskFailed) {
 			const kind = actionsErrorKind(outcomes);
-			return this.failTask(task.id, rec, kind, `Aktions-Task fehlgeschlagen (${kind})`);
+			return this.failTask(task.id, rec, kind, t('run.actionsFailed', kind));
 		}
 		return 'ok';
 	}
 
-	/** Liegt unter `path` nicht mehr, was der Lauf dort hinterlassen hat (oder ist es nicht lesbar), war jemand anderes dran. */
-	private async noticeForeign(path: string): Promise<void> {
-		const own = this.runTexts.get(path);
-		if (own === undefined || this.foreign.has(path)) return;
-		let now: string | null = null;
-		try { now = await this.deps.vault.read(path); } catch { /* weg oder nicht lesbar */ }
-		if (now !== own) this.foreign.add(path);
+	private async write(actions: Action[], ctx: ExecutorContext) {
+		const res = await executeActions(actions, { ...ctx, ...this.session.hooks }, this.deps.vault);
+		this.session.register(this.state.writeRegister, res.writes, res.moves);
+		return res;
 	}
 
-	/** Hält fest, was der Lauf eben geschrieben hat. `ownHashes` ist der eigene Schreibstand: ein späterer Schritt darf auf die Notiz schreiben, ohne daran als stale zu scheitern. */
-	private async keepRunText(path: string, written: string | null): Promise<void> {
-		let text = written;
-		if (text === null) try { text = await this.deps.vault.read(path); } catch { /* seither entfernt */ }
-		if (text === null) {
-			// Unbekannt: nichts behaupten. Beim Rückgängig gilt dann der Vorabstand, jede Abweichung davon als Änderung.
-			this.ownHashes.delete(path);
-			if (!this.foreign.has(path)) this.runTexts.delete(path);
-			this.foreign.add(path);
-			return;
+	/** Vorschau: nur Phase 1. Kein Sichern, kein Schreiben im Vault. */
+	private async plan(actions: Action[], ctx: ExecutorContext) {
+		const res = await planActions(actions, { ...ctx, ...(this.plannedPaths === undefined ? {} : { planned: this.plannedPaths }) }, this.deps.vault);
+		this.plannedPaths = res.paths;
+		if (res.outcomes.some((o) => o.result === 'planned')) {
+			const sources = new Map(ctx.sources.map((f) => [f.path, f.contentHash]));
+			this.planSteps.push({ taskId: ctx.task.id, sources: [...sources].map(([path, contentHash]) => ({ path, contentHash })), slugTables: ctx.slugTables });
 		}
-		this.ownHashes.set(path, fnv1a(text));
-		if (!this.foreign.has(path)) this.runTexts.set(path, text);
+		return res;
 	}
 
-	private async keepAfterMove(from: string, to: string): Promise<void> {
-		const own = this.runTexts.get(from);
-		const wasForeign = this.foreign.delete(from);
-		this.runTexts.delete(from);
-		this.ownHashes.delete(from);
-		if (wasForeign) {
-			this.foreign.add(to);
-			if (own !== undefined) this.runTexts.set(to, own);
-		} else {
-			this.foreign.delete(to);
-			await this.keepRunText(to, null);
+	/** Ein Lauf, der nicht wartet, lässt nichts Geplantes offen: was frühere Schritte vorgemerkt haben, ist verworfen. */
+	private declinePlanned(): void {
+		const reason = t('why.stepFailed', this.state.errorTask ?? 'preflight');
+		for (const rec of this.state.tasks) {
+			rec.outcomes = rec.outcomes.map((o) => (o.result === 'planned' ? { action: o.action, result: 'declined', reason } : o));
 		}
-		// Verweise, die der Zug in schon geschriebenen Notizen nachgezogen hat, gehören zum Stand des Laufs. Nur eine Abweichung, die ausschließlich Verweise auf die verschobene
-		// betrifft, hat der Zug gemacht; jede andere ist fremd (beim Rückgängig: geändert ohne Haken).
-		for (const [path, before] of [...this.runTexts]) {
-			if (path === to || this.foreign.has(path)) continue;
-			let now: string | null = null;
-			try { now = await this.deps.vault.read(path); } catch { /* weg oder nicht lesbar */ }
-			if (now !== null && isLinkRetarget(before, now, from, to)) await this.keepRunText(path, now);
-			else if (now !== before) this.foreign.add(path);
-		}
+	}
+
+	private hasPlanned(): boolean {
+		return this.state.tasks.some((r) => r.outcomes.some((o) => o.result === 'planned'));
 	}
 
 	// ── COMMITTING ─────────────────────────────────────────────────────────────
 
 	private async finalize(): Promise<void> {
+		if (this.aborted || this.stopped) this.declinePlanned();
+		else if (this.hasPlanned()) return this.finishPending();
 		await this.releaseLock();                 // Lock liegt außerhalb runDir
 		await this.packCallLog();                  // vor dem letzten persist(): die Zeile in run.md steht nur nach gelungenem Packen
 		this.state.status = this.finalStatus();
@@ -818,23 +770,23 @@ class RunFsm {
 		} catch (e) {
 			// Snapshot-Finalize ist nachgelagert; Wirkung ist im Vault. Protokollieren, nicht crashen.
 			if (this.state.errorKind === null) { this.state.errorKind = 'io'; }
-			this.state.tasks.push(protocolFailure(this.deps.clock.now(), 'io', `Snapshot-Finalize fehlgeschlagen: ${errMsg(e)}`));
+			this.state.tasks.push(protocolFailure(this.deps.clock.now(), 'io', t('run.snapshotFailed', errMsg(e))));
 			await this.persist();
 		}
 	}
 
-	/** Was der Lauf je geschriebenem Pfad hinterlassen hat (`runTexts`), für die Erkennung späterer Änderungen beim Rückgängig. Ein Pfad ohne festgehaltenen Stand bleibt ungenannt (gilt als
-	 *  unverändert gegenüber dem Vorabstand, eine Abweichung also als Änderung). */
+	/** Der Lauf wartet auf die Freigabe. Der Plan steht auf der Platte, BEVOR die Sperre frei wird. */
+	private async finishPending(): Promise<void> {
+		await this.packCallLog();
+		this.state.plan = this.planSteps;
+		this.state.pendingSince = this.deps.clock.now();
+		this.state.status = 'pending';
+		await this.persist();
+		await this.releaseLock();
+	}
+
 	private async sealSnapshot(): Promise<void> {
-		const written = this.uniqueWrites();
-		if (written.length === 0 || this.sealed) return;
-		const left = new Map<string, string | null>();
-		for (const p of written) {
-			const text = this.runTexts.get(p);
-			if (text !== undefined) left.set(p, text);
-		}
-		await this.deps.snapshot.finalize(this.state.runId, left, this.deps.settings.undoHistoryDepth, this.deps.clock.now());
-		this.sealed = true;
+		await this.session.seal(this.state.writeRegister, this.deps.settings.undoHistoryDepth);
 	}
 
 	// ── Terminierung ────────────────────────────────────────────────────────
@@ -860,10 +812,11 @@ class RunFsm {
 	 *  protokolliert wird nur über `persist()`, also geschwärzt. */
 	private async finishCrashed(e: unknown): Promise<RunResult> {
 		await this.releaseLock();
+		this.declinePlanned();
 		this.state.status = 'failed';
 		this.state.errorKind = 'io';
 		this.state.endedAt = this.deps.clock.now();
-		this.state.tasks.push(protocolFailure(this.state.endedAt, 'io', `Lauf abgebrochen: ${errMsg(e)}`));
+		this.state.tasks.push(protocolFailure(this.state.endedAt, 'io', t('run.crashed', errMsg(e))));
 		// Ohne Post-Hashes rollte das Rückgängig die geschriebenen Notizen ohne Konfliktwarnung zurück.
 		try { await this.sealSnapshot(); } catch { /* best effort */ }
 		await this.packCallLog();
@@ -908,43 +861,11 @@ class RunFsm {
 	}
 
 	private finalStatus(): RunStatus {
-		if (this.aborted) return 'aborted';
-		if (this.stopped) return 'failed';
-		const degraded = this.state.tasks.some(
-			(t) => t.status === 'skipped' || t.outcomes.some((o) => o.result !== 'applied') || (t.notes?.some((n) => n.status !== 'ok') ?? false),
-		);
-		return degraded ? 'partial' : 'ok';
-	}
-
-	/** Die einzige übergebene Notiz, wenn sie außerhalb des `write_scope` liegt und ein Schreibversuch auf sie abgelehnt wurde; sonst null.
-	 *  Gelesen aus dem Zustand (nach `persist()` geschwärzt), damit nichts Ungeschwärztes in Notice oder data.json gerät. */
-	private inputOutsideScope(): string | null {
-		const notes = this.state.input?.notes ?? [];
-		const only = notes.length === 1 ? notes[0] : undefined;
-		const scope = this.team?.writeScope;
-		if (only === undefined || scope === undefined || scope.some((g) => globMatch(g, only))) return null;
-		const same = (p: string): boolean => {
-			try { return normalizeVaultPath(p) === only; } catch { return false; }
-		};
-		return this.state.tasks.some((r) => r.outcomes.some((o) => o.result === 'rejected' && same(o.action.path))) ? only : null;
+		return finalStatusOf(this.state, { aborted: this.aborted, stopped: this.stopped });
 	}
 
 	private result(): RunResult {
-		const status = this.state.status === 'running' ? 'failed' : this.state.status;
-		const outside = this.inputOutsideScope();
-		return {
-			...(outside !== null ? { inputOutsideScope: outside } : {}),
-			runId: this.state.runId,
-			status,
-			undoable: this.uniqueWrites().length > 0,
-			writes: this.uniqueWrites().length,
-			durationS: this.state.endedAt === null ? 0 : Math.round((this.state.endedAt - this.state.startedAt) / 1000),
-			errorTask: this.state.errorTask,
-			errorKind: this.state.errorKind,
-			alwaysOnThinker: this.state.alwaysOnThinker,
-			emptyCollector: this.state.tasks.find((r) => r.collected?.count === 0)?.collected?.source ?? null,
-			models: this.state.tasks.flatMap((r) => (r.kind === 'llm' && r.model !== null && r.model !== '' ? [{ taskId: r.taskId, model: r.model }] : [])),
-		};
+		return runResultOf(this.state, this.team?.writeScope);
 	}
 
 	// ── Helfer ───────────────────────────────────────────────────────────────
@@ -992,7 +913,7 @@ class RunFsm {
 		log: CallLogContext | null = null,
 	): Promise<LlmStreamResult> {
 		if (this.state.llmCalls >= this.limits.maxLlmCalls) {
-			throw new LlmCallError(`LLM-Call-Limit erreicht (${this.limits.maxLlmCalls})`, 'http');
+			throw new LlmCallError(t('run.callLimit', this.limits.maxLlmCalls), 'http');
 		}
 		this.state.llmCalls += 1;
 		this.deps.request.recordRequest(params.params);
@@ -1075,7 +996,7 @@ class RunFsm {
 	 *  darf nie eine Datei außerhalb des eigenen Lauf-Ordners treffen. */
 	private ownRunPath(name: string): string {
 		const path = `${this.runDir()}/${name}`;
-		if (!checkRelPath(path).ok || !isInFolder(path, this.runDir())) throw new Error(`vault-crews: Pfad liegt nicht im Lauf-Ordner: ${path}`);
+		if (!checkRelPath(path).ok || !isInFolder(path, this.runDir())) throw new Error(`vault-crews: ${t('run.outsideRunDir', path)}`);
 		return path;
 	}
 
@@ -1107,53 +1028,15 @@ class RunFsm {
 	}
 
 	private runDir(): string { return `${this.deps.settings.crewRoot}/runs/${this.state.runId}`; }
-	// Non-dotfile: Obsidian's TFile-Index (getAbstractFileByPath, siehe ObsidianVaultPort)
-	// indiziert keine Dotfiles → vault.read/modify würden auf `.lock` zur Laufzeit werfen.
-	// create/exists/mkdir laufen über vault.adapter und funktionieren mit Dotfiles, aber
-	// releaseLock() (modify) braucht denselben Pfad wie acquireLock() — also non-dotfile.
-	private lockPath(): string { return `${this.deps.settings.crewRoot}/runs/run-lock.json`; }
-	private lockContent(): string { return JSON.stringify({ active: true, runId: this.state.runId, startedAt: this.state.startedAt }); }
-
-	private isLockHeld(content: string): boolean {
-		try {
-			const parsed: unknown = JSON.parse(content);
-			if (!isPlainObject(parsed) || parsed.active === false || typeof parsed.startedAt !== 'number') return false;
-			return this.deps.clock.now() - parsed.startedAt <= this.limits.wallClockMs;
-		} catch {
-			return false;   // korrupt → verwaist, übernehmen
-		}
-	}
-
-	/** Gibt nur die Sperre frei, die DIESER Lauf genommen hat: trägt die Datei eine andere Lauf-Id (nach Ablauf übernommen), bleibt sie. */
+	/** Gibt nur die Sperre frei, die DIESER Lauf genommen hat. */
 	private async releaseLock(): Promise<void> {
-		if (this.lockRunId === null) return;
-		const path = this.lockPath();
-		try {
-			if (!(await this.deps.vault.exists(path))) return;
-			const own = this.lockRunId;
-			await this.deps.vault.process(path, (current) => {
-				const lock: unknown = JSON.parse(current);
-				return isPlainObject(lock) && lock.runId === own ? JSON.stringify({ active: false }) : current;
-			});
-		} catch { /* best effort */ }
+		try { await this.lock?.release(); } catch { /* best effort */ }
 	}
 
 	private async persist(): Promise<void> {
-		const dir = this.runDir();
-		try { await this.deps.vault.mkdir(dir); } catch { /* existiert bereits */ }
-		// EINE Stelle, an der alles vorbeikommt, was den Lauf verlässt: Log, state.json und
-		// der zurückgegebene RunResult stammen aus diesem Objekt. Fehlerkörper sind der
-		// wahrscheinliche Weg, auf dem ein Schlüssel in den (gesyncten) Vault gerät —
-		// manche Gateways spiegeln den Authorization-Header in ihrer 401-Antwort.
-		let redacted: RunState;
-		try {
-			redacted = redactKeysInValue(this.state, this.deps.settings.endpoints.map((e) => e.apiKey));
-		} catch (e) {
-			throw new RedactionFailed(errMsg(e));
-		}
-		Object.assign(this.state, redacted);
-		await this.writeFile(`${dir}/run.md`, buildRunMd(this.state));
-		await this.writeFile(`${dir}/state.json`, buildStateJson(this.state));
+		await persistRun(this.state, {
+			vault: this.deps.vault, crewRoot: this.deps.settings.crewRoot, redactKeys: this.deps.settings.endpoints.map((e) => e.apiKey),
+		});
 	}
 
 	private async writeFile(path: string, content: string): Promise<void> {
@@ -1207,19 +1090,9 @@ function artifactActions(a: Artifact): Action[] {
 	return [];
 }
 
-function actionsErrorKind(outcomes: { result: string; reason: string | null }[]): ErrorKind {
-	const reasons = outcomes.map((o) => o.reason ?? '');
-	if (reasons.some((r) => r.includes('write_limit'))) return 'write_limit';
-	if (reasons.some((r) => r.includes('consistency'))) return 'consistency';
-	// Sind ALLE Aktionen abgelehnt oder veraltet, trägt keine den Vermerk der Schwelle (es bleibt keine, die sie umschreiben könnte). Ein
-	// gescheiterter Aufgabenschritt ohne `failed` und ohne Schreiblimit ist dann immer die Konsistenz-Schwelle, kein Dateifehler.
-	if (!outcomes.some((o) => o.result === 'failed') && outcomes.some((o) => o.result === 'rejected' || o.result === 'stale')) return 'consistency';
-	return 'io';
-}
-
 /** Detailtext fuer `output_truncated` — nennt die Stellschraube, nicht nur den Befund. */
 function truncatedMsg(maxTokens: number): string {
-	return `Antwort am Token-Limit abgeschnitten (max_tokens: ${maxTokens})`;
+	return t('run.truncated', maxTokens);
 }
 
 /** Die Fehlerart eines gescheiterten Aufrufs für den Mitschnitt (Status der Zeile). */
@@ -1238,14 +1111,3 @@ function llmErrorKind(e: unknown): ErrorKind {
 	}
 	return 'io';
 }
-
-/** Synthetischer Protokoll-Eintrag für Preflight-Verweigerungen / Commit-Fehler:
- *  surft den Grund in run.md, ohne einen echten Task zu erfinden (taskId 'preflight'). */
-function protocolFailure(atMs: number, kind: ErrorKind, message: string): TaskRecord {
-	return {
-		taskId: 'preflight', kind: 'collector', status: 'failed', startedAt: atMs, endedAt: atMs,
-		model: null, promptHash: null, thinkTokens: 0, artifactJson: null, outcomes: [],
-		error: { kind, message },
-	};
-}
-

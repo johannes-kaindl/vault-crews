@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { PluginSettingTab, Setting, type Plugin, type SettingDefinitionItem, type SettingDefinitionRender } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { clampInt } from "../../../kit/num";
@@ -45,6 +45,8 @@ export interface PluginSettings {
   hideCrewFolder: boolean;
   /** Laufanzeige (⚙ n/m) in der Statusleiste. Standard an: ein Update lässt keine genutzte Anzeige verschwinden. */
   showStatusBar: boolean;
+  /** Aufbau der Einstellungsseite (`jump` | `pages` | `single`). */
+  settingsLayout: string;
   /** Mitschnitt je Modellaufruf (`calls.jsonl.gz` im Lauf-Ordner). Standard aus: Lauf-Ordner werden nie aufgeräumt, und der Mitschnitt enthält den vollen Text der gesendeten Notizen. */
   recordCalls: boolean;
   maxWrites: number;
@@ -63,6 +65,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   hideCrewFolder: false,
   showStatusBar: true, // = STATUS_BAR_DEFAULT des Kit-Bausteins (Test hält beide gleich)
   recordCalls: false,
+  settingsLayout: "jump",
   maxWrites: 10,
   wallClockMinutes: 10,
   callTimeoutS: 300,
@@ -240,7 +243,7 @@ export class SettingsTab extends PluginSettingTab {
     // Die Zeilenliste hängt an Zustand außerhalb des Tabs (aktiver Endpunkt und damit die Fähigkeiten-Zeile,
     // nach hide() verworfen): beim erneuten Zeigen laufen nur die Hatches neu, nicht die Definitionen.
     const detachShow = installUpdateOnShow(this);
-    const detachOverview = installSettingsOverviewRefresh(this, () => this.areas());
+    const detachOverview = installSettingsOverviewRefresh(this, () => this.areas(), plugin);
     this.detachUpdateOnShow = () => { detachOverview(); detachShow(); };
   }
 
@@ -299,7 +302,20 @@ export class SettingsTab extends PluginSettingTab {
     // Die Auflösung des aktiven Endpunkts hängt hier: der Host ruft nur diese Methode, ohne sie bliebe die
     // Rollen- und Fähigkeiten-Anzeige für immer leer.
     this.ensureActiveResolved();
-    return settingsOverviewDefinitions({ help: { repo: "vault-crews" }, areas: this.areas(), lang: getLang() === "de" ? "de" : "en" });
+    return settingsOverviewDefinitions({
+      help: { repo: "vault-crews" }, areas: this.areas(), lang: getLang() === "de" ? "de" : "en",
+      // Zeile „Aufbau der Einstellungen“ in der Darstellung; ein Wert des Settings Assistant geht vor.
+      layout: {
+        tab: this,
+        value: () => this.host.settings.settingsLayout,
+        onChange: async (value) => {
+          const before = this.host.settings.settingsLayout;
+          this.host.settings.settingsLayout = value;
+          // Scheitert das Speichern, gilt weiter der gespeicherte Stand (der Baustein meldet den Fehler und zeichnet neu).
+          try { await this.host.saveSettings(); } catch (e) { this.host.settings.settingsLayout = before; throw e; }
+        },
+      },
+    });
   }
 
   /** Beim Schließen des Tabs die gecachten Modell-Listen verwerfen — Pflicht des
@@ -433,6 +449,7 @@ export class SettingsTab extends PluginSettingTab {
       capability: "chat",
       caller: "vault-crews",
       pluginId: "vault-crews",
+      strictChoice: true,
       choice: () => this.host.settings.choice,
       setChoice: async (c) => {
         this.host.settings.choice = c;

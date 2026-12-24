@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Der eine Startweg aller Läufe (Seitenleiste, Befehl, Intervall, Plugin-API): die Schlange selbst ist der Baustein `run-queue` aus code-kit;
  *  hier steht nur, was vault-crews ihr mitgibt: Anfrage, Ergebnis, Zusammenfassung, Schlüssel eines doppelten Eintrags, Verweigerungen, die
  *  jeden Lauf treffen, und die Texte. Ein Lauf zur Zeit, davor eine Schlange im Speicher (FIFO, höchstens `CREWS_QUEUE_LIMIT` wartende). */

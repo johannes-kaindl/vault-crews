@@ -1,7 +1,8 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministische Kontext-Beschaffung (Spec §3.2/§4.2): Collectors laufen im Plugin,
  *  nie im LLM. Sie normalisieren YAML-Pathologien ([null]-Listen, fehlende Keys) und
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
+import { t } from '../../../kit/i18n';
 import { fnv1a32Hex } from '../../../kit/fnv1a';
 import { summarizeList } from '../../../kit/list-summary';
 import { parseFrontmatter } from '../../../kit/frontmatter';
@@ -15,7 +16,6 @@ import { isPlainObject } from '../../../kit/settings_schema';
 
 const PER_FILE_CAP = 32_768;
 const TOTAL_CAP = 262_144;
-const TRUNCATION_MARKER = '\n[gekürzt]';
 
 export interface CollectorDeps {
 	vault: VaultPort; meta: MetadataPort; denylist: string[];
@@ -33,15 +33,16 @@ export function fnv1a(s: string): string {
  *  tasknotes.query#include_content. Gibt gekürzten Text, neue Laufsumme und, falls gekürzt wurde,
  *  die gezeigte und die volle Zeichenzahl zurück (`shown` ohne Marker; 0 = wegen der Gesamtkappung nichts mehr gezeigt). */
 function capContent(full: string, runningTotal: number): { content: string; total: number; cut: { shown: number; total: number } | null } {
+	const marker = `\n${t('prompt.cut')}`;
 	let body = full;
 	let content = full;
 	if (content.length > PER_FILE_CAP) {
 		body = content.slice(0, PER_FILE_CAP);
-		content = body + TRUNCATION_MARKER;
+		content = body + marker;
 	}
 	if (runningTotal + content.length > TOTAL_CAP) {
 		const room = Math.max(0, TOTAL_CAP - runningTotal);
-		content = content.slice(0, room) + TRUNCATION_MARKER;
+		content = content.slice(0, room) + marker;
 		body = body.slice(0, room);
 	}
 	return {

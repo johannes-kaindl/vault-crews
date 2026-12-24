@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/example-assets-en.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/example-assets-en.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Example crews, English version: contents as TS string constants because esbuild does not
  *  bundle .md/.base files — this is the run-time source that install-examples.ts writes into
  *  the vault when the Obsidian UI language is not German. The German version lives in
@@ -327,7 +327,7 @@ name: Sort inbox
 version: 1
 description: Tags the notes in an inbox folder with existing tags and files each one into a matching folder.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 8
 write_scope:
@@ -388,7 +388,7 @@ Looks at the notes in the \`Inbox/\` folder (at most 8 per run), adds fitting ta
 
 **Write limit:** \`max_writes: 8\` counts notes, not actions: a note that is tagged and moved counts once. 8 notes per run stay below the plugin default of 10; for larger batches raise the plugin limit (Settings → Safety → "Max writes per run") first, then \`limit\` and \`max_writes\` here.
 
-**No preview yet:** \`review: false\` means the crew writes right away; the preview comes with a later release. Check the result in the run log and use Undo if needed.
+**Preview before writing:** The run writes nothing at first; its actions wait in the Vault Crews sidebar, where you select them and click “Apply”, or discard them. With \`review: false\` in this file the crew writes directly.
 `;
 
 /** Agent of the handover crew "Classify transcript". */
@@ -409,7 +409,7 @@ name: Classify transcript
 version: 1
 description: Sets type and tags of a handed-over note and writes a summary into it.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 10
 write_scope:
@@ -465,5 +465,5 @@ Takes a handed-over note with the text of a transcribed document (for example fr
 
 **Write limit:** \`max_writes: 10\` counts notes: a note that gets fields and a summary counts once.
 
-**No preview yet:** \`review: false\` means the crew writes right away; the preview comes with a later release. Check the result in the run log and use Undo if needed.
+**Preview before writing:** The run writes nothing at first; its actions wait in the Vault Crews sidebar, where you select them and click “Apply”, or discard them. With \`review: false\` in this file the crew writes directly.
 `;

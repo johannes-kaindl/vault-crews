@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.161.0"
+      "ref": "0.164.3"
     },
     "code-kit": {
-      "ref": "0.131.0"
+      "ref": "0.136.0"
     }
   },
   "targets": [
@@ -15,6 +15,12 @@
       "modules": [
         "clipboard",
         "gzip-text"
+      ],
+      "rewrite": [
+        [
+          "../pure/",
+          "./"
+        ]
       ]
     },
     {
@@ -114,7 +120,8 @@
         "link-sources",
         "output-target",
         "shared-settings",
-        "endpoint-origin"
+        "endpoint-origin",
+        "koda-protected"
       ],
       "rewrite": [
         [
@@ -211,7 +218,12 @@
         "safe-redirect-request",
         "shared-settings",
         "activatable",
-        "external-settings"
+        "external-settings",
+        "dropdown-measure",
+        "link-update-setting",
+        "review-list",
+        "segmented-control",
+        "vault-adapter-port"
       ],
       "rewrite": [
         [
@@ -242,10 +254,7 @@
       "from": "src/testing",
       "modules": [
         "kit-css",
-        {
-          "name": "linear-probe",
-          "ref": "0.139.0"
-        },
+        "linear-probe",
         "obsidian-mock",
         "window-timers"
       ]

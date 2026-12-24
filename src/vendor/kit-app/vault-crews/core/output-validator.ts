@@ -1,7 +1,8 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/output-validator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/output-validator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Constrain-then-verify, Stufe 1 (Spec §3.4): Jede LLM-Ausgabe ist feindlicher Input.
  *  Extraktion ist tolerant (letzter Fence, Repair-Pass), Validierung ist hart (Schema,
  *  Quellbindung, Slug-Wertemengen). Die JSON-Suche liefert das Kit-Modul `llm-json`. */
+import { t } from '../../../kit/i18n';
 import { extractJsonCandidates } from '../../../kit/llm-json';
 import { unwrapAnswer } from '../../../kit/llm-answer';
 import type { SchemaDef } from './schemas';
@@ -17,7 +18,7 @@ export function extractJson(raw: string): { ok: true; json: unknown } | { ok: fa
 	if (r.ok) return { ok: true, json: r.values[0] };
 	if (r.reason === 'truncated') return { ok: false, error: 'output truncated' };
 	if (r.reason === 'no-json') return { ok: false, error: 'no JSON structure found in output' };
-	return { ok: false, error: `invalid JSON: ${r.error ?? 'unbekannt'}` };
+	return { ok: false, error: `invalid JSON: ${r.error ?? t('val.unknown')}` };
 }
 
 /** Extrahiert rohen Text für 'text'-Schemata (briefing-v1): Denkblöcke weg, EINEN umschließenden Zaun weg (Modelle fencen trotz Anweisung gelegentlich),

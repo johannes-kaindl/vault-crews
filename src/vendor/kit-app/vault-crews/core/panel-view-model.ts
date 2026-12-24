@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Pure ViewModel-Schicht des Run-Panels (UI-STANDARD §6): die gesamte
 // Entscheidungslogik als `State → ViewModel`, ganz OHNE `obsidian`-Import und ohne
 // DOM. Node-testbar ohne Mock. Die View (panel.ts) hält nur den Zustand, ruft
@@ -164,6 +164,8 @@ export function reduceRun(state: RunState, e: RunEvent): RunState {
       }
       return state;
     case "runFinished":
+      // Ein wartender Lauf hat seine eigene Karte; eine zweite Ergebnis-Karte wäre doppelt.
+      if (e.result.status === "pending") return { kind: "idle" };
       return {
         kind: "done",
         result: e.result,
@@ -460,6 +462,7 @@ function statusText(teamName: string, result: RunResult, reason: string): string
     case "aborted": return t("notice.run.aborted", teamName, result.writes);
     case "failed": return t("notice.run.failed", teamName, reason);
     case "refused": return t("notice.run.refused", teamName, reason);
+    case "pending": return t("notice.run.pending", teamName, result.planned ?? 0);
   }
 }
 

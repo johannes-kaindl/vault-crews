@@ -1,4 +1,4 @@
-// vendored from code-kit@0.131.0, src/ts/pure/path-guard.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.136.0, src/ts/pure/path-guard.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** A deny list of glob patterns that guards files (a write boundary for an agent, a sync, an export): is this path denied?
  *
  *  A path counts as denied if the path as given OR its file system reading (`folder-scope` `filesystemPath`) matches, and the

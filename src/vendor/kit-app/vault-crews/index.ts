@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/index.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/index.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Vault Crews als App im Kit (Welle 42): lokale LLM-Agenten-Teams als deterministische Pipelines auf dem Vault (collector → llm → actions) mit git-freiem Rückgängig, Lauf-Panel, Einstellungs-Tab,
  *  Befehle, Lauf-Schlange, Obsidian-CLI und die Plugin-API v1 (Kit-Verträge `vault-crews-source` und `tool-provider`). Das Plugin trägt nur noch Manifest, `main.ts` (`extends Plugin`, ruft `mountVaultCrews`),
  *  `styles.css` (Kopie von `VAULT_CREWS_CSS` aus `./css`, nicht aus diesem Index), Doku, den GUI-Smoke und den Messrahmen; vendort wird `src/apps/vault-crews/` über `tools/kit-sync` nach `src/vendor/kit-app/vault-crews/`.
@@ -17,7 +17,7 @@ export type { VaultCrewsPluginApi } from "./core/api";
 /** Die Namen, unter denen die Verdrahtung am Plugin-Objekt sichtbar bleibt. Am Plugin standen sie als Felder und Methoden (auch `private`, zur Laufzeit sichtbar); Nachbar-Plugins lesen `api`,
  *  der GUI-Smoke, die README-Aufnahme und die Tests rufen die übrigen. */
 export const SEAM = [
-  "settings", "api", "lastRuns", "teamCache", "strayCount", "queue", "requestSession", "statusItem", "llm", "vault", "meta", "snapshot", "clock",
+  "settings", "api", "lastRuns", "teamCache", "strayCount", "queue", "waiting", "requestSession", "statusItem", "llm", "vault", "meta", "snapshot", "clock",
   "loadSettings", "saveSettings", "runCrew", "heartbeatTick", "abortCurrentRun", "undoLastRun", "startUndo", "performUndo", "installExamples", "activatePanel", "refreshTeams",
   "getTeams", "getStrayCrewCount", "getQueuedCount", "getLastRunSummary", "openSettings", "openLog", "openCrewLog",
   "initPorts", "checkRecovery", "buildLlmClient", "effectiveEndpoints", "resolveActive", "probeEndpoint", "listModels", "modelContext", "resetModelContext", "requestSectionState", "refreshRequestSource",

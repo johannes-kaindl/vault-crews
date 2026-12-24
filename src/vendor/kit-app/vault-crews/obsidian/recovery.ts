@@ -1,26 +1,19 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
-// Crash-Recovery (Spec §5.3/§7): beim nächsten Plugin-Load erkennt PREFLIGHT eine
-// verwaiste Lock-Datei + `state.json status: 'running'` → Recovery-Dialog mit genau
-// EINER empfohlenen Handlung. Lock-/State-Format ist exakt das des Orchestrators
-// (src/core/orchestrator.ts, private Helfer `lockPath`/`lockContent`/`isLockHeld`/
-// `releaseLock`/`persist`) — hier nachgebildet, nicht neu erfunden:
-//   aktiv:    `{"active": true, "runId": "<id>", "startedAt": <ms>}`  (acquireLock)
-//   released: `{"active": false}`                                    (releaseLock;
-//     die Lock-Datei wird nie gelöscht, nur überschrieben — releaseLock modifiziert
-//     sie nur, wenn sie existiert)
-// Ein Crash mitten im Lauf lässt die Lock-Datei im "active"-Zustand UND
-// `runs/<runId>/state.json` mit `status: "running"` zurück, weil der Orchestrator den
-// finalen Status erst in `finalize()` setzt — NACH `releaseLock()` (siehe `run()`:
-// `taskLoop()` → `finalize()` = `releaseLock()` → `finalStatus()` → `persist()`).
-// Beide Bedingungen müssen daher gemeinsam zutreffen: ein aktives Lock mit bereits
-// abgeschlossenem state.json wäre nur ein schlecht getimter Read (kein Crash), und
-// "running" mit released Lock kann laut dieser Schreibreihenfolge nicht vorkommen.
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// Crash-Recovery (Spec §5.3/§7): beim nächsten Plugin-Load prüft das Plugin die Sperrdatei `runs/run-lock.json` und das `state.json` ihres Laufs.
+// Sperre und Zustand haben dieselbe Form wie im Kern (`core/run-files`). Drei Fälle:
+//   `running`  – Absturz mitten im Lauf → Dialog mit genau EINER empfohlenen Handlung.
+//   `applying` – Absturz beim Anwenden eines wartenden Laufs → derselbe Dialog.
+//   `pending`  – Absturz zwischen dem Schreiben des Lauf-Ordners und der Freigabe der Sperre (oder zwischen Klick und `applying`): im Vault ist
+//                nichts geschehen, die Sperre wird still freigegeben, der Lauf wartet weiter.
+// Ein aktives Lock mit abgeschlossenem `state.json` ist nur ein schlecht getimter Read, kein Absturz.
 import { Modal, type App } from "obsidian";
 import type { VaultPort } from "../core/ports";
-import type { RunState } from "../core/types";
+import type { ActionOutcome, RunResult, RunState } from "../core/types";
+import { runResultOf } from "../core/run-result";
 import { buildRunMd, buildStateJson } from "../core/run-log";
 import { t } from "../../../kit/i18n";
 import { isPlainObject } from "../../../kit/settings_schema";
+import { releaseRunLock } from "../core/run-files";
 
 export interface OrphanedRun {
   runId: string;
@@ -28,65 +21,28 @@ export interface OrphanedRun {
   state: RunState;
 }
 
-
-/** Lock-Pfad aus dem runDir zurückgewinnen: runDir = `<crewRoot>/runs/<runId>`.
- *  Non-dotfile (`run-lock.json`, nicht `.lock`) — Obsidians TFile-Index indiziert
- *  keine Dotfiles, `vault.read`/`vault.modify` (beide gehen über getAbstractFileByPath)
- *  würden für eine `.lock`-Datei zur Laufzeit werfen (siehe orchestrator.ts lockPath). */
-function lockPathFor(runDir: string): string {
-  const parts = runDir.split("/");
-  parts.pop(); // runId
-  return `${parts.join("/")}/run-lock.json`;
-}
-
-/** Gibt die Sperre nur frei, wenn sie noch die des verwaisten Laufs ist: der Dialog kann offen stehen, während ein neuer Lauf sie übernimmt. */
-async function releaseOrphanLock(vault: VaultPort, lockPath: string, runId: string): Promise<void> {
-  try {
-    await vault.process(lockPath, (current) => {
-      let lock: unknown;
-      try {
-        lock = JSON.parse(current);
-      } catch {
-        return current;
-      }
-      return isPlainObject(lock) && lock.runId === runId ? JSON.stringify({ active: false }) : current;
-    });
-  } catch (e) {
-    // Fehlt die Sperrdatei inzwischen, gibt es nichts freizugeben.
-    if (await vault.exists(lockPath)) throw e;
-  }
-}
+export type OrphanCheck = { kind: "none" } | { kind: "release"; runId: string } | { kind: "orphan"; run: OrphanedRun };
 
 /**
- * Prüft `<crewRoot>/runs/run-lock.json` + das referenzierte `state.json` auf einen
- * verwaisten (Crash-)Lauf. Liefert `null` bei fehlender/kaputter Lock-Datei
- * (korrupt → wie der Orchestrator selbst: stiller Übernahme-Fall, kein Recovery-
- * Dialog), released Lock, oder einem `state.json`, das den Lauf bereits regulär
- * abgeschlossen zeigt.
+ * Prüft `<crewRoot>/runs/run-lock.json` + das referenzierte `state.json`. `none` bei fehlender/kaputter Lock-Datei
+ * (korrupt → wie der Kern selbst: stiller Übernahme-Fall, kein Dialog), released Lock oder abgeschlossenem `state.json`.
  *
- * Annahme + bekannte Grenze: das wird beim Plugin-`onload` aufgerufen, also lange
- * NACHDEM der Prozess, der einen etwaigen vorherigen Lauf ausgeführt hat, beendet
- * ist (Obsidian neu gestartet/geöffnet). Ein aktives Lock + `state.json.status ===
- * 'running'` heißt zu diesem Zeitpunkt daher zuverlässig "auf DIESEM Gerät
- * abgestürzt" — es gibt keinen laufenden Prozess mehr, der das Lock noch halten
- * könnte, und keinen Clock-Vergleich nötig (bewusst kein Timeout-Parameter hier,
- * anders als `orchestrator.isLockHeld`, das GEGEN einen aktiven Fremdlauf im selben
- * Prozessraum prüft). Der eine False-Positive-Fall — ein über Cloud-Sync geteilter
- * Vault, auf zwei Desktops gleichzeitig geöffnet, während dort ein Lauf aktiv ist —
- * ist laut Spec §10 Risiko 8 ("Ein-Lauf-Lock") explizit außerhalb des V1-Scopes und
- * hier ungefährlich: die Recovery-Handlung ist ein vom Nutzer bestätigter
- * Modal-Klick, nie automatisch, also committet nichts von selbst.
+ * Wird beim Plugin-`onload` aufgerufen, also lange NACHDEM der Prozess, der einen früheren Lauf ausgeführt hat, beendet
+ * ist: ein aktives Lock heißt dann „auf DIESEM Gerät abgestürzt“, ohne Vergleich der Uhrzeit. Der eine Fehlalarm – ein über
+ * Cloud-Sync geteilter Vault, auf zwei Desktops zugleich offen – ist laut Spec §10 Risiko 8 außerhalb des Rahmens und
+ * ungefährlich: die Handlung ist ein vom Nutzer bestätigter Klick.
  */
-export async function checkOrphanedRun(vault: VaultPort, crewRoot: string): Promise<OrphanedRun | null> {
+export async function checkOrphanedRun(vault: VaultPort, crewRoot: string): Promise<OrphanCheck> {
   const lockPath = `${crewRoot}/runs/run-lock.json`;
+  const none: OrphanCheck = { kind: "none" };
   let lock: unknown;
   try {
-    if (!(await vault.exists(lockPath))) return null;
+    if (!(await vault.exists(lockPath))) return none;
     lock = JSON.parse(await vault.read(lockPath));
   } catch {
-    return null;
+    return none;
   }
-  if (!isPlainObject(lock) || lock.active === false || typeof lock.runId !== "string") return null;
+  if (!isPlainObject(lock) || lock.active === false || typeof lock.runId !== "string") return none;
 
   const runId = lock.runId;
   const runDir = `${crewRoot}/runs/${runId}`;
@@ -94,14 +50,32 @@ export async function checkOrphanedRun(vault: VaultPort, crewRoot: string): Prom
   try {
     state = JSON.parse(await vault.read(`${runDir}/state.json`));
   } catch {
-    return null;
+    return none;
   }
-  if (!isPlainObject(state) || state.status !== "running") return null;
-  return { runId, runDir, state: state as unknown as RunState };
+  if (!isPlainObject(state)) return none;
+  if (state.status === "pending") return { kind: "release", runId };
+  if (state.status !== "running" && state.status !== "applying") return none;
+  return { kind: "orphan", run: { runId, runDir, state: state as unknown as RunState } };
+}
+
+/** Die Sperre eines wartenden Laufs still freigeben. Starb der Prozess beim Klick auf Anwenden zwischen den beiden Dateien, steht in `run.md`
+ *  schon `applying`; die Liste der wartenden Läufe liest dort, deshalb wird `run.md` zuerst wieder aus `state.json` geschrieben. */
+export async function releaseWaitingLock(vault: VaultPort, crewRoot: string, runId: string): Promise<void> {
+  const dir = `${crewRoot}/runs/${runId}`;
+  try {
+    await vault.modify(`${dir}/run.md`, buildRunMd(JSON.parse(await vault.read(`${dir}/state.json`)) as RunState));
+  } catch (e) {
+    console.error("vault-crews: run.md des wartenden Laufs ließ sich nicht neu schreiben", e);
+  }
+  await releaseRunLock(vault, crewRoot, runId);
 }
 
 export interface RecoveryDeps {
   vault: VaultPort;
+  /** Pfade, die der Snapshot dieses Laufs kennt (`findCrewRun`); leer ohne Snapshot. */
+  savedPaths(runId: string): Promise<string[]>;
+  /** Nur wenn der Snapshot Einträge hat: der Lauf ist dann über „Letzten Lauf rückgängig machen“ erreichbar. */
+  onFinished(result: RunResult): void;
 }
 
 /**
@@ -124,7 +98,8 @@ export class RecoveryModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.createEl("h2", { text: t("recovery.title") });
-    contentEl.createEl("p", { text: t("recovery.explain", this.orphan.state.teamId) });
+    const explain = this.orphan.state.status === "applying" ? "recovery.explainApplying" : "recovery.explain";
+    contentEl.createEl("p", { text: t(explain, this.orphan.state.teamId) });
 
     const finishBtn = contentEl.createEl("button", { cls: "mod-cta", text: t("recovery.finish") });
     // `void`: no-floating-promises-konformes Fire-and-forget — addEventListener
@@ -147,14 +122,27 @@ export class RecoveryModal extends Modal {
   async finish(): Promise<void> {
     const { vault } = this.deps;
     const { runDir, state } = this.orphan;
+    let saved: string[] = [];
+    try { saved = await this.deps.savedPaths(this.orphan.runId); } catch { /* ohne Snapshot-Liste bleibt das gespeicherte Register */ }
 
-    const finished: RunState = { ...state, status: "aborted", endedAt: state.endedAt ?? Date.now() };
+    // Was beim Absturz noch geplant war, hat einen unbekannten Stand (beim Anwenden) oder wurde nie geschrieben (beim Planen).
+    const left: ActionOutcome["result"] = state.status === "applying" ? "failed" : "declined";
+    const finished: RunState = {
+      ...state,
+      status: "aborted",
+      endedAt: state.endedAt ?? Date.now(),
+      // Das Register wird nur je Schritt gespeichert; der Snapshot kennt auch das Geschriebene des abgebrochenen Schritts.
+      writeRegister: [...new Set([...state.writeRegister, ...saved])],
+      tasks: state.tasks.map((r) => ({
+        ...r, outcomes: r.outcomes.map((o) => (o.result === "planned" ? { action: o.action, result: left, reason: t("why.crashed") } : o)),
+      })),
+    };
 
-    // Log final schreiben (Status aborted) + Lock freigeben. Kein Commit — die bereits
-    // im Vault liegenden Partial-Writes bleiben stehen und sind über den Snapshot undo-bar.
+    // Log final schreiben + Lock freigeben. Kein Commit — die bereits im Vault liegenden Partial-Writes bleiben stehen.
     await vault.modify(`${runDir}/run.md`, buildRunMd(finished));
     await vault.modify(`${runDir}/state.json`, buildStateJson(finished));
-    await releaseOrphanLock(vault, lockPathFor(runDir), this.orphan.runId);
+    await releaseRunLock(vault, runDir.split("/").slice(0, -2).join("/"), this.orphan.runId);
+    if (saved.length > 0) this.deps.onFinished({ ...runResultOf(finished), undoable: true });
 
     this.close();
   }

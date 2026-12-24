@@ -1,8 +1,10 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Naht zwischen Lauf-Schlange, Plugin-API und Orchestrator: die frisch gelesene Crew-Datei bei der Annahme, und der eine Lauf je Eintrag
  *  der Schlange. Ohne Plugin testbar; `main.ts` liefert nur die Ports. Pure. */
+import { t } from '../../../kit/i18n';
 import { touchedPaths, type CrewInspection, type CrewTouch } from './api';
-import { acceptsNotes, parseTeamDef } from './crew-parser';
+import { acceptsNotes, parseAgentDef, parseTeamDef } from './crew-parser';
+import type { CrewFileKind } from '../../../kit/vault-crews-source';
 import { executeRun, type RunDeps } from './orchestrator';
 import type { MetadataPort } from './ports';
 import type { JobOutcome, RunJob } from './run-queue';
@@ -11,19 +13,38 @@ import type { RunLimits, TeamDef } from './types';
 export interface CrewLookupDeps { meta: MetadataPort; crewRoot: string; denylist: string[]; maxima: RunLimits }
 
 /** Liest die eine Crew-Datei `<crewRoot>/teams/<id>.md` und prüft sie wie der Lauf. Eine Id mit Pfadanteil ist keine Crew. */
-export async function inspectCrew(crewId: string, deps: CrewLookupDeps): Promise<CrewInspection> {
+export async function readTeam(crewId: string, deps: CrewLookupDeps): Promise<{ kind: 'unknown' } | { kind: 'invalid'; message: string } | { kind: 'ok'; team: TeamDef }> {
 	if (crewId === '' || /[/\\]/.test(crewId)) return { kind: 'unknown' };
 	const path = `${deps.crewRoot}/teams/${crewId}.md`;
 	// Nur ein Pfad, den die Dateiliste selbst führt: kein Raten über Groß-/Kleinschreibung oder Punkt-Segmente.
 	if (!(await deps.meta.listMarkdownFiles(`${deps.crewRoot}/teams`)).includes(path)) return { kind: 'unknown' };
-	let knownAgents: string[] = [];
-	try {
-		knownAgents = (await deps.meta.listMarkdownFiles(`${deps.crewRoot}/agents`)).map((p) => p.slice(p.lastIndexOf('/') + 1, -'.md'.length));
-	} catch { knownAgents = []; }
+	const knownAgents = await knownAgentIds(deps);
 	const parsed = parseTeamDef(path, await deps.meta.getFrontmatter(path), { knownAgents, maxima: deps.maxima, denylist: deps.denylist });
 	if (!parsed.ok) return { kind: 'invalid', message: parsed.errors[0] ?? '' };
-	const team = parsed.value;
+	return { kind: 'ok', team: parsed.value };
+}
+
+export async function inspectCrew(crewId: string, deps: CrewLookupDeps): Promise<CrewInspection> {
+	const found = await readTeam(crewId, deps);
+	if (found.kind !== 'ok') return found;
+	const { team } = found;
 	return { kind: 'ok', name: team.name, acceptsNotes: acceptsNotes(team), ...touchOf(team) };
+}
+
+/** Prüft Frontmatter und Text einer noch nicht geschriebenen Crew-Datei wie der Lauf (Team gegen die vorhandenen Personas); die Fehlertexte, leer = gültig. */
+export async function checkCrewFile(
+	kind: CrewFileKind, path: string, frontmatter: Record<string, unknown> | null, body: string, deps: CrewLookupDeps,
+): Promise<string[]> {
+	const parsed = kind === 'agent'
+		? parseAgentDef(path, frontmatter, body)
+		: parseTeamDef(path, frontmatter, { knownAgents: await knownAgentIds(deps), maxima: deps.maxima, denylist: deps.denylist });
+	return parsed.ok ? [] : parsed.errors;
+}
+
+async function knownAgentIds(deps: CrewLookupDeps): Promise<string[]> {
+	try {
+		return (await deps.meta.listMarkdownFiles(`${deps.crewRoot}/agents`)).map((p) => p.slice(p.lastIndexOf('/') + 1, -'.md'.length));
+	} catch { return []; }
 }
 
 function touchOf(team: TeamDef): CrewTouch {
@@ -41,7 +62,7 @@ export async function runJob(
 		admit: (team: TeamDef): string | null => {
 			const folders = { crewRoot: deps.settings.crewRoot, configDir: deps.settings.configDir };
 			const extra = touchedPaths(touchOf(team), folders).filter((p) => !confirmed.includes(p));
-			return extra.length === 0 ? null : `Die Crew kann Pfade berühren, die nicht bestätigt wurden: ${extra.join(', ')}`;
+			return extra.length === 0 ? null : t('run.unconfirmedPaths', extra.join(', '));
 		},
 	};
 	const result = await executeRun(`${deps.settings.crewRoot}/teams/${job.crewId}.md`, {
@@ -56,5 +77,5 @@ export async function runJob(
 			},
 		},
 	});
-	return { runId: result.runId, status: result.status, writes: result.writes, planned: 0, errorKind: result.errorKind, durationS: result.durationS };
+	return { runId: result.runId, status: result.status, writes: result.writes, planned: result.planned ?? 0, errorKind: result.errorKind, durationS: result.durationS };
 }

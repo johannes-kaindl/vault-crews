@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Geteilte Datentypen des pure-Layers — Quelle: Interface-Skelett
  *  Cockpit _SDD/2026-07-02-vault-crews-v1-interfaces.md (bindend). */
 
@@ -91,7 +91,7 @@ export interface TeamDef {
 	maxWrites: number;
 	writeScope: string[];
 	tasks: TaskDef[];
-	/** Vorschau vor dem Schreiben. In Schritt 1 des Ausbaus nur `false` (der Parser lehnt `true` ab). */
+	/** Vorschau vor dem Schreiben: der Lauf plant nur und wartet auf die Freigabe (`core/apply-run.ts`). */
 	review: boolean;
 	sourcePath: string;
 }
@@ -130,13 +130,17 @@ export interface SectionReplaceAction { type: 'section.replace'; path: string; c
 export interface NoteMoveAction { type: 'note.move'; path: string; to: string; }
 export type Action = FrontmatterPatchAction | NoteCreateAction | NoteAppendAction | SectionReplaceAction | NoteMoveAction;
 
-export type ActionResult = 'applied' | 'rejected' | 'stale' | 'failed';
+export type ActionResult = 'applied' | 'rejected' | 'stale' | 'failed' | 'planned' | 'declined';
+/** Was die Aktion nach Namensrichtlinie und Rück-Mapping wirklich trifft; steht nur an `planned`. */
+export interface ResolvedAction { path: string; to?: string; set?: Record<string, FmValue>; add?: Record<string, (string | number)[]> }
 /** `code` kennzeichnet Ablehnungen von `note.create`, die nicht für die Konsistenz-Schwelle zählen: der Titel ist schon belegt
  *  (`exists`) oder kommt in diesem Durchgang zweimal vor (`duplicate`). Das ist ein Versehen des Modells bei Titeln, kein Zeichen
  *  für eine kaputte Antwort. */
-export interface ActionOutcome { action: Action; result: ActionResult; reason: string | null; code?: 'exists' | 'duplicate'; }
+export interface ActionOutcome { action: Action; result: ActionResult; reason: string | null; code?: 'exists' | 'duplicate'; resolved?: ResolvedAction; }
 
-export type RunStatus = 'ok' | 'partial' | 'failed' | 'aborted' | 'refused';
+export type RunStatus = 'ok' | 'partial' | 'failed' | 'aborted' | 'refused' | 'pending';
+/** Je Aktions-Schritt, was das Anwenden zum erneuten Prüfen braucht. Keine Notizinhalte. */
+export interface PlanStep { taskId: string; sources: { path: string; contentHash: string }[]; slugTables: Record<string, SlugTableData> }
 export type ErrorKind =
 	| 'endpoint_unreachable' | 'endpoint_error' | 'model_missing' | 'timeout' | 'stalled'
 	| 'invalid_output' | 'output_truncated' | 'context_overflow' | 'crew_invalid'
@@ -188,7 +192,11 @@ export interface RunState {
 	runId: string;
 	teamId: string;
 	teamPath: string;
-	status: RunStatus | 'running';
+	status: RunStatus | 'running' | 'applying';
+	/** Nur Läufe mit Vorschau: der Plan, seit wann er wartet und wann „Anwenden“ oder „Verwerfen“ geklickt wurde. */
+	plan?: PlanStep[];
+	pendingSince?: number;
+	decidedAt?: number;
 	startedAt: number;
 	endedAt: number | null;
 	model: string;
@@ -209,6 +217,8 @@ export interface RunResult {
 	status: RunStatus;
 	undoable: boolean;
 	writes: number;
+	/** Nur `pending`: Zahl der Aktionen, die auf die Freigabe warten. */
+	planned?: number;
 	durationS: number;
 	errorTask: string | null;
 	errorKind: ErrorKind | null;

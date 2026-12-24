@@ -1,4 +1,4 @@
-// vendored from code-kit@0.131.0, src/ts/web/gzip-text.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.136.0, src/ts/web/gzip-text.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Text ↔ gzip bytes over the platform streams: `gzipText(text)` → `Promise<Uint8Array>` and `gunzipText(bytes)` → `Promise<string>`.
  *
  *  ── Why `web` and not `pure` ────────────────────────────────────────────────────────────
@@ -15,7 +15,9 @@
  *  - The empty string is a valid round trip (a gzip member with no data, 20 bytes).
  *  - `gunzipText` REFUSES what is not a complete gzip stream: not gzip at all, an empty input, a stream cut at ANY byte (every cut of two
  *    streams measured, the test walks all of them), a stream with bytes behind its trailer. It never returns an empty or partial text for a damaged input. Several
- *    gzip members one after the other are read as one text (what `gzip` and `zlib.gzipSync` concatenated give).
+ *    gzip members one after the other are read as one text (what `gzip` and `zlib.gzipSync` concatenated give). Not every platform does that
+ *    itself: Node 24 does, Node 26 and Chromium 153/159 refuse the data behind the first trailer (measured 2026-12-23), so the module then cuts
+ *    the input at the member headers and decompresses member by member.
  *  - It REFUSES a valid gzip stream whose content is not UTF-8 (the decoder is `fatal`): a silent U+FFFD in a log is a worse failure than a
  *    refusal. The refusal is an `Error` whose message names the function and carries the platform error as `cause`.
  *  - The tests read the bytes with Node's `zlib.gunzipSync` and write bytes it reads, so a stream is the standard gzip format.
@@ -48,11 +50,45 @@ export async function gzipText(text: string): Promise<Uint8Array> {
   return readAll(new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream("gzip")));
 }
 
+/** Decompresses one gzip member (or, where the platform reads several, the whole input). */
+function inflate(bytes: Uint8Array): Promise<Uint8Array> {
+  return readAll(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip")));
+}
+
+/** Failed cuts allowed before `inflateMembers` gives up: a member header inside compressed data is rare (2^-24 per byte), a hostile input full of them must not cost
+ *  a decompression each. */
+const MAX_FAILED_CUTS = 64;
+
+/** The members of `bytes` one by one, for platforms that refuse data behind the first trailer. A member ends where a prefix up to the next
+ *  header `1f 8b 08` (or the end) decompresses completely: CRC and length in the trailer reject every other cut. */
+async function inflateMembers(bytes: Uint8Array): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  let start = 0;
+  let failed = 0;
+  for (let cut = 1; cut <= bytes.length; cut++) {
+    const header = bytes[cut] === 0x1f && bytes[cut + 1] === 0x8b && bytes[cut + 2] === 0x08;
+    if (cut < bytes.length && !header) continue;
+    try {
+      parts.push(await inflate(bytes.subarray(start, cut)));
+      start = cut;
+    } catch (cause) {
+      if (cut === bytes.length || ++failed > MAX_FAILED_CUTS) throw cause;
+    }
+  }
+  const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
 /** The text of a complete gzip stream; an `Error` for anything else (see the header: not gzip, empty, cut, trailing bytes, not UTF-8). */
 export async function gunzipText(bytes: Uint8Array): Promise<string> {
   let raw: Uint8Array;
   try {
-    raw = await readAll(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip")));
+    raw = await inflate(bytes).catch((whole: unknown) => {
+      if (bytes.length === 0) throw whole;
+      return inflateMembers(bytes);
+    });
   } catch (cause) {
     throw new Error(`gunzipText: the input is not a complete gzip stream (${bytes.length} bytes)`, { cause });
   }

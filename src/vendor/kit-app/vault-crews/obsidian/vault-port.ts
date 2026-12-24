@@ -1,10 +1,12 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+import { t } from "../../../kit/i18n";
 import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
 import { normalizePath, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
 import type { MetadataPort, VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
-import { ensureDir } from "../../../kit/ensure-dir";
+import { linksFollowMoves } from "../../../kit-obsidian/link-update-setting";
+import { vaultAdapterPort, type VaultAdapterPort } from "../../../kit-obsidian/vault-adapter-port";
 import { createExclusive } from "../../../kit-obsidian/path-reservation";
 import { nonUtf8Linkers } from "../../../kit-obsidian/non-utf8-linkers";
 import { machineReadRange, machineReadText } from "../../../kit/machine-read";
@@ -17,10 +19,14 @@ import { machineReadRange, machineReadText } from "../../../kit/machine-read";
 export class ObsidianVaultPort implements VaultPort {
   constructor(private readonly app: App) {}
 
+  private get files(): VaultAdapterPort {
+    return vaultAdapterPort(this.app.vault.adapter);
+  }
+
   private file(path: string): TFile {
     const np = normalizePath(path);
-    const f = this.app.vault.getAbstractFileByPath(np);
-    if (!(f instanceof TFile)) throw new Error(`vault-crews: Datei nicht gefunden: ${np}`);
+    const f = this.app.vault.getFileByPath(np);
+    if (f === null) throw new Error(`vault-crews: ${t('port.notFound', np)}`);
     return f;
   }
 
@@ -32,7 +38,7 @@ export class ObsidianVaultPort implements VaultPort {
    *  ein zweites Mal durch `safeFileName` schickt, sondern über Kit `createExclusive`: nie überschreiben, auch nicht bei gleichzeitigem Anlegen. */
   async create(path: string, content: string): Promise<void> {
     const np = normalizePath(path);
-    if ((await createExclusive(this.app, np, content)) === null) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
+    if ((await createExclusive(this.app, np, content)) === null) throw new Error(`vault-crews: ${t('port.exists', np)}`);
   }
 
   async modify(path: string, content: string): Promise<void> {
@@ -53,17 +59,15 @@ export class ObsidianVaultPort implements VaultPort {
   /** Anhängen oder anlegen über das Kit (`appendOrCreateNote`): reserviert den Pfad und legt fehlende Elternordner an. Es wirft, wo das Kit ein Ergebnis liefert. */
   async append(path: string, content: string): Promise<void> {
     const r = await appendOrCreateNote(this.app, { path, text: content });
-    if (!r.ok) throw new Error(`vault-crews: Anhängen fehlgeschlagen: ${r.message}`);
+    if (!r.ok) throw new Error(`vault-crews: ${t('port.appendFailed', r.message)}`);
   }
 
   async exists(path: string): Promise<boolean> {
-    return this.app.vault.adapter.exists(normalizePath(path));
+    return this.files.exists(path);
   }
 
   async mkdir(path: string): Promise<void> {
-    const np = normalizePath(path);
-    if (np === "") return;
-    await ensureDir(this.app.vault.adapter, np); // rekursiv und idempotent (code-kit)
+    await this.files.mkdir(path); // rekursiv und idempotent (Kit `vaultAdapterPort`), die Wurzel ist ein No-op
   }
 
   async patchFrontmatter(
@@ -85,7 +89,7 @@ export class ObsidianVaultPort implements VaultPort {
         if (before === undefined || before === null) merged = [];
         else if (Array.isArray(before)) merged = [...(before as unknown[])];
         else if (typeof before === "string" || typeof before === "number") merged = [before];
-        else throw new Error(`vault-crews: Feld '${key}' ist weder Liste noch Text noch Zahl, nichts hinzugefügt`);
+        else throw new Error(`vault-crews: ${t('port.notAList', key)}`);
         for (const v of values) if (!merged.includes(v)) merged.push(v);
         fm[key] = merged;
       }
@@ -97,7 +101,7 @@ export class ObsidianVaultPort implements VaultPort {
   async rename(from: string, to: string): Promise<void> {
     const f = this.file(from); // wirft, wenn die Quelle fehlt
     const np = normalizePath(to);
-    if (await this.exists(np)) throw new Error(`vault-crews: Datei existiert bereits: ${np}`);
+    if (await this.exists(np)) throw new Error(`vault-crews: ${t('port.exists', np)}`);
     await this.app.fileManager.renameFile(f, np);
   }
 
@@ -106,19 +110,9 @@ export class ObsidianVaultPort implements VaultPort {
     return nonUtf8Linkers(this.app, normalizePath(path));
   }
 
-  /** Liest Obsidians Einstellung „Interne Links automatisch aktualisieren“ (`alwaysUpdateLinks`). Aus: `renameFile` fragt per Dialog, der Lauf wartet.
-   *  `Vault#getConfig` steht NICHT in der dokumentierten Obsidian-API (in den Typen fehlt es); dieser Zugriff gehört deshalb nur hierher, in den Adapter.
-   *  Obsidians Standard ist AUS (gemessen im Bundle von 1.15.1: `alwaysUpdateLinks: false`, `getConfig` fällt darauf zurück). Nur ein echtes `true` heißt „an“;
-   *  fehlt die Funktion, wirft sie oder liefert sie einen Nicht-Boolean, ist die Einstellung nicht lesbar und gilt als „aus“ (die Crew wird verweigert),
-   *  weil die Gegenrichtung den Dialog und den hängenden Lauf erzeugt. */
+  /** Aus: `renameFile` fragt per Dialog und der Lauf wartet; die Crew wird dann verweigert (Kit `link-update-setting`, nicht lesbar heißt „aus“). */
   linksFollowMoves(): boolean {
-    try {
-      const vault = this.app.vault as unknown as { getConfig?: (key: string) => unknown };
-      if (typeof vault.getConfig !== "function") return false;
-      return vault.getConfig("alwaysUpdateLinks") === true;
-    } catch {
-      return false;
-    }
+    return linksFollowMoves(this.app);
   }
 
   async trash(path: string): Promise<void> {
@@ -130,13 +124,12 @@ export class ObsidianVaultPort implements VaultPort {
   /** Bytes über den Adapter (`writeBinary` legt an oder ersetzt). Der Mitschnitt packt am Lauf-Ende `calls.jsonl.gz` im bestehenden Lauf-Ordner. */
   async writeBinary(path: string, bytes: Uint8Array): Promise<void> {
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    await this.app.vault.adapter.writeBinary(normalizePath(path), buffer);
+    await this.files.writeBinary(path, buffer);
   }
 
   /** Entfernt über den Adapter, ohne Papierkorb: die eigene Zwischendatei `calls.jsonl` soll nicht im Papierkorb des Nutzers landen. */
   async remove(path: string): Promise<void> {
-    const np = normalizePath(path);
-    if (await this.app.vault.adapter.exists(np)) await this.app.vault.adapter.remove(np);
+    if (await this.files.exists(path)) await this.files.remove(path);
   }
 }
 
@@ -145,8 +138,7 @@ export class ObsidianMetadataPort implements MetadataPort {
   constructor(private readonly app: App) {}
 
   private file(path: string): TFile | null {
-    const f = this.app.vault.getAbstractFileByPath(normalizePath(path));
-    return f instanceof TFile ? f : null;
+    return this.app.vault.getFileByPath(normalizePath(path));
   }
 
   async listMarkdownFiles(folder: string): Promise<string[]> {
@@ -206,7 +198,7 @@ export class ObsidianMetadataPort implements MetadataPort {
 
   async getBody(path: string): Promise<string> {
     const f = this.file(path);
-    if (!f) throw new Error(`vault-crews: Datei nicht gefunden: ${normalizePath(path)}`);
+    if (!f) throw new Error(`vault-crews: ${t('port.notFound', normalizePath(path))}`);
     const raw = await this.app.vault.cachedRead(f);
     const pos = this.app.metadataCache.getFileCache(f)?.frontmatterPosition;
     // Der Body wird Systemprompt: gelesen in abgelehnter Form (offene Änderungsmarken steuern nichts), aus der ganzen Notiz.

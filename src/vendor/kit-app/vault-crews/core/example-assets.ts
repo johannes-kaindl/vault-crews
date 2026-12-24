@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/example-assets.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/example-assets.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Beispiel-Crews, deutsche Fassung: Inhalte als TS-String-Konstanten, weil esbuild keine
  *  .md/.base-Dateien bündelt — dies ist die Laufzeit-Quelle, die install-examples.ts
  *  in den Vault schreibt (Vault-Sprache Deutsch). Die englische Fassung steht in
@@ -328,7 +328,7 @@ name: Eingangsordner einsortieren
 version: 1
 description: Versieht die Notizen eines Eingangsordners mit vorhandenen Tags und legt jede in einen passenden Ordner ab.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 8
 write_scope:
@@ -389,7 +389,7 @@ Sieht sich die Notizen im Ordner \`Inbox/\` an (höchstens 8 je Lauf), ergänzt 
 
 **Schreiblimit:** \`max_writes: 8\` zählt Notizen, nicht Aktionen: eine Notiz, die Tags bekommt und verschoben wird, zählt einmal. 8 Notizen je Lauf bleiben unter dem Plugin-Standard von 10; für größere Stapel zuerst das Plugin-Limit anheben (Einstellungen → Sicherheit → „Max. Schreibvorgänge pro Lauf“), dann \`limit\` und \`max_writes\` hier.
 
-**Noch keine Vorschau:** \`review: false\` heißt, die Crew schreibt sofort; die Vorschau kommt mit einem späteren Release. Prüfe das Ergebnis im Lauf-Protokoll und nutze bei Bedarf Rückgängig.
+**Vorschau vor dem Schreiben:** Der Lauf schreibt zunächst nichts; die Aktionen warten in der Seitenleiste von Vault Crews, wo du sie auswählst und mit „Anwenden“ freigibst oder verwirfst. Mit \`review: false\` in dieser Datei schreibt die Crew direkt.
 `;
 
 /** Agent der Übergabe-Crew „Transkript einordnen“. */
@@ -410,7 +410,7 @@ name: Transkript einordnen
 version: 1
 description: Setzt Art und Tags einer übergebenen Notiz und schreibt eine Zusammenfassung hinein.
 trigger: manual
-review: false
+review: true
 limits:
   max_writes: 10
 write_scope:
@@ -466,5 +466,5 @@ Nimmt eine übergebene Notiz mit dem Text eines abgeschriebenen Dokuments (etwa 
 
 **Schreiblimit:** \`max_writes: 10\` zählt Notizen: eine Notiz, die Felder und eine Zusammenfassung bekommt, zählt einmal.
 
-**Noch keine Vorschau:** \`review: false\` heißt, die Crew schreibt sofort; die Vorschau kommt mit einem späteren Release. Prüfe das Ergebnis im Lauf-Protokoll und nutze bei Bedarf Rückgängig.
+**Vorschau vor dem Schreiben:** Der Lauf schreibt zunächst nichts; die Aktionen warten in der Seitenleiste von Vault Crews, wo du sie auswählst und mit „Anwenden“ freigibst oder verwirfst. Mit \`review: false\` in dieser Datei schreibt die Crew direkt.
 `;

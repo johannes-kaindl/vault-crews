@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/local-llm-client.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/local-llm-client.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** LlmClient-Implementierung für LM Studio (OpenAI-kompatibel, localhost:1234).
  *  Transport ist injiziert (PROF-OBS-12) — der pure-Layer kennt kein XHR/requestUrl.
  *  Timeout-Realität (Spec §7): Hard-Timeout ab Call-Start; Stall-Detektor erst NACH dem
@@ -7,6 +7,7 @@
  *  `buildCrewParams` (Profil-Tabelle × Plugin-Überschreibung × Persona) und geht unverändert
  *  auf den Draht. Dass gpt-oss nie `reasoning_effort: none` bekommt (HTTP 400), steht dort in
  *  der Familien-Tabelle und als Golden-Zeile in `tests/core/crew-request.test.ts`. */
+import { t } from '../../../kit/i18n';
 import { isTruncated } from '../../../kit/sampling-profiles';
 import { createChatClient, type DeadlineChatClient, type DeadlineChatResult, type SseTransport } from '../../../kit/chat-client';
 import { normalizeEndpoint } from '../../../kit/endpoint';
@@ -151,19 +152,19 @@ export class LocalLlmClient implements LlmClient {
 		switch (res.kind) {
 			case 'deadline':
 				// Harte Gesamtfrist (Kit `totalTimeoutMs`), auch bei laufendem Strom.
-				throw new LlmCallError(`Kein Abschluss innerhalb ${this.timeouts.callTimeoutMs} ms`, 'timeout');
+				throw new LlmCallError(t('llm.noCompletion', this.timeouts.callTimeoutMs), 'timeout');
 			case 'aborted':
 				return partial('aborted');
 			case 'timeout':
 				// Vor dem ersten Chunk gilt die Gesamtfrist (JIT-Laden), danach die Stille.
 				throw res.timing.firstChunkAt === undefined
-					? new LlmCallError(`Kein Abschluss innerhalb ${this.timeouts.callTimeoutMs} ms`, 'timeout')
-					: new LlmCallError(`Kein neues Token innerhalb ${this.timeouts.stallTimeoutMs} ms`, 'stalled');
+					? new LlmCallError(t('llm.noCompletion', this.timeouts.callTimeoutMs), 'timeout')
+					: new LlmCallError(t('llm.stalled', this.timeouts.stallTimeoutMs), 'stalled');
 			case 'truncated':
 				// Am Token-Limit abgeschnitten, ohne Text: der Orchestrator entscheidet über `length` (output_truncated).
 				return { ...partial('length'), facts: { status: 200, finishReason: 'length', content: '', reasoning: res.reasoning } };
 			case 'overflow':
-				throw new LlmCallError(`HTTP ${String(res.status ?? 0)}: Kontextfenster überschritten`, 'overflow');
+				throw new LlmCallError(t('llm.overflow', String(res.status ?? 0)), 'overflow');
 			case 'http':
 				throw new LlmCallError(`HTTP ${String(res.status ?? 0)}: ${res.detail}`, 'http', { status: res.status ?? 0, detail: res.detail });
 			case 'network':

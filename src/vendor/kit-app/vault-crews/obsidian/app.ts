@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
@@ -10,6 +10,8 @@ import { noteName } from "../../../kit/rel-path";
 import {
   Notice,
   normalizePath,
+  getFrontMatterInfo,
+  parseYaml,
   type App,
   type Plugin,
 } from "obsidian";
@@ -47,8 +49,13 @@ import {
 } from "./panel";
 import { runNoticeText } from "../core/panel-view-model";
 import { managerErrorText, resolveLlmConnectionStrings } from "../../../kit-obsidian/llm-connection-strings";
-import { RecoveryModal, checkOrphanedRun } from "./recovery";
-import { openSidebarView } from "../../../kit-obsidian/sidebar-view";
+import { RecoveryModal, checkOrphanedRun, releaseWaitingLock } from "./recovery";
+import { applyRun, discardRun } from "../core/apply-run";
+import { listWaitingRuns } from "../core/waiting-run";
+import { WaitingRuns } from "./waiting-runs";
+import { touchedNotes, waitingCards, type LiveNotes, type WaitingCardVM } from "../core/preview-view";
+import { fnv1a } from "../core/collectors";
+import { addOpenSidebarCommand, openSidebarView } from "../../../kit-obsidian/sidebar-view";
 import { normalizeVaultDir } from "../../../kit/vault-path";
 import { pickItem } from "../../../kit-obsidian/pick-note";
 import { revealCrewFolder } from "./reveal-crew-folder";
@@ -81,19 +88,24 @@ import { openRunRestoreModal, restoreRunInteractive } from "../../../kit-obsidia
 import { addSnapshotBrowserCommand } from "../../../kit-obsidian/snapshot-browser";
 import type { RunRestoreStringsOverride } from "../../../kit-obsidian/snapshot-strings";
 import { LocalLlmClient } from "../core/local-llm-client";
+import * as EXAMPLES_DE from "../core/example-assets";
+import * as EXAMPLES_EN from "../core/example-assets-en";
 import { createVaultCrewsApi, type VaultCrewsPluginApi } from "../core/api";
-import { inspectCrew, runJob } from "../core/crew-run";
+import { kodaFolderOf } from "./koda-folder";
+import { checkCrewFile, inspectCrew, runJob } from "../core/crew-run";
 import { createRunQueue, queueStatus, type JobOutcome, type RunJob } from "../core/run-queue";
 import { acceptsNotes, parseAgentDef, parseTeamDef } from "../core/crew-parser";
 import { describeCrewModels } from "../core/model-resolution";
 import { dueByInterval } from "../../../kit/time-text";
+import { errorMessage } from "../../../kit/error-message";
 import { isPlainObject } from "../../../kit/settings_schema";
 import { buildDenylist, normalizeVaultPath } from "../core/paths";
 import { buildUndoPlan, type UndoPlan, type UndoPreparation } from "../core/undo-plan";
 import type { LlmClient, MetadataPort, RunEvent, RunReporter, SnapshotStore, VaultPort } from "../core/ports";
 import { realClock, type ClockPort } from "../../../kit/clock";
 import type { AgentDef, ErrorKind, LlmTaskDef, RunLimits, RunResult, RunStatus, TaskModel } from "../core/types";
-import type { CrewInfo } from "../../../kit/vault-crews-source";
+import type { CrewInfo, CrewRunStatus } from "../../../kit/vault-crews-source";
+import { isLoopbackHost } from "../../../kit/loopback";
 
 /** Feste V1-Grenzen, die die Settings-UI (bewusst) nicht exponiert. */
 const MAX_NOTE_BYTES = 65_536;
@@ -191,11 +203,22 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private folderHide: FolderHideHandle | null = null;
 
   /** Genau ein Lauf gleichzeitig (Spec §6.2): jeder Start, gleich woher, geht durch diese Schlange und bekommt ein Ticket. */
+  /** Wie der letzte Lauf der Schlange endete (für den Statusbefehl der CLI); nach einem Neuladen wieder leer. */
+  private lastOutcome: CrewRunStatus | null = null;
   private readonly queue = createRunQueue({
     execute: (job, signal, progress) => this.executeJob(job, signal, progress),
     queueClosed: (count, errorKind) => { this.onQueueClosed(count, errorKind); },
-    changed: () => { this.refreshQueueDisplay(); },
+    changed: () => { this.refreshQueueDisplay(); this.refreshWaitingDisplay(); },
     now: () => Date.now(),
+  });
+  /** Läufe mit `review: true`, die auf die Freigabe warten. */
+  readonly waiting = new WaitingRuns({
+    list: (known) => listWaitingRuns({ vault: this.vault, meta: this.meta, crewRoot: this.settings.crewRoot }, known),
+    apply: (runId, accepted, abort, shown) => this.applyWaitingRun(runId, accepted, abort, shown),
+    discard: (runId) => discardRun(runId, { vault: this.vault, clock: this.clock, settings: this.applySettings() }),
+    hold: () => this.queue.hold(),
+    notice: (text) => { new Notice(text); },
+    changed: () => { this.showWaitingStatus(); this.refreshWaitingDisplay(); void this.refreshLive(); },
   });
   private markCrewsListed: () => void = () => {};
   /** Erfüllt nach dem ersten Aufbau der Crew-Liste (und beim Entladen): `api.run` wartet darauf. */
@@ -224,6 +247,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     this.plugin.register(settingsTab.detachUpdateOnShow);
     this.registerStaticCommands();
     // Die Befehle am Obsidian-CLI (`vault-crews:status` und die Aktionen aus `obsidian/cli.ts`); auf einer App ohne die API geschieht nichts.
+    this.queue.onFinished((summary) => { this.lastOutcome = summary.status; });
     const cli = this.cliHost();
     registerCliActions(this.plugin, crewsCliActions(cli), { state: () => crewsCliState(cli) });
 
@@ -240,6 +264,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     // Leaf-Position beim nächsten Load selbst wieder her. Einen laufenden Lauf sicher
     // abbrechen — Abbrechen ist immer folgenlos (Spec §6.2). Wartende Übergaben verfallen, offene `wait` antworten `unloaded`.
     this.queue.unload();
+    this.waiting.unload();
     this.markCrewsListed();
     this.folderHide?.remove();
     this.folderHide = null;
@@ -365,6 +390,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  Eine eigene Anfrage statt `this.llm` (Kit `probeModelList`): sie kann nie mit einem laufenden Run racen. Der Schlüssel geht mit, die
    *  Antwort zählt nach Status und Form der Modell-Liste. */
   async probeEndpoint(entry: EndpointConfig): Promise<EndpointStatus> {
+    if (this.isDenied(entry.url)) return { reachable: false, kind: "unknown", klartext: t("settings.connection.deniedEndpoints.blocked") };
     return (await probeModelList(this.withKey(entry))).status;
   }
 
@@ -375,6 +401,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  Ephemerer Client wie `probeEndpoint`: rührt `this.llm` nie an, kann also nie mit
    *  einem laufenden Run racen. */
   async listModels(entry: EndpointConfig): Promise<string[]> {
+    if (this.isDenied(entry.url)) return [];
     const client = this.buildLlmClient();
     client.setEndpoint(this.withKey(entry));
     try {
@@ -390,6 +417,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private readonly contextCache = new Map<string, Promise<ModelContext | null>>();
 
   modelContext(entry: EndpointConfig): Promise<ModelContext | null> {
+    if (this.isDenied(entry.url)) return Promise.resolve(null);
     const cfg = this.withKey(entry);
     const key = this.contextKey(cfg);
     let hit = this.contextCache.get(key);
@@ -424,7 +452,24 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     return prepareLocalEndpoints({
       app: this.app, pluginId: this.plugin.manifest.id, list: this.settings.endpoints,
       persist: (list) => { this.settings.endpoints = list; return this.saveSettings(); },
-    });
+    }).filter((e) => !this.isDenied(e.url));
+  }
+
+  /** „Gesperrte Endpunkte werden nie angefragt“ (README) gilt für Lauf UND Einstellungen (Ping, Modell-Liste, Kontextlänge). */
+  private isDenied(url: string): boolean {
+    return this.settings.deniedEndpoints.some((d) => this.denyKey(d) === this.denyKey(url));
+  }
+
+  /** Vergleich nach Host, Port und Pfad: Schema, Schreibweise und die Loopback-Namen (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`) umgehen die Sperre nicht. */
+  private denyKey(url: string): string {
+    const n = normalizeEndpoint(url);
+    try {
+      const u = new URL(n.includes("://") ? n : `http://${n}`);
+      const host = isLoopbackHost(u.hostname) || u.hostname === "0.0.0.0" ? "localhost" : u.hostname;
+      return `${host}:${u.port}${u.pathname.replace(/\/+$/, "")}`.toLowerCase();
+    } catch {
+      return n.toLowerCase();
+    }
   }
 
   /** Eine Zeile der Settings-Liste mit ihrem Schlüssel aus dem Schlüsselbund. */
@@ -442,14 +487,14 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     if (manager === null) { this.managerSource = null; return local; }
     const r = await resolveEndpointSource(
       {
-        manager, local, capability: "chat", choice: this.settings.choice, caller: "vault-crews",
+        manager, local, capability: "chat", choice: this.settings.choice, caller: "vault-crews", strictChoice: true,
         // Der Manager nennt sein Backend selbst; fehlt es dort, wird der gewählte Endpunkt geprobt.
-        backendOf: (cfg) => cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp),
+        backendOf: (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(null) : cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp)),
       },
       () => Promise.resolve(true),
     );
     this.managerSource = r;
-    if (r.config === null) return [];
+    if (r.config === null || this.isDenied(r.config.url)) return [];
     return [r.model !== "" ? { ...r.config, model: r.model } : r.config];
   }
 
@@ -457,6 +502,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  `unreachable`) — nur wenn er wirklich keinen geliefert hat. */
   private managerRefusalReason(): string | null {
     const s = this.managerSource;
+    if (s !== null && s.config !== null && this.isDenied(s.config.url)) return "denied";
     return s !== null && s.config === null && s.reason !== undefined ? s.reason : null;
   }
 
@@ -484,10 +530,10 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       const manager = findEndpointManager(this.app);
       const r = await resolveEndpointSource(
         {
-          manager, local: this.localEndpoints(), capability: "chat", choice: this.settings.choice, caller: "vault-crews",
-          backendOf: (cfg) => cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp),
+          manager, local: this.localEndpoints(), capability: "chat", choice: this.settings.choice, caller: "vault-crews", strictChoice: true,
+          backendOf: (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(null) : cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp)),
         },
-        (cfg) => client.ping(cfg),
+        (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(false) : client.ping(cfg)),
       );
       this.managerSource = manager === null ? null : r;
       if (r.config !== null) this.requestPort.seed(r);
@@ -543,7 +589,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     this.plugin.addCommand({ id: "abort-current-run", name: t("cmd.abortRun"), callback: () => { this.abortCurrentRun(); } });
     this.plugin.addCommand({ id: "undo-last-run", name: t("cmd.undoLastRun"), callback: () => { this.undoLastRun(); } });
     this.registerSnapshotBrowser();
-    this.plugin.addCommand({ id: "open-crews-panel", name: t("cmd.openPanel"), callback: () => { void this.activatePanel(); } });
+    addOpenSidebarCommand(this.plugin, { id: "open-crews-panel", lang: getLang(), open: () => { void this.activatePanel(); } });
     this.plugin.addCommand({ id: "open-last-run-log", name: t("cmd.openLastRunLog"), callback: () => { this.openLog(); } });
     this.plugin.addCommand({ id: "show-crew-folder", name: t("cmd.showCrewFolder"), callback: () => { this.showCrewFolder(); } });
     this.plugin.addCommand({ id: "install-example-crews", name: t("cmd.installExamples"), callback: () => { void this.installExamples(); } });
@@ -583,6 +629,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
         await this.checkRecovery().catch(() => undefined);
         this.checkingRecovery = false;
         release?.();
+        // Vor dem Takt: eine Crew, von der ein Lauf wartet, startet nicht von selbst.
+        await this.waiting.refresh().catch(() => undefined);
         this.markCrewsListed();
       }
       this.registerTeamCommands();
@@ -611,7 +659,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     for (const id of dueByInterval(teams, this.heartbeatLastStart, now)) {
       // Auch ein übersprungener Takt setzt den Anfang neu: kein Rückstau, der nach dem Lauf nachholt.
       this.heartbeatLastStart.set(id, now);
-      if (this.queue.isBusy()) continue;
+      if (this.queue.isBusy() || this.waiting.hasFor(id)) continue;
       this.runCrew(id, "interval");
     }
   }
@@ -659,6 +707,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       const endpoints = await this.effectiveEndpoints();
       return await runJob(job, signal, progress, {
         vault: this.vault,
+        kodaFolder: () => kodaFolderOf(this.app),
         meta: this.meta,
         llm: this.llm,
         request: this.requestPort.port,
@@ -669,7 +718,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
           crewRoot: this.settings.crewRoot,
           configDir: this.app.vault.configDir,
           endpoints,
-          ...(this.managerRefusalReason() ? { endpointHint: this.managerRefusalReason() as string } : {}),
+          ...(this.managerRefusalReason() ? { endpointHint: this.managerRefusalReason() === "denied" ? t("settings.connection.deniedEndpoints.blocked") : this.managerRefusalReason() as string } : {}),
           deniedEndpoints: this.settings.deniedEndpoints,
           limits: this.buildLimits(),
           undoHistoryDepth: this.settings.undoHistoryDepth,
@@ -703,6 +752,95 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     }
   }
 
+  // ── Wartende Läufe ─────────────────────────────────────────────────────────
+
+  private applySettings(): { crewRoot: string; configDir: string; limits: RunLimits; undoHistoryDepth: number; redactKeys: (string | undefined)[] } {
+    // Die Schlüssel für die Schwärzung kommen aus den lokal gespeicherten Endpunkten: das Anwenden fragt weder den Endpunkt-Manager noch das Netz.
+    return {
+      crewRoot: this.settings.crewRoot, configDir: this.app.vault.configDir, limits: this.buildLimits(),
+      undoHistoryDepth: this.settings.undoHistoryDepth, redactKeys: this.settings.endpoints.map((e) => e.apiKey),
+    };
+  }
+
+  private applyWaitingRun(runId: string, accepted: ReadonlySet<string>, abort: AbortSignal, shown: ReadonlyMap<string, string>): ReturnType<typeof applyRun> {
+    const teamId = this.waiting.runs.find((r) => r.runId === runId)?.teamId ?? "";
+    return applyRun(runId, accepted, {
+      vault: this.vault, meta: this.meta, snapshot: this.snapshot, clock: this.clock, abort,
+      reporter: { emit: (e) => { this.onRunEvent(teamId, e); } },
+      settings: this.applySettings(),
+      kodaFolder: () => kodaFolderOf(this.app),
+      safeName: (segment) => safeFileName(this.app, segment, { caller: "vault-crews" }).name,
+    }, shown);
+  }
+
+  /** Während eines Laufs zeigt die Statusleiste dessen Schritt, danach die Zahl der wartenden Läufe (ohne welche: nichts). */
+  private showWaitingStatus(runEnded = false): void {
+    if (!runEnded && this.queue.status().running !== null) return;
+    const n = this.waiting.runs.length;
+    this.statusItem?.set(n === 0 ? null : t("status.waiting", n));
+  }
+
+  private refreshWaitingDisplay(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CREWS)) {
+      if (leaf.view instanceof RunPanelView) leaf.view.refreshWaiting();
+    }
+  }
+
+  /** Der Stand der Notizen, die wartende Läufe berühren; die Karten lesen ihn synchron. */
+  private live: LiveNotes = new Map();
+  private liveGeneration = 0;
+
+  private async refreshLive(): Promise<void> {
+    const mine = ++this.liveGeneration;
+    const next = new Map<string, { text: string | null; hash: string | null; frontmatter: Record<string, unknown> | null }>();
+    for (const path of new Set(this.waiting.runs.flatMap((r) => touchedNotes(r)))) {
+      try {
+        const text = (await this.vault.exists(path)) ? await this.vault.read(path) : null;
+        next.set(path, { text, hash: text === null ? null : fnv1a(text), frontmatter: text === null ? null : await this.meta.getFrontmatter(path) });
+      } catch { /* ohne Stand sperrt die Karte nichts, das Anwenden prüft selbst */ }
+    }
+    if (mine !== this.liveGeneration) return;
+    this.live = next;
+    this.refreshWaitingDisplay();
+  }
+
+  getWaitingCards(): WaitingCardVM[] {
+    return waitingCards(this.waiting.runs, {
+      teamName: (id) => this.teamName(id),
+      crewProblem: (id) => {
+        const team = this.teamCache.find((x) => x.id === id);
+        if (team === undefined) return t("apply.crewMissing", id);
+        return team.problem === null ? null : t("apply.crewInvalid", team.problem);
+      },
+      nowMs: Date.now(), busy: this.queue.isBusy(), live: this.live,
+      ticked: (runId, actionId) => this.waiting.isTicked(runId, actionId),
+      phase: (runId) => this.waiting.phase(runId),
+    });
+  }
+
+  getUnreadableRuns(): readonly string[] { return this.waiting.unreadable; }
+
+  tickWaiting(runId: string, actionId: string, on: boolean): void { this.waiting.tick(runId, actionId, on); }
+
+  tickAllWaiting(runId: string, on: boolean): void {
+    for (const a of this.waiting.runs.find((r) => r.runId === runId)?.actions ?? []) this.waiting.tick(runId, a.id, on);
+  }
+
+  applyWaiting(runId: string): void { void this.waiting.apply(runId); }
+
+  discardWaiting(runId: string): void { void this.waiting.discard(runId); }
+
+  /** Die betroffene Notiz; gibt es sie noch nicht (Anlegen), das Protokoll des Laufs. */
+  openWaitingTarget(runId: string, actionId: string): void {
+    const outcome = this.waiting.runs.find((r) => r.runId === runId)?.actions.find((a) => a.id === actionId)?.outcome;
+    if (outcome === undefined) return;
+    void openNote(this.app, normalizePath(outcome.resolved?.path ?? outcome.action.path)).then((opened) => { if (!opened.ok) this.openRunLog(runId); });
+  }
+
+  openRunLog(runId: string): void {
+    void openNote(this.app, normalizePath(`${this.settings.crewRoot}/runs/${runId}/run.md`)).then((opened) => { if (!opened.ok) new Notice(t("notice.run.noLastRun")); });
+  }
+
   getQueuedCount(): number {
     return this.queue.status().queued;
   }
@@ -720,6 +858,22 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
         meta: this.meta, crewRoot: this.settings.crewRoot, denylist: buildDenylist(this.app.vault.configDir, this.settings.crewRoot), maxima: this.buildLimits(),
       }),
       folders: () => ({ crewRoot: this.settings.crewRoot, configDir: this.app.vault.configDir }),
+      checkCrewFile: (kind, path, content) => {
+        const info = getFrontMatterInfo(content);
+        let parsed: unknown = null;
+        try {
+          if (info.exists) parsed = parseYaml(info.frontmatter);
+        } catch (e) {
+          return Promise.resolve([t("crew.yaml", path, errorMessage(e))]);
+        }
+        return checkCrewFile(kind, path, isPlainObject(parsed) ? parsed : null, info.exists ? content.slice(info.contentStart) : content, {
+          meta: this.meta, crewRoot: this.settings.crewRoot, denylist: buildDenylist(this.app.vault.configDir, this.settings.crewRoot), maxima: this.buildLimits(),
+        });
+      },
+      crewTemplate: (kind, lang) => {
+        if (kind === "agent") return lang === "de" ? EXAMPLES_DE.BRIEFING_AUTOR_AGENT : EXAMPLES_EN.BRIEFING_AUTHOR_AGENT;
+        return lang === "de" ? EXAMPLES_DE.DAILY_BRIEFING_TEAM : EXAMPLES_EN.DAILY_BRIEFING_TEAM;
+      },
       errorText: (errorKind, lang) => (lang === "de" ? DE : EN)[`notice.errorKind.${errorKind}`] ?? errorKind,
     });
   }
@@ -736,12 +890,19 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       listCrews: () => this.api?.list() ?? [],
       strayCrewFiles: () => this.getStrayCrewCount(),
       queueStatus: () => queueStatus(this.queue),
+      waitingRuns: () => this.waiting.runs.length,
       lastRun: () => {
         const recent = this.mostRecentRun();
         const summary = this.getLastRunSummary();
         return recent === null || summary === null ? null : { ...summary, crewId: recent.teamId };
       },
       fileExists: (path) => this.vault.exists(path),
+      lastOutcome: () => this.lastOutcome,
+      startRun: async (crewId, notes) => {
+        const api = this.api;
+        if (!api) return { error: "unloaded", message: "Vault Crews was unloaded." };
+        return api.run(crewId, { caller: "cli", notes });
+      },
       errorText: (errorKind) => EN[`notice.errorKind.${errorKind}`] ?? errorKind,
       prepareUndo: () => this.prepareUndo(),
       abortRunning: () => this.queue.abortRunning(),
@@ -763,12 +924,19 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     if (e.type === "taskStarted") {
       this.statusItem?.set(`⚙ ${e.index}/${e.total}`);
     } else if (e.type === "runFinished") {
-      this.statusItem?.set(null);
+      this.showWaitingStatus(true);
       this.onRunFinished(teamId, e.result);
     }
   }
 
   private onRunFinished(teamId: string, result: RunResult): void {
+    if (result.status === "pending") {
+      // Nichts ist geschrieben: `lastRuns` bleibt, der Rückgängig-Zeiger steht weiter auf dem Vorläufer.
+      showNoticeWithLink(runNoticeText(this.teamName(teamId), result), t("notice.run.openPreview"), () => { void this.activatePanel(); });
+      if (result.alwaysOnThinker) new Notice(t("notice.run.alwaysOnThinker"));
+      void this.waiting.refresh([result.runId]).catch(() => undefined);
+      return;
+    }
     this.showRunNotice(teamId, result);
     if (result.alwaysOnThinker) new Notice(t("notice.run.alwaysOnThinker"));
     this.lastRuns[teamId] = {
@@ -796,6 +964,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   /** Der Grund des LLM Endpoint Managers für „kein Endpunkt“ als Satz, oder null ohne Grund. */
   private managerReasonText(): string | null {
     const reason = this.managerRefusalReason();
+    if (reason === "denied") return t("settings.connection.deniedEndpoints.blocked");
     return reason ? managerErrorText(resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" }), reason) : null;
   }
 
@@ -820,8 +989,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  geliefert hat, vor dem ersten Auflösen null (er entscheidet beim Start). */
   private panelFallbackModel(): string | null {
     if (findEndpointManager(this.app) !== null) return this.managerSource?.model ?? null;
-    const denied = new Set(this.settings.deniedEndpoints.map(normalizeEndpoint));
-    return this.settings.endpoints.find((e) => !denied.has(normalizeEndpoint(e.url)))?.model?.trim() ?? "";
+    return this.settings.endpoints.find((e) => !this.isDenied(e.url))?.model?.trim() ?? "";
   }
 
   openSettings(): void {
@@ -833,7 +1001,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   abortCurrentRun(): void {
-    if (!this.queue.abortRunning()) new Notice(t("notice.run.noActiveRun"));
+    if (!this.queue.abortRunning() && !this.waiting.abort()) new Notice(t("notice.run.noActiveRun"));
   }
 
   undoLastRun(): void {
@@ -923,7 +1091,13 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  aus der Einstellung gelesen, ein leerer Crew-Ordner enthält nichts (kein Wurzel-Watcher aus einem Tippfehler), eine
    *  Salve (`modify` feuert bei jedem Speichern) gibt einen Neuaufbau, und beim Entladen fällt ein wartender weg. */
   private registerCrewWatcher(): void {
-    watchFolder(this.app, this.plugin, { folder: () => this.settings.crewRoot.trim(), delayMs: CREW_REFRESH_DELAY_MS }, () => {
+    watchFolder(this.app, this.plugin, { folder: "", root: true, events: ["create", "modify", "delete", "rename", "changed"], delayMs: CREW_REFRESH_DELAY_MS }, (changes) => {
+      const touched = new Set(this.waiting.runs.flatMap((r) => touchedNotes(r)));
+      if (changes.some((c) => touched.has(c.path) || (c.oldPath !== undefined && touched.has(c.oldPath)))) void this.refreshLive();
+    });
+    watchFolder(this.app, this.plugin, { folder: () => this.settings.crewRoot.trim(), delayMs: CREW_REFRESH_DELAY_MS }, (changes) => {
+      const runs = `${normalizeVaultDir(this.settings.crewRoot.trim())}/runs/`;
+      if (changes.some((c) => c.path.startsWith(runs) || c.oldPath?.startsWith(runs) === true)) void this.waiting.refresh().catch(() => undefined);
       void this.refreshTeams().then(() => {
         for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CREWS)) {
           if (leaf.view instanceof RunPanelView) leaf.view.refreshFromVault();
@@ -1014,10 +1188,28 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   private async checkRecovery(): Promise<void> {
-    const orphan = await checkOrphanedRun(this.vault, this.settings.crewRoot);
-    if (orphan !== null) {
-      new RecoveryModal(this.app, orphan, { vault: this.vault }).open();
+    const check = await checkOrphanedRun(this.vault, this.settings.crewRoot);
+    if (check.kind === "release") {
+      await releaseWaitingLock(this.vault, this.settings.crewRoot, check.runId);
+      return;
     }
+    if (check.kind !== "orphan") return;
+    const { state } = check.run;
+    new RecoveryModal(this.app, check.run, {
+      vault: this.vault,
+      savedPaths: async (runId) => (await findCrewRun(this.app, runId))?.manifest.entries.map((e) => e.path) ?? [],
+      onFinished: (result) => { this.rememberRecovered(state.teamId, state.decidedAt ?? state.startedAt, result); },
+    }).open();
+  }
+
+  /** Ein abgestürzter Lauf mit Snapshot wird Ziel des Rückgängig, sofern für die Crew kein jüngerer Lauf eingetragen ist. */
+  private rememberRecovered(teamId: string, when: number, result: RunResult): void {
+    if ((this.lastRuns[teamId]?.when ?? 0) > when) return;
+    this.lastRuns[teamId] = {
+      status: result.status, when, runId: result.runId, undoable: result.undoable, writes: result.writes,
+      durationS: result.durationS, errorKind: result.errorKind, emptyCollector: null,
+    };
+    void this.saveSettings();
   }
 
   // ── Command-Implementierungen ──────────────────────────────────────────────
@@ -1195,6 +1387,9 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private async finishUndo(runId: string, teamId: string): Promise<void> {
     const info = this.lastRuns[teamId];
     if (info !== undefined && info.runId === runId) { info.undoable = false; void this.saveSettings(); }
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CREWS)) {
+      if (leaf.view instanceof RunPanelView) leaf.view.markUndone(runId);
+    }
     await this.markRunUndone(runId);
   }
 
@@ -1215,7 +1410,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   /** Schreibwege für das Zurückholen aus „Stände dieser Datei“: solange eine Crew läuft, schreibt es nicht. */
   private guardedRunIo(): RunSnapshotIo {
     const io = (): RunSnapshotIo => vaultRunIo(this.app);
-    const idle = (): void => { if (this.queue.status().running !== null) throw new Error(t("notice.run.inProgress")); };
+    const idle = (): void => { if (this.queue.isBusy()) throw new Error(t("notice.run.inProgress")); };
     return {
       read: (path) => io().read(path),
       write: async (path, text) => { idle(); await io().write(path, text); },
@@ -1243,7 +1438,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     const path = `${this.settings.crewRoot}/runs/${runId}/run.md`;
     try {
       if (await this.vault.exists(path)) {
-        await this.vault.process(path, (cur) => (cur.includes(t("undo.logMarker")) ? cur : `${cur}\n${t("undo.logMarker")}\n`));
+        await this.vault.process(path, (cur) => ([EN, DE].some((d) => cur.includes(d["undo.logMarker"] ?? "")) ? cur : `${cur}\n${t("undo.logMarker")}\n`));
       }
     } catch { /* best effort */ }
   }

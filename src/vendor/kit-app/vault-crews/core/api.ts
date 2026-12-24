@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Plugin-API v1: ein Objekt mit zwei Kit-Verträgen, `vault-crews-source` (Nachbar-Plugins: auflisten, starten, warten, abbrechen) und
  *  `tool-provider` (Koda: `list_crews`, `run_crew`). Dünner Adapter über der Lauf-Schlange: weder Plugin-Objekt noch Orchestrator gehen nach
  *  außen. Ein Aufrufer bestimmt, WANN eine Crew läuft und welche Notizen sie liest; was sie schreiben darf, kommt allein aus der Crew-Datei und
@@ -10,7 +10,7 @@ import { isRecord } from '../../../kit/is-record';
 import type { ProviderCallOptions, ProviderConfirmPreview, ProviderResult, ProviderToolDef, ToolLang, ToolProviderApi } from '../../../kit/tool-provider';
 import {
 	CREWS_MAX_NOTES, type CrewInfo, type CrewRunProgress, type CrewRunSummary, type CrewRunTicket, type CrewsApiError, type CrewsApiErrorCode,
-	type VaultCrewsApi,
+	type VaultCrewsApi, type CrewFileKind, type CrewValidation,
 } from '../../../kit/vault-crews-source';
 
 export type { CrewInfo, CrewRunProgress, CrewRunStatus, CrewRunSummary, CrewRunTicket, CrewsApiError, CrewsApiErrorCode, VaultCrewsApi } from '../../../kit/vault-crews-source';
@@ -44,6 +44,10 @@ export interface CrewsApiDeps {
 	/** Liest die eine Crew-Datei frisch. */
 	inspectCrew(crewId: string): Promise<CrewInspection>;
 	folders(): CrewFolders;
+	/** Prüft den Text einer Crew-Datei wie der Lauf; die Fehlertexte, leer = gültig. */
+	checkCrewFile(kind: CrewFileKind, path: string, content: string): Promise<string[]>;
+	/** Vorlagentext für eine neue Crew-Datei. */
+	crewTemplate(kind: CrewFileKind, lang: ToolLang): string;
 	/** Die Fehlerklasse eines Laufs in Worten. */
 	errorText(errorKind: string, lang: ToolLang): string;
 }
@@ -161,6 +165,27 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		try {
 			return queue.unloaded ? [] : deps.listCrews().map((c) => ({ ...c, writeScope: [...c.writeScope] }));
 		} catch { return []; }
+	}
+
+	const isKind = (kind: unknown): kind is CrewFileKind => kind === 'team' || kind === 'agent';
+
+	async function validate(file: { kind: CrewFileKind; path: string; content: string }): Promise<CrewValidation | CrewsApiError> {
+		try {
+			if (queue.unloaded) return err('unloaded');
+			const given: unknown = file;
+			if (!isRecord(given) || !isKind(given.kind) || typeof given.path !== 'string' || given.path === '' || typeof given.content !== 'string') return err('invalid-input');
+			await deps.ready();
+			if (queue.unloaded) return err('unloaded');
+			const errors = await deps.checkCrewFile(given.kind, given.path, given.content);
+			return { valid: errors.length === 0, errors };
+		} catch (e) {
+			console.error('vault-crews: Plugin-API validate', e);
+			return err('invalid-input');
+		}
+	}
+
+	function template(kind: CrewFileKind, lang?: ToolLang): string {
+		try { return queue.unloaded || !isKind(kind) ? '' : deps.crewTemplate(kind, lang ?? 'en'); } catch { return ''; }
 	}
 
 	// --- Werkzeugvertrag der Bibliothek (Kit `tool-provider`) -------------------------------------------------------------------------------------
@@ -290,6 +315,6 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		version: 1,
 		list,
 		status: () => (queue.unloaded ? { running: null, queued: 0 } : queueStatus(queue)),
-		run, wait, abort, on, tools, executeTool,
+		run, wait, abort, on, validate, template, tools, executeTool,
 	};
 }

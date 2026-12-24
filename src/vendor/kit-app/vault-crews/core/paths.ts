@@ -1,4 +1,5 @@
-// vendored from obsidian-kit@0.161.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+import { t } from '../../../kit/i18n';
 import { localDate } from '../../../kit/local-stamp';
 import { normalizeRelPath } from '../../../kit/rel-path';
 import type { TeamDef } from './types';
@@ -27,7 +28,7 @@ export function buildDenylist(configDir: string, crewRoot: string): string[] {
  *  `\` trennt wie `/`, ein führendes `/` heißt Vault-Wurzel. Der Wurzelordner (`""`) bleibt gültig. */
 export function normalizeVaultPath(p: string): string {
 	const r = normalizeRelPath(p.trim(), { absolute: 'strip', allowEmpty: true });
-	if (!r.ok) throw new Error(`Pfad ungültig (${r.problem}): ${p}`);
+	if (!r.ok) throw new Error(t('crew.path.invalid', r.problem, p));
 	return r.path;
 }
 
@@ -50,21 +51,21 @@ const SAMPLE_DAY_MS = Date.UTC(2000, 0, 1, 12);
 export function checkFixedFolder(folder: string, team: Pick<TeamDef, 'writeScope'>, denylist: string[]): string | null {
 	const raw = folder.trim();
 	const placeholder = /\{\{([^}]*)\}\}/.exec(raw.replaceAll('{{today}}', ''));
-	if (placeholder !== null) return `'${raw}': der Platzhalter ${placeholder[0]} ist hier nicht erlaubt (nur {{today}})`;
+	if (placeholder !== null) return t('crew.folder.placeholder', raw, placeholder[0]);
 	let norm: string;
 	try {
 		norm = normalizeVaultPath(raw);
 	} catch {
-		return `'${raw.replaceAll('\0', '\\0')}': ungültiger Ordner (".." und NUL sind nicht erlaubt)`;
+		return t('crew.folder.invalid', raw.replaceAll('\0', '\\0'));
 	}
-	if (norm === '') return `'${raw}': der Ordner fehlt oder ist die Vault-Wurzel (erwartet einen Ordner im Vault)`;
-	if (norm.includes('*')) return `'${norm}': ein Ordner ist ein fester Name, kein Muster (kein *)`;
+	if (norm === '') return t('crew.folder.root', raw);
+	if (norm.includes('*')) return t('crew.folder.glob', norm);
 	const probe = `${expandTarget(norm, SAMPLE_DAY_MS)}/x.md`;
-	const probed = norm.includes('{{today}}') ? ` (geprüft mit ${localDate(new Date(SAMPLE_DAY_MS))})` : '';
+	const probed = norm.includes('{{today}}') ? t('crew.folder.probed', localDate(new Date(SAMPLE_DAY_MS))) : '';
 	if (isDenied(probe, denylist)) {
 		const rule = denylist.find((d) => globMatch(d, probe));
-		return `'${norm}' liegt in einem geschützten Bereich${rule === undefined ? '' : ` (Sperrliste: ${rule})`}${probed}`;
+		return `${t('crew.protected', norm)}${rule === undefined ? '' : t('crew.folder.denyRule', rule)}${probed}`;
 	}
-	if (!team.writeScope.some((g) => globMatch(g, probe))) return `'${norm}' liegt außerhalb von write_scope (${team.writeScope.join(', ')})${probed}`;
+	if (!team.writeScope.some((g) => globMatch(g, probe))) return `${t('crew.folder.outOfScope', norm, team.writeScope.join(', '))}${probed}`;
 	return null;
 }
