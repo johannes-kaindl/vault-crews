@@ -159,7 +159,8 @@ const P_VS_VERALTET = "Vorschau — Notiz nach dem Lauf geändert: Karten gesper
 const P_CLI_BEISPIELE = "CLI (echte, fremdes HOME) — install-examples: dry-run nennt die fehlende Datei, der Lauf legt genau sie an";
 const P_CLI_RUN = "CLI (echte, fremdes HOME) — vault-crews:run startet die Crew, der Status nennt danach last_run_outcome";
 const P_VS_ENDE = "Vorschau — Abschnitt lief bis zum Ende";
-const VS_PUNKTE = [P_VS_WARTET, P_VS_NEUSTART, P_VS_TEIL, P_VS_VERALTET, P_CLI_BEISPIELE, P_CLI_RUN, P_VS_ENDE] as const;
+const P_VS_KNOPF = "Ergebniskarte — nach dem Zurücknehmen bietet sie „Undo“ nicht mehr an";
+const VS_PUNKTE = [P_VS_KNOPF, P_VS_WARTET, P_VS_NEUSTART, P_VS_TEIL, P_VS_VERALTET, P_CLI_BEISPIELE, P_CLI_RUN, P_VS_ENDE] as const;
 
 
 const PUNKTE = [
@@ -3980,6 +3981,22 @@ async function abschnittVorschau(cdp: Cdp): Promise<void> {
       await cdp.evaluate(`[...${WARTEND}.querySelectorAll(".vault-crews-summary-actions button")].at(-1).click(); return true;`);
       const weg = await wartetAuf(cdp, `!${WARTEND}`, 10_000);
       record(P_VS_VERALTET, stand?.aus === true && weg && (await swLies(cdp, notiz)) === fremd, `Knopf „${stand?.apply}“ aus ${String(stand?.aus)} · verworfen ${String(weg)} · ${swKurz((stand?.karten ?? []).join(" | "), 160)}`);
+    });
+    await probe(P_VS_KNOPF, async () => {
+      await swVorschauSchalter(cdp, false);
+      await swSchreibe(cdp, { [notiz]: API_NOTIZ });
+      await cdp.evaluate(`await app.commands.executeCommandById("${PLUGIN_ID}:open-crews-panel"); return true;`);
+      await vsLauf(cdp, notiz);
+      const knopf = `[...document.querySelectorAll(".workspace-leaf-content[data-type='vault-crews-panel'] button")].find((b) => b.textContent.trim().startsWith("Undo"))`;
+      const vorher = await wartetAuf(cdp, `Boolean(${knopf})`, 8000);
+      await cdp.evaluate(`${knopf}?.click(); return true;`);
+      await wartetAuf(cdp, `Boolean(document.querySelector(".modal-container .modal-button-container"))`, 8000);
+      await cdp.evaluate(`[...document.querySelectorAll(".modal-container .modal-button-container button")].find((x) => /^Restore \\d+ files?$/.test(x.textContent.trim()))?.click(); return true;`);
+      const weg = await wartetAuf(cdp, `!${knopf}`, 8000);
+      const zurueck = (await swLies(cdp, notiz)) === API_NOTIZ;
+      await vsBild(cdp, "ergebniskarte-nach-undo");
+      record(P_VS_KNOPF, vorher && weg && zurueck, `Knopf vorher ${String(vorher)}, danach weg ${String(weg)} · Notiz byte-gleich ${String(zurueck)}`);
+      await swVorschauSchalter(cdp, true);
     });
     const ud = process.env.UD;
     const heim = ud ? `${ud}.home` : "";
