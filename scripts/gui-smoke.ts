@@ -3916,12 +3916,6 @@ async function vsLauf(cdp: Cdp, notiz: string): Promise<ApiZusammenfassung> {
   return apiWarte(cdp, a.ticket ?? "");
 }
 
-/** Die CLI der Zweitinstanz. Nur mit fremdem HOME: ohne den eigenen Socket liefe der Aufruf gegen die reguläre Instanz. */
-function vsCli(heim: string, argumente: string[]): { ok: boolean; effect?: string; summary?: string; data?: any; details?: string[] } {
-  const aus = execFileSync("/Applications/Obsidian.app/Contents/MacOS/Obsidian", [...argumente, "format=json"], { env: { ...process.env, HOME: heim }, timeout: 30_000, encoding: "utf8" });
-  return JSON.parse(aus.slice(aus.indexOf("{")));
-}
-
 async function abschnittVorschau(cdp: Cdp): Promise<void> {
   const gesichert = await cdp.evaluate<unknown>(`return JSON.parse(JSON.stringify(${PLUGIN}.settings.endpoints));`);
   const stub = await startLlmStub({ models: ["fake-modell"] });
@@ -3998,34 +3992,10 @@ async function abschnittVorschau(cdp: Cdp): Promise<void> {
       record(P_VS_KNOPF, vorher && weg && zurueck, `Knopf vorher ${String(vorher)}, danach weg ${String(weg)} · Notiz byte-gleich ${String(zurueck)}`);
       await swVorschauSchalter(cdp, true);
     });
-    const ud = process.env.UD;
-    const heim = ud ? `${ud}.home` : "";
-    await cdp.evaluate(`require("electron").ipcRenderer.sendSync("cli", true); return true;`).catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 2000));
-    if (!heim || !existsSync(join(heim, ".obsidian-cli.sock"))) {
-      const grund = `kein CLI-Socket unter „${heim}/.obsidian-cli.sock“ (nur im Messlauf mit fremdem HOME)`;
-      unmeasured(P_CLI_BEISPIELE, grund); unmeasured(P_CLI_RUN, grund);
-    } else {
-      await probe(P_CLI_BEISPIELE, async () => {
-        const root = await swRoot(cdp);
-        const fehlt = `${root}/teams/note-tagger.md`;
-        await swLoesche(cdp, [fehlt]);
-        const trocken = vsCli(heim, ["vault-crews:install-examples", "dry-run"]);
-        const nochWeg = (await swLies(cdp, fehlt)) === null;
-        const echt = vsCli(heim, ["vault-crews:install-examples"]);
-        const da = (await swLies(cdp, fehlt)) !== null;
-        record(P_CLI_BEISPIELE, trocken.ok && nochWeg && echt.ok && da && JSON.stringify(echt.data?.create) === JSON.stringify([fehlt]),
-          `dry-run ${JSON.stringify(trocken.data?.create)} (geschrieben: ${String(!nochWeg)}) · echt ${JSON.stringify(echt.data?.create)} · Datei da ${String(da)}`);
-      });
-      await probe(P_CLI_RUN, async () => {
-        const start = vsCli(heim, ["vault-crews:run", `crew=${API_KLASSE}`, "notes=Transcripts/api-b.md"]);
-        await wartetAuf(cdp, `${PLUGIN}.queue.isBusy() === false && ${PLUGIN}.waiting.runs.length > 0`, 20_000);
-        const status = vsCli(heim, ["vault-crews:status"]);
-        const gleich = (await swLies(cdp, "Transcripts/api-b.md")) === API_NOTIZ;
-        record(P_CLI_RUN, start.ok && start.effect === "started" && status.data?.state?.last_run_outcome === "incomplete" && status.data?.state?.runs_waiting === 1 && gleich,
-          `effect ${start.effect} · last_run_outcome ${status.data?.state?.last_run_outcome}, runs_waiting ${status.data?.state?.runs_waiting} · Notiz unverändert ${String(gleich)}`);
-      });
-    }
+    // Kein Aufruf des rohen Obsidian-Programms als Kindprozess: er kann die reguläre App mit dem echten Profil starten
+    // (Dach-Task „Roher CLI-Aufruf aus Skripten …“). Bis es einen sicheren Weg gibt, bleiben die CLI-Punkte ungemessen.
+    const grund = "CLI-Aufruf abgeschaltet: das rohe Programm kann die reguläre App starten";
+    unmeasured(P_CLI_BEISPIELE, grund); unmeasured(P_CLI_RUN, grund);
     record(P_VS_ENDE, true, "Abschnitt lief bis zum Ende");
   } finally {
     await apiLeeren(cdp, []);
