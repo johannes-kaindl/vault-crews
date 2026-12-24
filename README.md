@@ -71,7 +71,7 @@ Copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins
 
 1. **Start your local LLM server** (LM Studio or Ollama) with CORS enabled, and load a model. The plugin resolves the first reachable endpoint at each preflight.
 2. **Run "Install example crews"** once — it seeds the crew root (`_crews` by default) with the six example teams, their agents, and the `runs.base` dashboard.
-3. **Open the crews panel** (ribbon icon or **Open crews panel**). It lists the teams it found and, during a run, the current task with live token counts.
+3. **Open the crews panel** (ribbon icon or the command **Open sidebar**). It lists the teams it found and, during a run, the current task with live token counts.
    - The panel has two tabs, **Crews** and **History**. Click one, or focus the tab bar and use the Left/Right arrow keys (Home/End jump to the first/last tab). During a run, the status line with the one **Cancel** button stays at the bottom, whichever tab is open.
 4. **Start a run** with **Run crew…** and pick a team, or use the per-team command **Run crew &lt;name&gt;** that every team registers under its own name.
 5. **Watch it work.** The panel shows each task's status (waiting, running, ok, failed, skipped, stale). **Abort current run** requests a stop, observed between tasks and inside the model stream.

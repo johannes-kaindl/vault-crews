@@ -75,7 +75,7 @@ npm run build   # erzeugt main.js
 
 1. **Deinen lokalen LLM-Server starten** (LM Studio oder Ollama) mit aktiviertem CORS, und ein Modell laden. Das Plugin löst bei jedem Preflight den ersten erreichbaren Endpunkt auf.
 2. **Einmal „Install example crews" ausführen** — das befüllt die Crew-Wurzel (standardmäßig `_crews`) mit den sechs Beispiel-Teams, ihren Agenten und dem `runs.base`-Dashboard.
-3. **Das Crews-Panel öffnen** (Ribbon-Icon oder **Open crews panel**). Es listet die gefundenen Teams und zeigt während eines Laufs die aktuelle Aufgabe samt laufender Token-Zahlen.
+3. **Das Crews-Panel öffnen** (Ribbon-Icon oder der Befehl **Seitenleiste öffnen**). Es listet die gefundenen Teams und zeigt während eines Laufs die aktuelle Aufgabe samt laufender Token-Zahlen.
    - Das Panel hat zwei Tabs, **Crews** und **Verlauf**. Anklicken, oder die Tab-Leiste fokussieren und mit den Pfeiltasten Links/Rechts wechseln (Pos1/Ende springen zum ersten/letzten Tab). Während eines Laufs bleibt die Statuszeile mit dem einen **Cancel**-Knopf unten stehen, egal welcher Tab offen ist.
 4. **Einen Lauf starten** mit **Run crew…** und der Auswahl eines Teams, oder über den team-eigenen Befehl **Run crew &lt;Name&gt;**, den jedes Team unter seinem eigenen Namen registriert.
 5. **Beim Arbeiten zusehen.** Das Panel zeigt den Status jeder Aufgabe (wartend, laufend, ok, fehlgeschlagen, übersprungen, veraltet). **Abort current run** fordert einen Stopp an, der zwischen Aufgaben und innerhalb des Modell-Streams beachtet wird.

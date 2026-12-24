@@ -43,7 +43,7 @@ The folder is set in the team file `_crews/teams/note-tagger.md`, in two places 
 
 ## 6. Run the crew
 
-1. Click the list icon in the ribbon, or run **Open crews panel**. The panel opens in the sidebar and lists the teams it found.
+1. Click the list icon in the ribbon, or run **Open sidebar**. The panel opens in the sidebar and lists the teams it found.
 2. Press **Run** on **Note tagger**. Or use the command **Run crew Note tagger**.
 3. Watch the panel: each task shows Waiting → Running → Ok. With CORS enabled the model's reasoning and output stream in live.
 
