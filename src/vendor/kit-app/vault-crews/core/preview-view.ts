@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/preview-view.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/preview-view.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die reine Abbildung wartender Läufe auf die Karten des Kit-Bausteins `review-list`. Was eine Karte sperrt, ist nur Anzeige: maßgeblich
  *  bleibt die erneute Prüfung beim Anwenden. Kein `obsidian`-Import. */
 import { t } from '../../../kit/i18n';

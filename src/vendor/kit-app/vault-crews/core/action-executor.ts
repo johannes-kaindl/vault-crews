@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -18,6 +18,7 @@ import { errorMessage } from '../../../kit/error-message';
 import { machineReadLines } from '../../../kit/machine-read';
 import { parseCritic } from '../../../kit/critic-markup';
 import { frontmatterEnd } from '../../../kit/critic-review';
+import { baseName } from '../../../kit/rel-path';
 
 export interface ExecutorContext {
 	team: TeamDef;
@@ -171,14 +172,14 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 	}
 	// 1b. Der Dateiname einer neuen Notiz ist ein Modellvorschlag: durch die Namensrichtlinie, bevor die Wächter ihn sehen.
 	if (action.type === 'note.create' && ctx.safeName !== undefined) {
-		const slash = v.path.lastIndexOf('/');
-		const name = ctx.safeName(v.path.slice(slash + 1));
+		const base = baseName(v.path);
+		const name = ctx.safeName(base);
 		// Ein Sanitizer (auch ein Fremdplugin) liefert ein Segment; alles andere ist kein Dateiname und schreibt nichts.
 		if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
 			v.outcome = outcomeOf(action, 'rejected', t('why.nameUnusable', action.path));
 			return v;
 		}
-		v.path = `${v.path.slice(0, slash + 1)}${name}`;
+		v.path = `${v.path.slice(0, v.path.length - base.length)}${name}`;
 	}
 	// 2. Denylist überstimmt jede Whitelist
 	if (isDenied(v.path, ctx.denylist)) {

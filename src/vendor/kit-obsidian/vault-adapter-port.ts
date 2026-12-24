@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/obsidian/vault-adapter-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/obsidian/vault-adapter-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Pfadbasierter Port über `vault.adapter` (Welle 47, F20). Für Dateien, die (noch) keine `TFile` sind: viele neue Dateien eines Imports, Punkt-Ordner, die der Vault nicht listet. Mobil-tauglich (kein `fs`).
 // Vorlage: finance-ledger `obsidian/vault-port.ts` (die Obermenge); Form auch `BinaryStore` (code-kit `chunk-journal`, protocol-droid `VaultBinaryStore`; der Typ wird nicht importiert, ein Test hält die Passung).
 // Jeder Pfad geht durch `normalizePath`; `""` und `"/"` sind die Vault-Wurzel.

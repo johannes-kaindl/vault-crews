@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/run-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/run-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from '../../../kit/i18n';
 import { activeMs } from './run-result';
 import type { ActionOutcome, ErrorKind, NoteRecord, RunState, TaskRecord } from './types';

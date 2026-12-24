@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/value-sources.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/value-sources.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Wertemengen aus dem Bestand (`values` an `frontmatter.set`): was ein Feld annehmen darf, wird vor dem Modellaufruf aus dem Vault
  *  gelesen (Tags, Namen von Notizen) oder aus der Crew-Datei genommen (feste Liste) und wie jede andere Wertemenge in Kurzformen
  *  (Slugs) übersetzt. Das Modell sieht nur die Kurzformen; der Executor mappt sie byte-genau zurück (Stufe 2). */
@@ -10,6 +10,7 @@ import type { MetadataPort } from './ports';
 import { NO_DESTINATION } from './schemas';
 import { buildSlugTable } from './slug-mapper';
 import type { Destination, OutputSpec, SlugTableData, TeamDef, ValueSource } from './types';
+import { baseName } from '../../../kit/rel-path';
 
 /** Obergrenze je Feld; was darüber liegt, wird gekürzt und in `notes` genannt (bei `list` lehnt schon der Parser ab). */
 export const VALUES_MAX = 300;
@@ -116,7 +117,7 @@ export async function resolveDestinations(
 	if (spec.destinationsFrom !== null) {
 		const eligible: string[] = [];
 		for (const folder of await meta.listFolders(spec.destinationsFrom)) {
-			const name = folder.slice(folder.lastIndexOf('/') + 1);
+			const name = baseName(folder);
 			if (foldCase(name) === NO_DESTINATION) {
 				notes.push(t('values.reserved', folder, NO_DESTINATION));
 				continue;

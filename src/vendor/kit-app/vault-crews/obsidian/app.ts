@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
@@ -91,7 +91,7 @@ import { LocalLlmClient } from "../core/local-llm-client";
 import * as EXAMPLES_DE from "../core/example-assets";
 import * as EXAMPLES_EN from "../core/example-assets-en";
 import { createVaultCrewsApi, type VaultCrewsPluginApi } from "../core/api";
-import { kodaFolderOf } from "./koda-folder";
+import { kodaFolderOf, libraryFolderOf } from "./koda-folder";
 import { checkCrewFile, inspectCrew, runJob } from "../core/crew-run";
 import { createRunQueue, queueStatus, type JobOutcome, type RunJob } from "../core/run-queue";
 import { acceptsNotes, parseAgentDef, parseTeamDef } from "../core/crew-parser";
@@ -319,6 +319,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   private readSettings(raw: Record<string, unknown> | null): void {
+    // Kein `validateSettings`: das verwirft unbekannte Schlüssel, ein Stand einer neueren Version (Sync) verlöre sie beim nächsten Speichern. Migrationen und Feldprüfer folgen unten.
     this.settings = mergeSettings(DEFAULT_SETTINGS, raw);
     // Alte data.json: Liste roher URL-Strings plus ein globales `defaultModel`. Beides
     // wird hier einmalig hochgezogen — danach trägt jede Zeile ihr eigenes Modell.
@@ -708,6 +709,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       return await runJob(job, signal, progress, {
         vault: this.vault,
         kodaFolder: () => kodaFolderOf(this.app),
+        libraryFolder: () => libraryFolderOf(this.app),
         meta: this.meta,
         llm: this.llm,
         request: this.requestPort.port,
@@ -769,6 +771,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       reporter: { emit: (e) => { this.onRunEvent(teamId, e); } },
       settings: this.applySettings(),
       kodaFolder: () => kodaFolderOf(this.app),
+        libraryFolder: () => libraryFolderOf(this.app),
       safeName: (segment) => safeFileName(this.app, segment, { caller: "vault-crews" }).name,
     }, shown);
   }

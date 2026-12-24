@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministische Kontext-Beschaffung (Spec §3.2/§4.2): Collectors laufen im Plugin,
  *  nie im LLM. Sie normalisieren YAML-Pathologien ([null]-Listen, fehlende Keys) und
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
@@ -13,6 +13,7 @@ import { buildSlugTable, isEnumField } from './slug-mapper';
 import type { MetadataPort, VaultPort } from './ports';
 import type { Artifact, CollectedFile, CollectorTaskDef, SlugTableData } from './types';
 import { isPlainObject } from '../../../kit/settings_schema';
+import { nonEmptyUntrimmed } from '../../../kit/read-value';
 
 const PER_FILE_CAP = 32_768;
 const TOTAL_CAP = 262_144;
@@ -256,5 +257,5 @@ function sortValue(v: unknown): string {
 	return '';
 }
 
-function str(v: unknown): string | null { return typeof v === 'string' && v !== '' ? v : null; }
+const str = (v: unknown): string | null => nonEmptyUntrimmed(v) ?? null;
 function num(v: unknown): number | null { return typeof v === 'number' ? v : null; }

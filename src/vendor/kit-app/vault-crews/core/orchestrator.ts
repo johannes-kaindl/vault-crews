@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -6,6 +6,7 @@
  *  Pure: ausschließlich über injizierte Ports (ports.ts) — kein obsidian-Import. */
 import { t } from '../../../kit/i18n';
 import { noteName } from '../../../kit/rel-path';
+import { AGENT_LIBRARY_DEFAULT_FOLDER, isAgentLibraryProtected } from '../../../kit/agent-library';
 import { isKodaProtected } from '../../../kit/koda-protected';
 import { buildDenylist, expandTarget } from './paths';
 import { parseAgentDef, parseTeamDef } from './crew-parser';
@@ -79,6 +80,8 @@ export interface RunDeps {
 	safeName?: (segment: string) => string;
 	/** Kodas Ordner, dessen Skills, Arbeiten und Gedächtnis kein Lauf beschreibt; fehlt die Angabe, ist nichts gesperrt (`""` ist die Vault-Wurzel). */
 	kodaFolder?: () => Promise<string | null>;
+	/** Gemeinsamer Ordner für Rollen, Skills und Gedächtnis: für Crews gesperrt. Fehlt die Angabe, gilt der Standard des Kits. */
+	libraryFolder?: () => Promise<string | null>;
 }
 
 type TaskStatus = TaskRecord['status'];
@@ -699,14 +702,16 @@ class RunFsm {
 		const actions = inputs.flatMap(artifactActions);
 		// Je Actions-Schritt frisch erfragt: der Koda-Ordner ist eine Einstellung, die sich während eines Laufs ändern kann.
 		let kodaFolder: string | null;
+		let libraryFolder: string;
 		try {
 			kodaFolder = (await this.deps.kodaFolder?.()) ?? null;
+			libraryFolder = (await this.deps.libraryFolder?.()) ?? AGENT_LIBRARY_DEFAULT_FOLDER;
 		} catch (e) {
 			// Welche Pfade gesperrt sind, ist unbekannt: nichts schreiben.
 			return this.failTask(task.id, rec, 'io', errMsg(e));
 		}
 		const ctx: ExecutorContext = {
-			protectedPath: (path) => isKodaProtected(path, kodaFolder),
+			protectedPath: (path) => isKodaProtected(path, kodaFolder) || isAgentLibraryProtected(path, libraryFolder),
 			team: this.team as TeamDef, task, limits: this.limits,
 			writtenPaths: new Set(this.uniqueWrites()),
 			...(this.deps.safeName !== undefined ? { safeName: this.deps.safeName } : {}),

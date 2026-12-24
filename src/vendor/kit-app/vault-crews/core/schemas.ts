@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Eingebaute, versionierte Output-Schemata (Spec §3.4): bewusst KEINE user-definierbare
  *  Schema-DSL in V1 und kein Ajv (eval-Compile). Jedes Schema validiert das LLM-JSON UND
  *  erzeugt daraus die deterministische Aktionsliste — ein einziger Übergabepunkt.
@@ -10,6 +10,8 @@ import { expandTarget } from './paths';
 import type { Action, CollectedFile, Destination, FmValue, FrontmatterPatchAction, NoteCreateAction, NoteMoveAction, OutputSpec, SchemaId, SlugTableData } from './types';
 import { isPlainObject } from '../../../kit/settings_schema';
 import { normalizeModelChars } from '../../../kit/llm-answer';
+import { baseName } from '../../../kit/rel-path';
+import { vaultDirname } from '../../../kit/vault-path';
 
 export interface SchemaDef {
 	/** Familien-/Alias-Kennung (extern nicht gelesen; rein zur Selbstbeschreibung). */
@@ -281,9 +283,8 @@ export function makeNoteFile(destinations: Destination[]): SchemaDef {
 					errors.push(`items[${i}].to: ${t('val.unknownFolder', to, [...known, NO_DESTINATION].join(', '))}`);
 					continue;
 				}
-				const slash = path.lastIndexOf('/');
 				// `none` und der eigene Ordner der Notiz heißen beide „bleibt“: kein Widerspruch, keine Aktion.
-				const goal = to === NO_DESTINATION || path.slice(0, slash < 0 ? 0 : slash) === to ? null : `${to}/${path.slice(slash + 1)}`;
+				const goal = to === NO_DESTINATION || vaultDirname(path) === to ? null : `${to}/${baseName(path)}`;
 				if (chosen.has(path)) {
 					if (chosen.get(path) !== goal) errors.push(`items[${i}].path: ${t('val.twoTargets', path)}`);
 					continue;

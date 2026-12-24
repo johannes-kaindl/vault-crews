@@ -1,8 +1,9 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/apply-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/apply-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Einen wartenden Lauf anwenden oder verwerfen. Geschrieben wird mit derselben Sperre, derselben Schwärzung, denselben
  *  Sicherungs-Haken und demselben Executor wie im direkten Lauf; Endpunkt und Modell werden nicht angesprochen. Pure: nur über Ports. */
 import { t } from '../../../kit/i18n';
 import { errorMessage } from '../../../kit/error-message';
+import { AGENT_LIBRARY_DEFAULT_FOLDER, isAgentLibraryProtected } from '../../../kit/agent-library';
 import { isKodaProtected } from '../../../kit/koda-protected';
 import { executeActions, type ExecutorContext } from './action-executor';
 import { readTeam } from './crew-run';
@@ -21,6 +22,8 @@ export interface ApplyDeps {
 	safeName?: (segment: string) => string;
 	/** Wie `RunDeps.kodaFolder`. */
 	kodaFolder?: () => Promise<string | null>;
+	/** Wie `RunDeps.libraryFolder`. */
+	libraryFolder?: () => Promise<string | null>;
 }
 /** Der Lauf bleibt wartend (oder ist es nicht mehr: `not_pending`). Nichts wurde geschrieben. */
 export interface ApplyRefusal { refused: 'not_pending' | 'changed' | 'locked' | 'crew_missing' | 'crew_invalid' | 'links_not_followed' | 'io'; message: string }
@@ -64,7 +67,7 @@ export async function discardRun(runId: string, deps: Pick<ApplyDeps, 'vault' | 
 }
 
 /** Was vor dem ersten Schreiben feststehen muss. */
-interface Ready { run: WaitingRun; team: TeamDef; kodaFolder: string | null }
+interface Ready { run: WaitingRun; team: TeamDef; kodaFolder: string | null; libraryFolder: string }
 
 async function prepare(runId: string, accepted: ReadonlySet<string>, deps: ApplyDeps, shown?: ReadonlyMap<string, string>): Promise<Ready | ApplyRefusal> {
 	const run = await readPending(runId, deps);
@@ -85,7 +88,8 @@ async function prepare(runId: string, accepted: ReadonlySet<string>, deps: Apply
 		if (!follows) return refusal('links_not_followed', t('run.linksNotFollowed'));
 	}
 	const kodaFolder = (await deps.kodaFolder?.()) ?? null;
-	return { run, team: found.team, kodaFolder };
+	const libraryFolder = (await deps.libraryFolder?.()) ?? AGENT_LIBRARY_DEFAULT_FOLDER;
+	return { run, team: found.team, kodaFolder, libraryFolder };
 }
 
 /** `shown`: je gewählter Aktion der Stand, den der Aufrufer angezeigt hat ({@link shownAs}). */
@@ -125,7 +129,7 @@ export async function applyRun(runId: string, accepted: ReadonlySet<string>, dep
 	return write(ready, deps, release);
 }
 
-async function write({ run, team, kodaFolder }: Ready, deps: ApplyDeps, release: () => Promise<void>): Promise<RunResult> {
+async function write({ run, team, kodaFolder, libraryFolder }: Ready, deps: ApplyDeps, release: () => Promise<void>): Promise<RunResult> {
 	const { state } = run;
 	const decidedAt = state.decidedAt ?? deps.clock.now();
 	const { crewRoot, configDir, limits, undoHistoryDepth } = deps.settings;
@@ -166,7 +170,7 @@ async function write({ run, team, kodaFolder }: Ready, deps: ApplyDeps, release:
 				const actions: Action[] = chosen.map(({ o }) => o.action);
 				const expected = new Map<Action, ResolvedAction>(chosen.flatMap(({ o }) => (o.resolved === undefined ? [] : [[o.action, o.resolved]])));
 				const ctx: ExecutorContext = {
-					protectedPath: (path) => isKodaProtected(path, kodaFolder),
+					protectedPath: (path) => isKodaProtected(path, kodaFolder) || isAgentLibraryProtected(path, libraryFolder),
 					team, task, limits,
 					writtenPaths: new Set(state.writeRegister),
 					...(deps.safeName !== undefined ? { safeName: deps.safeName } : {}),

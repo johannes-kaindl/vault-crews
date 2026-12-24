@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/recovery.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Crash-Recovery (Spec §5.3/§7): beim nächsten Plugin-Load prüft das Plugin die Sperrdatei `runs/run-lock.json` und das `state.json` ihres Laufs.
 // Sperre und Zustand haben dieselbe Form wie im Kern (`core/run-files`). Drei Fälle:
 //   `running`  – Absturz mitten im Lauf → Dialog mit genau EINER empfohlenen Handlung.
@@ -14,6 +14,7 @@ import { buildRunMd, buildStateJson } from "../core/run-log";
 import { t } from "../../../kit/i18n";
 import { isPlainObject } from "../../../kit/settings_schema";
 import { releaseRunLock } from "../core/run-files";
+import { vaultDirname } from "../../../kit/vault-path";
 
 export interface OrphanedRun {
   runId: string;
@@ -141,7 +142,7 @@ export class RecoveryModal extends Modal {
     // Log final schreiben + Lock freigeben. Kein Commit — die bereits im Vault liegenden Partial-Writes bleiben stehen.
     await vault.modify(`${runDir}/run.md`, buildRunMd(finished));
     await vault.modify(`${runDir}/state.json`, buildStateJson(finished));
-    await releaseRunLock(vault, runDir.split("/").slice(0, -2).join("/"), this.orphan.runId);
+    await releaseRunLock(vault, vaultDirname(vaultDirname(runDir)), this.orphan.runId);
     if (saved.length > 0) this.deps.onFinished({ ...runResultOf(finished), undoable: true });
 
     this.close();

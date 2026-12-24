@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/run-files.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/run-files.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die zwei Schreibwege, die jeder Vorgang an einem Lauf teilt (Lauf, Anwenden, Verwerfen, Wiederherstellung): der Lauf-Ordner
  *  (`run.md`, `state.json`, geschwärzt) und die Ein-Lauf-Sperre. Pure: nur über Ports. */
 import { t } from '../../../kit/i18n';

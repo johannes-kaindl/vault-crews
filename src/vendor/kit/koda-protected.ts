@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/pure/koda-protected.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/pure/koda-protected.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Was am Koda-Ordner bestimmt, wie sich Koda künftig verhält: Skills, Arbeiten und das Gedächtnis. Eine Liste für beide Seiten: koda-agent fragt an diesen Stellen nach
  *  (`writePolicy`), vault-crews lehnt das Schreiben ab (eine Crew läuft ohne Nutzer und liest oft fremden Text). Herkunft: koda-agent `core/tools/write-policy.ts`.
  *  Gelesen wird wie das strengste Dateisystem (code-kit `folder-scope`, `reading: "filesystem"`): `skills `, `Skills.` und `Skills:x` sind dort `Skills`.

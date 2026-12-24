@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/obsidian/endpoint-probe.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/obsidian/endpoint-probe.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Endpunkt-Probe `GET /v1/models` mit Frist → Diagnosestatus plus Modell-IDs aus derselben Antwort (W47 E6).
  *
  *  Bestes Exemplar koda-agent `core/llm/probe.ts` (`probeModels`: Status und Liste aus einem Aufruf). Die Klassifikation ist code-kit `classifyEndpointStatus`,
@@ -15,6 +15,7 @@ import { authHeaders, EndpointInsecureError, type EndpointConfig } from "../kit/
 import { normalizeEndpoint } from "../kit/endpoint";
 import type { TimeoutTimers } from "../kit/timeout";
 import { requestJson, type JsonResponse } from "./request";
+import { createSafeRedirectRequest } from "./safe-redirect-request";
 import { realClock } from "../kit/clock";
 
 export interface ProbeModelListOptions {
@@ -54,7 +55,8 @@ export async function probeModelList(cfg: EndpointConfig, opts: ProbeModelListOp
   }
   const get = (path: string): Promise<JsonResponse> => requestJson(
     { url: `${base}${path}`, headers },
-    { timeoutMs: opts.timeoutMs ?? 5000, timers: opts.timers ?? realClock, ...(opts.request ? { request: opts.request } : {}) },
+    // Mit Schlüssel: kein Sprung auf einen fremden Ursprung; ohne Node nur `fetch` ohne Folgen.
+    { timeoutMs: opts.timeoutMs ?? 5000, timers: opts.timers ?? realClock, request: opts.request ?? createSafeRedirectRequest({ crossOrigin: "refuse", withoutNode: "fetch" }) },
   );
   let res = await get(opts.path ?? "/v1/models");
   if (res.status === 404 && opts.fallbackPath !== undefined) res = await get(opts.fallbackPath);

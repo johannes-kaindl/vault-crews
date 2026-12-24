@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/run-result.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/run-result.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Was sich aus einem Lauf-Zustand ableitet: Ergebnis, Status, Fehlerklasse eines Aktions-Schritts. Geteilt von Lauf und Anwenden. Pure. */
 import { globMatch } from '../../../kit/glob-match';
 import { normalizeVaultPath } from './paths';

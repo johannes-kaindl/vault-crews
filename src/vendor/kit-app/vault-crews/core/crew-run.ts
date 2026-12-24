@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Naht zwischen Lauf-Schlange, Plugin-API und Orchestrator: die frisch gelesene Crew-Datei bei der Annahme, und der eine Lauf je Eintrag
  *  der Schlange. Ohne Plugin testbar; `main.ts` liefert nur die Ports. Pure. */
 import { t } from '../../../kit/i18n';
@@ -9,6 +9,7 @@ import { executeRun, type RunDeps } from './orchestrator';
 import type { MetadataPort } from './ports';
 import type { JobOutcome, RunJob } from './run-queue';
 import type { RunLimits, TeamDef } from './types';
+import { baseName } from '../../../kit/rel-path';
 
 export interface CrewLookupDeps { meta: MetadataPort; crewRoot: string; denylist: string[]; maxima: RunLimits }
 
@@ -43,7 +44,7 @@ export async function checkCrewFile(
 
 async function knownAgentIds(deps: CrewLookupDeps): Promise<string[]> {
 	try {
-		return (await deps.meta.listMarkdownFiles(`${deps.crewRoot}/agents`)).map((p) => p.slice(p.lastIndexOf('/') + 1, -'.md'.length));
+		return (await deps.meta.listMarkdownFiles(`${deps.crewRoot}/agents`)).map((p) => baseName(p).slice(0, -'.md'.length));
 	} catch { return []; }
 }
 

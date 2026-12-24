@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/core/waiting-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/waiting-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Wartende Läufe aus den Lauf-Ordnern lesen. `state.json` entscheidet; sie liegt im Vault (Sync, Handarbeit), darum wird jedes Feld
  *  geprüft, das Anzeige, Protokoll oder Anwenden benutzen. Pure: nur über Ports. */
 import { t } from '../../../kit/i18n';

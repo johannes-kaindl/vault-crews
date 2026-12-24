@@ -1,4 +1,4 @@
-// vendored from code-kit@0.136.0, src/ts/pure/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.143.0, src/ts/pure/run-queue.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Origin: obsidian-kit `apps/vault-crews/core/run-queue.ts` (Welle 48, E36). The one entry point for all runs of a plugin (panel,
 // command, timer, neighbour API): one run at a time, before it a queue in memory (FIFO, bounded, no duplicate waiting entry). Every
 // run gets a ticket; `wait` and the `finished` and progress subscribers speak about all of them. The queue is not persisted.

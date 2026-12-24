@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/obsidian/file-snapshot.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/obsidian/file-snapshot.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: obsidian-transmute `src/obsidian/snapshot-io.ts` (`snapshotRoot`, `ensureDir`, `writeSnapshot`, `rotateSnapshots`) und `src/core/vault/snapshot.ts`
 // (`snapshotDirName`), auf eine Einzeldatei zugeschnitten; REGISTRY „Rückholbarkeit für Schreibvorgänge“ führte transmute als Kit-Kandidaten, svg-studio ist
 // der zweite Träger (K15, bedingt durch die Messung A4 vom 2026-11-04: Obsidians Dateiwiederherstellung erfasst nur Markdown, `.svg` und andere Dateien nicht).
@@ -84,7 +84,7 @@
 // - **Unsichere Eingaben vorher abgelehnt:** eine Plugin-ID, die kein sicherer Ordnername ist (`isValidPluginId`), ein Pfad mit `..`, absolut oder mit `\`, und eine
 //   Grenze, die negativ oder NaN ist (`Infinity` heißt ohne Grenze).
 
-import type { App, DataAdapter } from "obsidian";
+import { TFile, type App, type DataAdapter, type Plugin } from "obsidian";
 import { sameNoteText, readNoteText, swapNote } from "../kit/note-edit";
 import { isValidPluginId } from "../kit/plugin-id";
 import { vaultDirname } from "../kit/vault-path";
@@ -515,6 +515,22 @@ async function sameDir(adapter: DataAdapter, a: string, b: string): Promise<bool
   } finally {
     await adapter.remove(`${b}/${probe}`);
   }
+}
+
+const followed = new WeakMap<object, Set<string>>();
+
+/** Hängt die Stände unter `pluginId` (Vorgabe: die Kennung des Plugins) an das Umbenennen: in `onload` rufen. Ein zweiter Aufruf je Plugin und Kennung tut nichts.
+ *  `addSnapshotBrowserCommand` ruft es selbst; wer Stände ohne diesen Befehl sichert, ruft es direkt. Ordner meldet Obsidian zusätzlich je Datei. */
+export function followSnapshotRenames(plugin: Plugin, pluginId: string = plugin.manifest.id): void {
+  const ids = followed.get(plugin) ?? new Set<string>();
+  followed.set(plugin, ids);
+  if (ids.has(pluginId)) return;
+  ids.add(pluginId);
+  plugin.registerEvent(plugin.app.vault.on("rename", (file, oldPath) => {
+    if (!(file instanceof TFile)) return;
+    void moveSnapshots(plugin.app, { pluginId, from: oldPath, to: file.path })
+      .then((r) => { if (!r.ok) console.warn(`[${pluginId}] snapshots did not move: ${r.message ?? ""}`); });
+  }));
 }
 
 /** Zieht die Stände der umbenannten Datei `from` nach `to` (siehe „Umbenennen“ im Modulkopf). Wirft nie. */

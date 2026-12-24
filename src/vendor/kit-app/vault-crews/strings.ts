@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.164.3, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // UI-Strings des Plugins (EN kanonisch, DE Übersetzung) — registriert die vendorte
 // i18n-Engine (src/vendor/kit/i18n.ts). main.ts (Task 16b) ruft registerI18n() +
 // setLang(pickLang(getLanguage())) einmalig im onload auf, VOR addCommand/
@@ -302,7 +302,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "why.pathInvalid": "Invalid path ('..' or NUL): {0}",
   "why.nameUnusable": "File name from the naming policy is not usable: {0}",
   "why.denied": "Path is on the denylist: {0}",
-  "why.kodaProtected": "Koda’s skills, works and memory are off limits for crews: {0}",
+  "why.kodaProtected": "Skills, roles, works and memory (Koda and the shared folder) are off limits for crews: {0}",
   "why.outOfScope": "Path is outside write_scope: {0}",
   "why.actionType": "Action type is not in allowed_actions: {0}",
   "why.targetInvalid": "Invalid target path ('..' or NUL): {0}",
@@ -822,7 +822,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "why.pathInvalid": "Pfad ungültig ('..' oder NUL): {0}",
   "why.nameUnusable": "Dateiname von der Namensrichtlinie nicht brauchbar: {0}",
   "why.denied": "Pfad auf Denylist: {0}",
-  "why.kodaProtected": "Kodas Skills, Arbeiten und Gedächtnis sind für Crews gesperrt: {0}",
+  "why.kodaProtected": "Skills, Rollen, Arbeiten und Gedächtnis (Koda und gemeinsamer Ordner) sind für Crews gesperrt: {0}",
   "why.outOfScope": "Pfad außerhalb write_scope: {0}",
   "why.actionType": "Aktionstyp nicht in allowed_actions: {0}",
   "why.targetInvalid": "Zielpfad ungültig ('..' oder NUL): {0}",

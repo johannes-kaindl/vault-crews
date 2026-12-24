@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.164.3"
+      "ref": "0.166.0"
     },
     "code-kit": {
-      "ref": "0.136.0"
+      "ref": "0.143.0"
     }
   },
   "targets": [
@@ -94,7 +94,8 @@
         "time-text",
         "typed-emitter",
         "validate-input",
-        "data-url"
+        "data-url",
+        "read-value"
       ]
     },
     {
@@ -121,7 +122,8 @@
         "output-target",
         "shared-settings",
         "endpoint-origin",
-        "koda-protected"
+        "koda-protected",
+        "agent-library"
       ],
       "rewrite": [
         [
