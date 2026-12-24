@@ -99,7 +99,7 @@ const P_ZAHL = "Welle 36 — Zahlenfeld Zeitlimit: Eingabe 0 (unter der Grenze 1
 const P_MS_AN = "Welle 36 — Mitschnitt an: calls.jsonl.gz im Lauf-Ordner, gunzip ergibt so viele Zeilen wie der Stub Chat-Anfragen zählte, kein Authorization und kein Schlüssel im Text, .jsonl weg";
 const P_MS_AUS = "Welle 36 — Mitschnitt aus (Gegenprobe): im Lauf-Ordner liegt keine calls.jsonl und keine calls.jsonl.gz";
 const P_SEED_OWUI = "Welle 36 — seed: 42 in der Persona, Backend Open WebUI: der Body am Draht trägt \"seed\":42, run.md führt Seed 42";
-const P_SEED_LMS = "Welle 36 — seed: 42 in der Persona, Backend LM Studio: kein seed am Draht, run.md sagt „nicht gesendet“";
+const P_SEED_LMS = "Welle 36 — seed: 42 in der Persona, Backend LM Studio: kein seed am Draht, run.md sagt „not sent“";
 const P_ZAHL_GRENZEN = "Welle 36 — Zahlenfelder tragen ihre Grenzen: Zeitlimit min=1, Aufruf-Frist min=10 und max=86400";
 const P_BILD_MS = "Welle 36 — Bilder der Einstellungen (Anfrage mit seed-Zeile, Mitschnitt in Erweitert) aufgenommen; Zeilen im Text vorhanden";
 const P_VERWERFEN = "Welle 36 — Lauf verwerfen: zweiter Dialog nennt je Pfad den Grund, Knopf „Discard run“ zerstörend (ab Obsidian 1.13 mod-destructive, davor mod-warning); Abbrechen lässt die Notice „stays undoable“, kein Verwerfen";
@@ -137,7 +137,7 @@ const P_SW_ENDE = "Schreiben — Abschnitt lief bis zum Ende";
 const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_MARKE, P_SW_FREMD, P_SW_NACHZUG, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_ENDE] as const;
 
 // Plugin-API v1 (Welle 40): die Punkte stehen in `API_PUNKTE`, damit `--nur-api` sie als eigene Soll-Liste führen kann.
-const P_API_FLAECHE = "API — Fläche: genau die zehn Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
+const P_API_FLAECHE = "API — Fläche: genau die zwölf Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
 const P_API_LIST = "API — list: Übergabe-Crew mit acceptsNotes und write_scope, eine Crew ohne input.notes ohne, eine kaputte als valid false";
 const P_API_FEHLER = "API — Fehlerwerte: invalid-input, unknown-crew, crew-invalid, notes-not-accepted, notes-required, unknown-ticket als Werte, nichts startet";
 const P_API_LAUF = "API — run mit Übergabe: wait liefert ok, die Notiz trägt Art, Tag und Zusammenfassung, run.md nennt Aufrufer und Pfad, finished und progress kommen trotz werfendem Abonnenten an";
@@ -611,7 +611,7 @@ async function w36Seed(cdp: Cdp, root: string): Promise<void> {
       const probe = stub.alleAnfragen().filter((x) => x.pfad === "/api/config" || x.pfad === "/api/v0/models").map((x) => x.pfad).join(", ");
       const ok = erwartetGesendet
         ? amDraht === 42 && JSON.stringify(body).includes('"seed":42') && seedZeile === "- Seed: 42"
-        : amDraht === undefined && /^- Seed: 42 \(nicht gesendet/.test(seedZeile);
+        : amDraht === undefined && /^- Seed: 42 \(not sent/.test(seedZeile);
       record(punkt, body !== null && body !== undefined && ok,
         `Lauf ${l.status} · seed am Draht: ${amDraht === undefined ? "nicht im Body" : JSON.stringify(amDraht)} · run.md: „${seedZeile}“ · Probe des Plugins am Stub: ${probe || "keine"}`);
     } finally { await stub.stop(); }
@@ -3145,8 +3145,8 @@ function swZweiSchritte(name: string, scope: string, quelle: string, erstes: str
 /** c2) note.append schreibt nie in eine offene Marke (Opus B6). */
 async function swMarke(cdp: Cdp, stub: LlmStub): Promise<void> {
   const faelle = [
-    { id: "zz-sw-marke-ende", pfad: "SwMarke/a.md", text: "# J\n\n## Log\n- alt\n{--\n## Ideen\n--}\n- rest\n", erwartet: /offene/ },
-    { id: "zz-sw-marke-vorschlag", pfad: "SwMarke/b.md", text: "# J\n{++\n## Log\n- neu\n++}\n", erwartet: /nicht gefunden/ },
+    { id: "zz-sw-marke-ende", pfad: "SwMarke/a.md", text: "# J\n\n## Log\n- alt\n{--\n## Ideen\n--}\n- rest\n", erwartet: /open change/ },
+    { id: "zz-sw-marke-vorschlag", pfad: "SwMarke/b.md", text: "# J\n{++\n## Log\n- neu\n++}\n", erwartet: /not found/ },
   ];
   await swSchreibe(cdp, Object.fromEntries(faelle.map((f) => [f.pfad, f.text])));
   await swCacheBereit(cdp, faelle.map((f) => f.pfad));
@@ -3563,7 +3563,7 @@ async function abschnittSchreiben(cdp: Cdp): Promise<void> {
 const API = `${PLUGIN}.api`;
 const API_OHNE_FRAGE = "ZZAPIOHNE";
 const API_KLASSE = "classify-transcript";
-const API_METHODEN = ["list", "status", "run", "wait", "abort", "on", "tools", "executeTool"] as const;
+const API_METHODEN = ["list", "status", "run", "wait", "abort", "on", "validate", "template", "tools", "executeTool"] as const;
 const API_NOTIZ = "---\ntags: [scan]\n---\nDear Sir, please find the contract attached.\n";
 
 interface ApiZusammenfassung { ticket?: string; runId?: string | null; crewId?: string; caller?: string; status?: string; writes?: number; errorKind?: string | null; error?: string; frist?: boolean }
