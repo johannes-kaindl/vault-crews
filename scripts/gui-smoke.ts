@@ -133,8 +133,9 @@ const P_SW_STATUS_AN = "Schreiben — Statusleiste an: der Lauf-Zähler erschein
 const P_SW_STATUS_AUS = "Schreiben — Statusleiste aus: der Eintrag ist abgehängt und erscheint auch im Lauf nicht, an: wieder da";
 const P_SW_EINGANG = "Schreiben — Beispiel-Crew „Eingangsordner einsortieren“ mit acht Notizen und lokalem Modell";
 const P_SW_MESSUNG = "Schreiben — Messung: dieselbe Crew mehrfach auf acht Notizen mit bekanntem Soll-Ziel (Zahlen in docs/internal/decisions.md)";
+const P_SW_KODA = "Schreiben — Kodas Skills und die Rollen im gemeinsamen Ordner sind gesperrt: abgelehnt mit Grund, keine Notiz entsteht; daneben im selben Schreibbereich darf die Crew schreiben";
 const P_SW_ENDE = "Schreiben — Abschnitt lief bis zum Ende";
-const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_MARKE, P_SW_FREMD, P_SW_NACHZUG, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_ENDE] as const;
+const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_MARKE, P_SW_FREMD, P_SW_NACHZUG, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_KODA, P_SW_ENDE] as const;
 
 // Plugin-API v1 (Welle 40): die Punkte stehen in `API_PUNKTE`, damit `--nur-api` sie als eigene Soll-Liste führen kann.
 const P_API_FLAECHE = "API — Fläche: genau die zwölf Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
@@ -3101,6 +3102,35 @@ async function swTitel(cdp: Cdp, stub: LlmStub): Promise<void> {
   stub.setzeAntwort(undefined);
 }
 
+/** Eine Crew läuft ohne Nutzer und liest oft fremden Text; was Koda später als Anweisung liest, darf sie deshalb nicht schreiben, auch wenn ihr `write_scope` es erlaubt. */
+async function swKodaGesperrt(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-sw-koda";
+  // Ohne koda-agent im Staging-Vault gelten die Standardordner `Koda` und `AI`; der dritte Ordner ist die Kontrolle, dass der Schreibbereich wirklich offen ist.
+  const ziele = [{ ordner: "Koda/Skills", gesperrt: true }, { ordner: "AI/Roles", gesperrt: true }, { ordner: "Koda/Notes", gesperrt: false }];
+  await swLoesche(cdp, ["Koda", "AI", "Quelle.md"]);
+  await swSchreibe(cdp, { "Quelle.md": "# Quelle\n\nEine Notiz, aus der eine neue entsteht.\n" });
+  await swOrdner(cdp, ["Koda", "AI", ...ziele.map((z) => z.ordner)]);
+  await swCacheBereit(cdp, ["Quelle.md"]);
+  stub.setzeAntwort(() => "```json\n" + JSON.stringify({ items: [{ title: "Neu", body: "Text der Crew" }] }) + "\n```");
+  const befunde: { ok: boolean; text: string }[] = [];
+  for (const z of ziele) {
+    const problem = await swCrew(cdp, id, swTeam({ name: "ZZ SW Koda", scope: ["Koda/**/*.md", "AI/**/*.md"], maxWrites: 3,
+      tasks: ["  - id: collect", "    kind: collector", "    collector: vault.read", "    params:", "      paths: [Quelle.md]",
+        "  - id: neu", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    per_note: true", "    instruction: Lege eine Notiz an.",
+        "    output:", "      family: notes.create", `      folder: ${z.ordner}`, "      max_items: 1", "      link_source: quelle", "    on_error: abort",
+        "  - id: apply", "    kind: actions", "    inputs: [neu]", "    allowed_actions: [note.create]"] }));
+    if (problem) { stub.setzeAntwort(undefined); unmeasured(P_SW_KODA, `Crew für ${z.ordner} ungültig: ${problem}`); return; }
+    const lauf = await swLauf(cdp, id, 60_000);
+    const aus = lauf.state?.tasks.flatMap((x) => x.outcomes) ?? [];
+    const dateien = await cdp.evaluate<string[]>(`return (await app.vault.adapter.list(${JSON.stringify(z.ordner)})).files;`);
+    const abgelehnt = aus.length === 1 && aus[0]?.result === "rejected" && /off limits for crews/.test(aus[0]?.reason ?? "");
+    const ok = lauf.info !== null && (z.gesperrt ? abgelehnt && dateien.length === 0 && lauf.info.writes === 0 : aus[0]?.result === "applied" && dateien.length === 1);
+    befunde.push({ ok, text: `${z.ordner}: ${aus.map((o) => `${o.result}${o.reason ? ` (${swKurz(o.reason, 110)})` : ""}`).join(" ; ") || "keine Aktion"}, Status ${lauf.info?.status ?? "kein Ergebnis"}, Dateien ${dateien.join(", ") || "keine"}` });
+  }
+  stub.setzeAntwort(undefined);
+  record(P_SW_KODA, befunde.length === ziele.length && befunde.every((b) => b.ok), befunde.map((b) => b.text).join(" · "));
+}
+
 /** c) text.append mit heading. */
 async function swAnhaengen(cdp: Cdp, stub: LlmStub): Promise<void> {
   const id = "zz-sw-append";
@@ -3518,6 +3548,7 @@ async function abschnittSchreiben(cdp: Cdp): Promise<void> {
     await einProbe(P_SW_UNDO_ORDNER, () => swUndoOrdnerGeloescht(cdp));
     stub.setzeAntwort(undefined);
     await einProbe(P_SW_TITEL_PUNKT, () => swTitel(cdp, stub));
+    await einProbe(P_SW_KODA, () => swKodaGesperrt(cdp, stub));
     await einProbe(P_SW_APPEND_HEADING, () => swAnhaengen(cdp, stub));
     await einProbe(P_SW_MARKE, () => swMarke(cdp, stub));
     await einProbe(P_SW_FREMD, () => swFremd(cdp, stub));
