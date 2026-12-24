@@ -3598,7 +3598,10 @@ function apiAntwort(a: { body: string }): string {
 
 async function apiVorbereiten(cdp: Cdp): Promise<string | null> {
   const root = await swRoot(cdp);
-  await cdp.evaluate(`await ${PLUGIN}.installExamples(); return true;`);
+  await cdp.evaluate(`${PLUGIN}.installExamples(); return true;`);
+  // Der Befehl gibt nichts zurück: erst die Dateien abwarten, dann die Vorschau abschalten.
+  const beispiele = [`${root}/teams/${API_KLASSE}.md`, `${root}/teams/sort-inbox.md`, `${root}/agents/transcript-curator.md`];
+  if (!await swCacheBereit(cdp, beispiele, 15_000)) return `Beispiel-Crew ${API_KLASSE} wurde nicht installiert`;
   await swVorschauSchalter(cdp, false);
   await swSchreibe(cdp, {
     "Transcripts/api-a.md": API_NOTIZ, "Transcripts/api-b.md": API_NOTIZ, "Transcripts/api-c.md": API_NOTIZ, "Transcripts/api-tool.md": API_NOTIZ,
@@ -4003,7 +4006,7 @@ async function abschnittVorschau(cdp: Cdp): Promise<void> {
         const status = vsCli(heim, ["vault-crews:status"]);
         const gleich = (await swLies(cdp, "Transcripts/api-b.md")) === API_NOTIZ;
         record(P_CLI_RUN, start.ok && start.effect === "started" && status.data?.state?.last_run_outcome === "incomplete" && status.data?.state?.runs_waiting === 1 && gleich,
-          `${start.summary} · last_run_outcome ${status.data?.state?.last_run_outcome}, runs_waiting ${status.data?.state?.runs_waiting} · Notiz unverändert ${String(gleich)}`);
+          `effect ${start.effect} · last_run_outcome ${status.data?.state?.last_run_outcome}, runs_waiting ${status.data?.state?.runs_waiting} · Notiz unverändert ${String(gleich)}`);
       });
     }
     record(P_VS_ENDE, true, "Abschnitt lief bis zum Ende");
