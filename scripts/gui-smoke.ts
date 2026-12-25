@@ -138,10 +138,12 @@ const P_SW_ENDE = "Schreiben — Abschnitt lief bis zum Ende";
 const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_MARKE, P_SW_FREMD, P_SW_NACHZUG, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_KODA, P_SW_ENDE] as const;
 
 // Plugin-API v1 (Welle 40): die Punkte stehen in `API_PUNKTE`, damit `--nur-api` sie als eigene Soll-Liste führen kann.
-const P_API_FLAECHE = "API — Fläche: genau die zwölf Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
+const P_API_FLAECHE = "API — Fläche: genau die dreizehn Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
 const P_API_LIST = "API — list: Übergabe-Crew mit acceptsNotes und write_scope, eine Crew ohne input.notes ohne, eine kaputte als valid false";
 const P_API_FEHLER = "API — Fehlerwerte: invalid-input, unknown-crew, crew-invalid, notes-not-accepted, notes-required, unknown-ticket als Werte, nichts startet";
 const P_API_LAUF = "API — run mit Übergabe: wait liefert ok, die Notiz trägt Art, Tag und Zusammenfassung, run.md nennt Aufrufer und Pfad, finished und progress kommen trotz werfendem Abonnenten an";
+const P_API_ABLAGE = "API — Beispiel-Crew „Classify transcript“: das Transkript liegt danach im Ablageordner, die Aufgabe ist eine eigene Notiz, ihr Link zeigt nach dem Verschieben auf das Transkript (von der Platte gelesen)";
+const P_API_SPERRE = "API — Verschieben an einer gesperrten Koda-Datei vorbei: nennt sie die Notiz in Kurzform, wird verschoben; müsste Obsidian ihren Link umschreiben, bleibt die Notiz liegen, der Grund steht im Protokoll; die gesperrte Datei bleibt byte-gleich";
 const P_API_OHNE = "API — run ohne Notizen: eine Crew ohne input.notes läuft über die API bis zum Ende";
 const P_API_AUSSERHALB = "API — übergebene Notiz außerhalb des write_scope: failed/consistency, Notiz unverändert, die Notice nennt den Schreibbereich";
 const P_API_SCHLANGE = "API — Schlange und Abbruch: wartende Übergaben mit Position und Anzeige im Panel, gleicher Auftrag gleiches Ticket, Abbruch wartend (runId null) und laufend";
@@ -150,7 +152,7 @@ const P_API_ZU = "API — Endpunkt weg: der nächste Lauf wird verweigert, die S
 const P_API_TOOL = "API — Werkzeugvertrag: run_crew ohne Ja bleibt needs-confirm ohne Lauf, mit Ja läuft die Crew, die Vorschau nennt die Pfade";
 const P_API_ENTLADEN = "API — Entladen: offenes wait und neue Aufrufe antworten unloaded, nach dem Aktivieren steht ein neues, leeres API-Objekt da";
 const P_API_ENDE = "API — Abschnitt lief bis zum Ende";
-const API_PUNKTE = [P_API_FLAECHE, P_API_LIST, P_API_FEHLER, P_API_LAUF, P_API_OHNE, P_API_AUSSERHALB, P_API_SCHLANGE, P_API_VOLL, P_API_ZU, P_API_TOOL, P_API_ENTLADEN, P_API_ENDE] as const;
+const API_PUNKTE = [P_API_FLAECHE, P_API_LIST, P_API_FEHLER, P_API_LAUF, P_API_ABLAGE, P_API_SPERRE, P_API_OHNE, P_API_AUSSERHALB, P_API_SCHLANGE, P_API_VOLL, P_API_ZU, P_API_TOOL, P_API_ENTLADEN, P_API_ENDE] as const;
 
 // Vorschau vor dem Schreiben und CLI (Welle 50).
 const P_VS_WARTET = "Vorschau — Crew mit review: true endet wartend, die Notiz bleibt byte-gleich, die Seitenleiste zeigt zwei Karten und „Apply (2)“";
@@ -3595,7 +3597,9 @@ async function abschnittSchreiben(cdp: Cdp): Promise<void> {
 const API = `${PLUGIN}.api`;
 const API_OHNE_FRAGE = "ZZAPIOHNE";
 const API_KLASSE = "classify-transcript";
-const API_METHODEN = ["list", "status", "run", "wait", "abort", "on", "validate", "template", "tools", "executeTool"] as const;
+const API_METHODEN = ["list", "status", "run", "wait", "abort", "on", "validate", "template", "crewFileKind", "tools", "executeTool"] as const;
+const API_AUFGABE = "Send the contract";
+const API_BEREICH = ["**/* (transcript)*.md", "**/* (PDF transcript)*.md", "Transcripts/**/*.md", "Tasks/**/*.md"];
 const API_NOTIZ = "---\ntags: [scan]\n---\nDear Sir, please find the contract attached.\n";
 
 interface ApiZusammenfassung { ticket?: string; runId?: string | null; crewId?: string; caller?: string; status?: string; writes?: number; errorKind?: string | null; error?: string; frist?: boolean }
@@ -3622,8 +3626,11 @@ async function apiLeeren(cdp: Cdp, tickets: string[]): Promise<void> {
 }
 
 function apiAntwort(a: { body: string }): string {
-  const pfad = /(?:Transcripts|Other)\/api-[a-z0-9-]+\.md/.exec(a.body)?.[0] ?? "Transcripts/api-a.md";
+  const pfad = /(?:Transcripts|Other)\/api-[a-z0-9-]+(?: \(transcript\))?\.md/.exec(a.body)?.[0] ?? "Transcripts/api-a.md";
   if (a.body.includes("Write a summary of at most")) return "## Summary\n- A letter.";
+  // Nur der Brief aus `apiAblage` setzt eine Aufgabe; sonst antwortet das Modell wie verlangt mit einer leeren Liste.
+  if (a.body.includes("Name the tasks the text explicitly sets")) return "```json\n" + JSON.stringify({ items: pfad.includes("api-brief") ? [{ title: API_AUFGABE, body: "Contract, by Friday." }] : [] }) + "\n```";
+  if (a.body.includes("Give the folder it belongs in")) return "```json\n" + JSON.stringify({ items: [{ path: pfad, to: "Transcripts" }] }) + "\n```";
   const set = a.body.includes(API_OHNE_FRAGE) ? { type: "note" } : { type: "letter", tags: ["paper"] };
   return "```json\n" + JSON.stringify({ items: [{ path: pfad, set }] }) + "\n```";
 }
@@ -3672,7 +3679,7 @@ async function apiListe(cdp: Cdp): Promise<void> {
   const von = (id: string) => l.find((c) => c.id === id);
   const k = von(API_KLASSE); const o = von("zz-api-ohne"); const x = von("zz-api-kaputt");
   record(P_API_LIST,
-    k?.acceptsNotes === true && k.valid && k.writeScope.join() === "Transcripts/**/*.md" && o?.acceptsNotes === false && o.valid === true
+    k?.acceptsNotes === true && k.valid && k.writeScope.join() === API_BEREICH.join() && o?.acceptsNotes === false && o.valid === true
       && x?.valid === false && x.acceptsNotes === false && x.writeScope.length === 0,
     `${l.length} Crews · ${JSON.stringify([k, o, x])}`);
 }
@@ -3716,8 +3723,48 @@ async function apiLauf(cdp: Cdp): Promise<void> {
     r.annahme.position === 0 && r.ende.status === "ok" && r.ende.writes === 1 && r.ende.caller === "gui-smoke"
       && /type: letter/.test(notiz) && /scan/.test(notiz) && /paper/.test(notiz) && notiz.includes("- A letter.")
       && runMd.includes("- Caller: gui-smoke") && runMd.includes("Transcripts/api-a.md")
-      && r.fertig.some((s) => s.ticket === r.annahme.ticket && s.status === "ok") && r.fortschritt.some((p) => p.ticket === r.annahme.ticket && p.taskIndex >= 1 && p.taskTotal === 5),
+      && r.fertig.some((s) => s.ticket === r.annahme.ticket && s.status === "ok") && r.fortschritt.some((p) => p.ticket === r.annahme.ticket && p.taskIndex >= 1 && p.taskTotal === 9),
     `Annahme ${JSON.stringify(r.annahme)} · Ende ${JSON.stringify(r.ende)} · finished ${r.fertig.length}, progress ${r.fortschritt.length} · Notiz „${swKurz(notiz, 160)}"`);
+}
+
+/** Liest von der Platte, nicht aus dem Editor oder dem Zwischenspeicher der App. */
+const vonPlatte = (cdp: Cdp, pfad: string): Promise<string | null> =>
+  cdp.evaluate<string | null>(`const a = app.vault.adapter; return await a.exists(${JSON.stringify(pfad)}) ? await a.read(${JSON.stringify(pfad)}) : null;`);
+
+async function apiAblage(cdp: Cdp): Promise<void> {
+  const alt = "Other/api-brief (transcript).md"; const neu = "Transcripts/api-brief (transcript).md"; const aufgabe = `Tasks/${API_AUFGABE}.md`;
+  await swSchreibe(cdp, { [alt]: API_NOTIZ });
+  await swCacheBereit(cdp, [alt]);
+  const a = await apiStart(cdp, API_KLASSE, [alt]);
+  const e = a.ticket ? await apiWarte(cdp, a.ticket) : {} as ApiZusammenfassung;
+  // Den Link in der neuen Aufgabe zieht Obsidian nach dem Verschieben selbst nach, das dauert einen Moment.
+  const linkZeigt = await wartetAuf(cdp, `(() => { const l = app.metadataCache.getCache(${JSON.stringify(aufgabe)})?.frontmatterLinks?.[0]?.link; return l && app.metadataCache.getFirstLinkpathDest(l, ${JSON.stringify(aufgabe)})?.path === ${JSON.stringify(neu)}; })()`, 8000);
+  const [altDa, notiz, text] = [await vonPlatte(cdp, alt), (await vonPlatte(cdp, neu)) ?? "", (await vonPlatte(cdp, aufgabe)) ?? ""];
+  record(P_API_ABLAGE, e.status === "ok" && e.writes === 2 && altDa === null && /type: letter/.test(notiz) && notiz.includes("- A letter.") && notiz.includes("please find the contract attached")
+      && /type: task/.test(text) && /status: backlog/.test(text) && text.includes("Contract, by Friday.") && linkZeigt,
+    `Ende ${e.status}, ${e.writes} geschrieben · alter Ort leer ${String(altDa === null)} · abgelegt „${swKurz(notiz, 130)}“ · Aufgabe „${swKurz(text, 170)}“ · Link zeigt auf das abgelegte Transkript ${String(linkZeigt)}`);
+}
+
+/** C-1 aus der Prüfung vom 2026-12-24: Obsidian lässt `[[Name]]` bei eindeutigem Namen stehen, ein Link mit vollem Pfad würde umgeschrieben. */
+async function apiSperre(cdp: Cdp): Promise<void> {
+  const root = await swRoot(cdp);
+  const gesperrt = "Koda/Skills/api-smoke.md"; const kurz = "api-kurz (transcript)"; const voll = "api-voll (transcript)";
+  const inhalt = `---\nname: smoke\n---\nSee [[${kurz}]] and [[Other/${voll}]].\n`;
+  await swSchreibe(cdp, { [`Other/${kurz}.md`]: API_NOTIZ, [`Other/${voll}.md`]: API_NOTIZ, [gesperrt]: inhalt });
+  const bereit = await wartetAuf(cdp, `Object.keys(app.metadataCache.resolvedLinks[${JSON.stringify(gesperrt)}] ?? {}).length === 2`, 10_000);
+  if (!bereit) { unmeasured(P_API_SPERRE, "die Links der gesperrten Datei stehen nicht im Zwischenspeicher"); return; }
+  const lauf = async (name: string): Promise<{ status: string; ort: string; grund: string }> => {
+    const a = await apiStart(cdp, API_KLASSE, [`Other/${name}.md`]);
+    const e = a.ticket ? await apiWarte(cdp, a.ticket) : {} as ApiZusammenfassung;
+    const md = e.runId ? (await vonPlatte(cdp, `${root}/runs/${e.runId}/run.md`)) ?? "" : "";
+    const da = await vonPlatte(cdp, `Other/${name}.md`) !== null; const dort = await vonPlatte(cdp, `Transcripts/${name}.md`) !== null;
+    return { status: e.status ?? e.error ?? "?", ort: da && !dort ? "liegen geblieben" : dort && !da ? "verschoben" : `unklar (alt ${String(da)}, neu ${String(dort)})`, grund: md.split("\n").find((z) => /off limits for crews/.test(z)) ?? "" };
+  };
+  const k = await lauf(kurz); const v = await lauf(voll);
+  await new Promise((r) => setTimeout(r, 1500));
+  const danach = await vonPlatte(cdp, gesperrt);
+  record(P_API_SPERRE, k.ort === "verschoben" && k.grund === "" && v.ort === "liegen geblieben" && v.grund.includes(gesperrt) && danach === inhalt,
+    `Kurzform: ${k.ort}, Status ${k.status} · voller Pfad: ${v.ort}, Status ${v.status}, Grund „${swKurz(v.grund, 200)}“ · gesperrte Datei byte-gleich ${String(danach === inhalt)}`);
 }
 
 async function apiOhneNotizen(cdp: Cdp): Promise<void> {
@@ -3844,11 +3891,12 @@ async function apiWerkzeug(cdp: Cdp, stub: LlmStub): Promise<void> {
     const ja = await frist(api.executeTool("run_crew", args, { lang: "en", confirm: async (v) => { gefragt += 1; pfade = [...v.paths]; return true; } }), 25000);
     return { liste, ohne, nein, unbekannt, stand, pfade, ja, gefragt, configDir: app.vault.configDir };`);
   const chat = stub.zaehler().chat - vorher;
-  const soll = ["Transcripts/**/*.md", `${root}/runs/**`, `${r.configDir}/plugins/${PLUGIN_ID}/**`];
+  // Die letzten zwei: beim Verschieben zieht Obsidian Links in anderen Notizen nach.
+  const soll = [...API_BEREICH, `${root}/runs/**`, `${r.configDir}/plugins/${PLUGIN_ID}/**`, "**/*.md", "**/*.canvas"];
   record(P_API_TOOL,
     r.liste.ok && (r.liste.content ?? "").includes(API_KLASSE) && r.ohne.reason === "needs-confirm" && r.nein.reason === "needs-confirm" && r.unbekannt.reason === "unknown-tool"
-      && r.stand.running === null && r.gefragt === 1 && JSON.stringify(r.pfade) === JSON.stringify(soll) && r.ja.ok && r.ja.data?.status === "ok" && r.ja.data.caller === "tool-provider" && chat === 2,
-    `ohne confirm ${String(r.ohne.reason)}, Nein ${String(r.nein.reason)}, unbekannt ${String(r.unbekannt.reason)} · gefragt ${r.gefragt}× · Pfade ${r.pfade.join(", ")} · mit Ja ${JSON.stringify(r.ja.data ?? r.ja)} · Chat-Anfragen gesamt ${chat} (Soll 2, beide aus dem Ja)`);
+      && r.stand.running === null && r.gefragt === 1 && JSON.stringify(r.pfade) === JSON.stringify(soll) && r.ja.ok && r.ja.data?.status === "ok" && r.ja.data.caller === "tool-provider" && chat === 4,
+    `ohne confirm ${String(r.ohne.reason)}, Nein ${String(r.nein.reason)}, unbekannt ${String(r.unbekannt.reason)} · gefragt ${r.gefragt}× · Pfade ${r.pfade.join(", ")} · mit Ja ${JSON.stringify(r.ja.data ?? r.ja)} · Chat-Anfragen gesamt ${chat} (Soll 4, alle aus dem Ja)`);
 }
 
 async function apiEntladen(cdp: Cdp, stub: LlmStub): Promise<void> {
@@ -3900,6 +3948,8 @@ async function abschnittApi(cdp: Cdp): Promise<void> {
     await einProbe(P_API_LIST, () => apiListe(cdp));
     await einProbe(P_API_FEHLER, () => apiFehler(cdp, stub));
     await einProbe(P_API_LAUF, () => apiLauf(cdp));
+    await einProbe(P_API_ABLAGE, () => apiAblage(cdp));
+    await einProbe(P_API_SPERRE, () => apiSperre(cdp));
     await einProbe(P_API_OHNE, () => apiOhneNotizen(cdp));
     await einProbe(P_API_AUSSERHALB, () => apiAusserhalb(cdp));
     await einProbe(P_API_SCHLANGE, () => apiSchlange(cdp, stub));
