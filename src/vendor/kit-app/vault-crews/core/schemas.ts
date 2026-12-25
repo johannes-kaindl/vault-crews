@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/schemas.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Eingebaute, versionierte Output-Schemata (Spec §3.4): bewusst KEINE user-definierbare
  *  Schema-DSL in V1 und kein Ajv (eval-Compile). Jedes Schema validiert das LLM-JSON UND
  *  erzeugt daraus die deterministische Aktionsliste — ein einziger Übergabepunkt.
@@ -11,7 +11,7 @@ import type { Action, CollectedFile, Destination, FmValue, FrontmatterPatchActio
 import { isPlainObject } from '../../../kit/settings_schema';
 import { normalizeModelChars } from '../../../kit/llm-answer';
 import { baseName } from '../../../kit/rel-path';
-import { vaultDirname } from '../../../kit/vault-path';
+import { isInFolder } from '../../../kit/folder-scope';
 
 export interface SchemaDef {
 	/** Familien-/Alias-Kennung (extern nicht gelesen; rein zur Selbstbeschreibung). */
@@ -249,11 +249,13 @@ export const NO_DESTINATION = 'none';
 const MAX_FILE_ITEMS = 50;
 
 /** Ablegen: das Modell wählt je Notiz einen Zielordner aus der fertigen Liste (feste Ziele zuerst, dann Laufzeitziele) oder `none`. Das Schema baut daraus
- *  `note.move` mit unverändertem Dateinamen. `none` und der eigene Ordner der Notiz erzeugen keine Aktion. Ein Ziel, das nicht in der Liste steht, ist eine
+ *  `note.move` mit unverändertem Dateinamen. `none` und ein Ordner, in dem die Notiz schon liegt (auch weiter unten einsortiert), erzeugen keine Aktion. Ein Ziel, das nicht in der Liste steht, ist eine
  *  ungültige Antwort (Reparatur-Runde); die Notiz muss im Quellmaterial stehen (Quellbindung). Ob das Ziel existiert, frei ist und im `write_scope` liegt,
  *  prüft der Executor. */
 export function makeNoteFile(destinations: Destination[]): SchemaDef {
 	const known = new Set(destinations.map((d) => d.folder));
+	/** Liegt die Notiz schon unter `to`? Ein tieferes Ziel der Liste ist ein eigener Ort: von dort nach `to` ist eine Verschiebung. */
+	const filedIn = (path: string, to: string): boolean => isInFolder(path, to) && ![...known].some((d) => d !== to && isInFolder(d, to) && isInFolder(path, d));
 	const lines = destinations.map((d) => (d.when === null ? `- ${d.folder}` : `- ${d.folder}: ${d.when}`));
 	return {
 		id: 'note.file',
@@ -283,8 +285,8 @@ export function makeNoteFile(destinations: Destination[]): SchemaDef {
 					errors.push(`items[${i}].to: ${t('val.unknownFolder', to, [...known, NO_DESTINATION].join(', '))}`);
 					continue;
 				}
-				// `none` und der eigene Ordner der Notiz heißen beide „bleibt“: kein Widerspruch, keine Aktion.
-				const goal = to === NO_DESTINATION || vaultDirname(path) === to ? null : `${to}/${baseName(path)}`;
+				// `none` und ein Ordner, in dem die Notiz schon liegt, heißen beide „bleibt“: kein Widerspruch, keine Aktion.
+				const goal = to === NO_DESTINATION || filedIn(path, to) ? null : `${to}/${baseName(path)}`;
 				if (chosen.has(path)) {
 					if (chosen.get(path) !== goal) errors.push(`items[${i}].path: ${t('val.twoTargets', path)}`);
 					continue;

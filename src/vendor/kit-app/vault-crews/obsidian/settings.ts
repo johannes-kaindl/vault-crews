@@ -1,11 +1,12 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { PluginSettingTab, Setting, type Plugin, type SettingDefinitionItem, type SettingDefinitionRender } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { clampInt } from "../../../kit/num";
-import { ENDPOINT_PRESETS, type EndpointStatus } from "../../../kit/endpoint_diagnostics";
+import { ENDPOINT_PRESETS, urlCarriesCredentials, type EndpointStatus } from "../../../kit/endpoint_diagnostics";
 import { parseEndpointList } from "../../../kit/endpoint";
 import type { EndpointConfig } from "../../../kit/endpoint_config";
 import type { EndpointChoice } from "../../../kit/endpoint-source";
+import { defaultLlmEndpoints } from "../../../kit/llm-settings";
 import { DEFAULT_REQUEST_SETTINGS, type RequestSettings } from "../../../kit/sampling-profiles";
 import { buildRequestSection, type RequestSectionState } from "../../../kit-obsidian/request-section";
 import type { RequestSession } from "../../../kit-obsidian/request-session";
@@ -57,7 +58,7 @@ export interface PluginSettings {
 }
 
 export const DEFAULT_SETTINGS: PluginSettings = {
-  endpoints: [{ url: "http://localhost:1234/v1" }],
+  endpoints: defaultLlmEndpoints(),
   deniedEndpoints: ["http://localhost:8080", "http://127.0.0.1:8080"],
   choice: {},
   request: DEFAULT_REQUEST_SETTINGS,
@@ -117,6 +118,8 @@ export interface SettingsHost {
   /** Probt GENAU EINEN Eintrag — mitsamt seinem Schlüssel, sonst gilt ein Gateway, das
    *  unauthentifiziert 401 antwortet, fälschlich als tot. */
   probeEndpoint(cfg: EndpointConfig): Promise<EndpointStatus>;
+  /** Steht die Adresse auf der Sperrliste? Solche Endpunkte spricht Vault Crews nie an. */
+  isDenied(url: string): boolean;
   /** Modelle GENAU DIESES Eintrags (Dropdown je Zeile). */
   listModels(cfg: EndpointConfig): Promise<string[]>;
   /** Kontextlänge des Modells GENAU DIESES Eintrags (Kit `fetchModelContext`, mit Schlüssel und Frist);
@@ -443,6 +446,8 @@ export class SettingsTab extends PluginSettingTab {
   /** Manager da → Kit-Baustein (Wahl + Modell + Import), sonst der lokale Listen-Editor. */
   private renderEndpoints(setting: Setting): void {
     const host = settingBodyHost(setting);
+    const kit = getLang() === "de" ? LLM_CONNECTION_STRINGS_DE : LLM_CONNECTION_STRINGS_EN;
+    const { choiceGone, choiceNoManager, discardChoice } = kit.endpointSource;
     buildEndpointSourceSection({
       app: this.app,
       containerEl: host,
@@ -450,6 +455,7 @@ export class SettingsTab extends PluginSettingTab {
       caller: "vault-crews",
       pluginId: "vault-crews",
       strictChoice: true,
+      isDenied: (url) => this.host.isDenied(url),
       choice: () => this.host.settings.choice,
       setChoice: async (c) => {
         this.host.settings.choice = c;
@@ -458,10 +464,13 @@ export class SettingsTab extends PluginSettingTab {
       local: () => this.host.settings.endpoints,
       strings: {
         managed: t("settings.connection.source.managed"),
-        managedDesc: t("settings.connection.source.managedDesc"),
+        managedDesc: kit.managedDescStrict ?? kit.endpointSource.managedDesc,
         openManager: t("settings.connection.source.openManager"),
         pickEndpoint: t("settings.connection.source.pickEndpoint"),
         automatic: t("settings.connection.source.automatic"),
+        choiceGone,
+        choiceNoManager,
+        discardChoice,
         model: t("settings.connection.source.model"),
         importLocal: t("settings.connection.source.importLocal"),
         imported: (r) => t("settings.connection.source.imported", String(r.added.length), String(r.merged.length)),
@@ -530,13 +539,16 @@ export class SettingsTab extends PluginSettingTab {
   }
 
   /** Speichert die Sperrliste in der bisherigen Form (`string[]`, eine URL je Eintrag): `parseEndpointList` trimmt, verwirft Leerzeilen und Doppelte. Die Kit-Zeile ruft das nur beim Verlassen
-   *  des Feldes und nur, wenn sich der Text geändert hat; ändert sich die Liste dabei nicht (nur Leerzeilen), wird nicht gespeichert. */
-  private setDeniedEndpoints(text: string): void {
+   *  des Feldes und nur, wenn sich der Text geändert hat; ändert sich die Liste dabei nicht (nur Leerzeilen), wird nicht gespeichert.
+   *  Eine neue Adresse mit Zugangsdaten lehnt die ganze Eingabe ab (der Text steht unter dem Feld), wie bei den Endpunkt-Zeilen. Ein Bestandseintrag bleibt: ihn zu verwerfen höbe die Sperre auf. */
+  private setDeniedEndpoints(text: string): string | undefined {
     const next = parseEndpointList(text);
     const cur = this.host.settings.deniedEndpoints;
-    if (next.length === cur.length && next.every((e, i) => e === cur[i])) return;
+    if (next.length === cur.length && next.every((e, i) => e === cur[i])) return undefined;
+    if (next.some((e) => urlCarriesCredentials(e) && !cur.includes(e))) return t("settings.connection.deniedEndpoints.credentials");
     this.host.settings.deniedEndpoints = next;
     void this.host.saveSettings();
+    return undefined;
   }
 
   private renderInstallExamples(setting: Setting): void {

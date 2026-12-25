@@ -7,7 +7,7 @@
  *
  *  Abweichungen, die der Messrahmen in Kauf nimmt: Tags im Notiztext (`#tag`) zählt `listTags` nicht (die Fixtures tragen Tags nur im Frontmatter);
  *  `linksFollowMoves()` ist immer an (die Mess-Crew „ablegen“ verschiebt), Links zieht `rename` nicht nach; Papierkorb heißt Löschen;
- *  `nonUtf8Linkers` ist immer leer (der Speicher hält nur Text, nichts davon ist ungültiges UTF-8). */
+ *  `nonUtf8Linkers` ist immer leer (der Speicher hält nur Text, nichts davon ist ungültiges UTF-8), `notesRewrittenByMove` ebenso (`rename` schreibt keine Notiz um). */
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { locateFrontmatter } from '../../src/vendor/kit/frontmatter';
 import { pathsInFolder } from '../../src/vendor/kit/folder-scope';
@@ -125,6 +125,8 @@ export class SpeicherVault implements VaultPort, MetadataPort {
 	linksFollowMoves(): boolean { return true; }
 
 	async nonUtf8Linkers(): Promise<string[]> { return []; }
+
+	notesRewrittenByMove(): string[] { return []; }
 
 	async trash(path: string): Promise<void> {
 		this.need(path);

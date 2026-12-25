@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
@@ -30,6 +30,7 @@ import { migrateEndpointSettings } from "../core/endpoint-settings";
 import { type EndpointStatus } from "../../../kit/endpoint_diagnostics";
 import { mergeSettings } from "../../../kit/settings";
 import { sanitizeChoice } from "../../../kit/endpoint-source";
+import { DEFAULT_LLM_ENDPOINT_URL, defaultLlmEndpoints } from "../../../kit/llm-settings";
 import { VAULT_CREWS_STRINGS_DE as DE, VAULT_CREWS_STRINGS_EN as EN, registerI18n } from "../strings";
 import {
   clampNumberSetting,
@@ -92,6 +93,7 @@ import * as EXAMPLES_DE from "../core/example-assets";
 import * as EXAMPLES_EN from "../core/example-assets-en";
 import { createVaultCrewsApi, type VaultCrewsPluginApi } from "../core/api";
 import { kodaFolderOf, libraryFolderOf } from "./koda-folder";
+import { crewFileIds, misplacedCrewFile } from "../../../kit/crew-files";
 import { checkCrewFile, inspectCrew, runJob } from "../core/crew-run";
 import { createRunQueue, queueStatus, type JobOutcome, type RunJob } from "../core/run-queue";
 import { acceptsNotes, parseAgentDef, parseTeamDef } from "../core/crew-parser";
@@ -106,6 +108,7 @@ import { realClock, type ClockPort } from "../../../kit/clock";
 import type { AgentDef, ErrorKind, LlmTaskDef, RunLimits, RunResult, RunStatus, TaskModel } from "../core/types";
 import type { CrewInfo, CrewRunStatus } from "../../../kit/vault-crews-source";
 import { isLoopbackHost } from "../../../kit/loopback";
+import { settingsUnread } from "../../../kit-obsidian/external-settings";
 
 /** Feste V1-Grenzen, die die Settings-UI (bewusst) nicht exponiert. */
 const MAX_NOTE_BYTES = 65_536;
@@ -326,7 +329,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     // Der Guard gegen ein handeditiertes, kaputtes Feld sitzt in migrateEndpointSettings.
     this.settings.endpoints = migrateEndpointSettings(
       raw ?? {},
-      DEFAULT_SETTINGS.endpoints,
+      defaultLlmEndpoints(),
     );
     // `mergeSettings` kopiert JEDES Feld der alten data.json herüber, auch das
     // abgeschaffte `defaultModel`. Ohne diese Zeile bliebe es unbenutzt im Objekt liegen
@@ -457,7 +460,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   /** „Gesperrte Endpunkte werden nie angefragt“ (README) gilt für Lauf UND Einstellungen (Ping, Modell-Liste, Kontextlänge). */
-  private isDenied(url: string): boolean {
+  isDenied(url: string): boolean {
     return this.settings.deniedEndpoints.some((d) => this.denyKey(d) === this.denyKey(url));
   }
 
@@ -481,22 +484,31 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   /** Die Endpunkte, auf denen ein Lauf rechnet. Ist der LLM Endpoint Manager installiert, entscheidet
    *  er (Wahl + Standardmodell, Schluessel aus dem Schluesselbund); ein Fehler dort ergibt eine
    *  LEERE Liste und damit die Verweigerung „kein Endpunkt“ — die eine Wahrheit soll auch die eine
-   *  Meldung sein. Ohne Manager bleibt die lokale Liste samt Failover im Orchestrator. */
+   *  Meldung sein. Ohne Manager bleibt die lokale Liste samt Failover im Orchestrator, außer es ist ein Endpunkt des Managers gewählt:
+   *  dann ist die Liste leer, bis der Manager wieder da ist oder die Wahl verworfen wird (so sagen es auch die Einstellungen). */
   async effectiveEndpoints(): Promise<EndpointConfig[]> {
-    const manager = findEndpointManager(this.app);
-    const local = this.localEndpoints();
-    if (manager === null) { this.managerSource = null; return local; }
-    const r = await resolveEndpointSource(
-      {
-        manager, local, capability: "chat", choice: this.settings.choice, caller: "vault-crews", strictChoice: true,
-        // Der Manager nennt sein Backend selbst; fehlt es dort, wird der gewählte Endpunkt geprobt.
-        backendOf: (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(null) : cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp)),
-      },
-      () => Promise.resolve(true),
-    );
+    if (this.endpointsAreLocal()) { this.managerSource = null; return this.localEndpoints(); }
+    const r = await this.resolveSource(() => Promise.resolve(true));
     this.managerSource = r;
     if (r.config === null || this.isDenied(r.config.url)) return [];
     return [r.model !== "" ? { ...r.config, model: r.model } : r.config];
+  }
+
+  /** Rechnet der nächste Lauf auf der lokalen Liste? Nur ohne Manager und ohne gespeicherte Wahl. */
+  private endpointsAreLocal(): boolean {
+    return findEndpointManager(this.app) === null && !this.settings.choice.endpointId;
+  }
+
+  /** Die Quellenwahl des Kits mit den Regeln dieses Plugins; Lauf und Abschnitt „Anfrage“ fragen dieselbe. */
+  private resolveSource(ping: (cfg: EndpointConfig) => Promise<boolean>): Promise<EndpointSourceResult> {
+    return resolveEndpointSource(
+      {
+        manager: findEndpointManager(this.app), local: this.localEndpoints(), capability: "chat", choice: this.settings.choice, caller: "vault-crews", strictChoice: true,
+        // Der Manager nennt sein Backend selbst; fehlt es dort, wird der gewählte Endpunkt geprobt.
+        backendOf: (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(null) : cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp)),
+      },
+      ping,
+    );
   }
 
   /** Der Grund, aus dem der Manager keinen Endpunkt liefert (`no-endpoint`, `not-found`, `disabled`, `secret-missing`,
@@ -528,15 +540,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   async refreshRequestSource(): Promise<void> {
     try {
       const client = this.buildLlmClient();
-      const manager = findEndpointManager(this.app);
-      const r = await resolveEndpointSource(
-        {
-          manager, local: this.localEndpoints(), capability: "chat", choice: this.settings.choice, caller: "vault-crews", strictChoice: true,
-          backendOf: (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(null) : cachedProbe(cfg.url, cfg.model ?? "", cfg.apiKey, cfg.allowInsecureHttp)),
-        },
-        (cfg) => (this.isDenied(cfg.url) ? Promise.resolve(false) : client.ping(cfg)),
-      );
-      this.managerSource = manager === null ? null : r;
+      const r = await this.resolveSource((cfg) => (this.isDenied(cfg.url) ? Promise.resolve(false) : client.ping(cfg)));
+      this.managerSource = r.kind === "manager" ? r : null;
       if (r.config !== null) this.requestPort.seed(r);
     } catch { /* best effort: der Abschnitt zeigt dann „unbekannt" */ }
   }
@@ -558,7 +563,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
    *  (mit toten Timeouts, s. RunDeps.settings.limits.callTimeoutMs/stallTimeoutMs, die
    *  nirgends mehr gelesen werden) für die gesamte Session eingefroren. */
   private buildLlmClient(callLog?: CallRecorder): LocalLlmClient {
-    const first = this.localEndpoints()[0] ?? { url: "http://localhost:1234" };
+    const first = this.localEndpoints()[0] ?? { url: DEFAULT_LLM_ENDPOINT_URL };
     // Mitschnitt: beide Chat-Transporte (Stream und Fallback ohne Stream) um den `recordingTransport` legen, nur für Läufe und nur wenn eingeschaltet.
     // ping, listModels und modelInfo laufen über den JSON-Transport und werden nicht mitgeschnitten.
     const record = (inner: SseTransport): SseTransport => (callLog === undefined ? inner : recordingTransport(inner, (x) => { callLog.accept(x); }));
@@ -706,6 +711,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
         },
       };
       const endpoints = await this.effectiveEndpoints();
+      const hint = this.managerReasonText();
       return await runJob(job, signal, progress, {
         vault: this.vault,
         kodaFolder: () => kodaFolderOf(this.app),
@@ -720,7 +726,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
           crewRoot: this.settings.crewRoot,
           configDir: this.app.vault.configDir,
           endpoints,
-          ...(this.managerRefusalReason() ? { endpointHint: this.managerRefusalReason() === "denied" ? t("settings.connection.deniedEndpoints.blocked") : this.managerRefusalReason() as string } : {}),
+          ...(hint !== null ? { endpointHint: hint } : {}),
           deniedEndpoints: this.settings.deniedEndpoints,
           limits: this.buildLimits(),
           undoHistoryDepth: this.settings.undoHistoryDepth,
@@ -954,7 +960,12 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       ...(result.inputOutsideScope !== undefined ? { inputOutsideScope: result.inputOutsideScope } : {}),
       ...(result.models !== undefined ? { models: result.models.map((m) => ({ ...m })) } : {}),
     };
-    void this.saveSettings();
+    this.saveRuns();
+  }
+
+  /** Ein Lauf endet auch nach Zeitplan. War data.json beim Start nicht lesbar, bleibt der Zeiger nur im Speicher: gespeichert ersetzte er Endpunkte, Sperren und die übrigen Läufe. */
+  private saveRuns(): void {
+    if (!settingsUnread(this.plugin)) void this.saveSettings();
   }
 
   /** Notice nach dem Lauf, mit Klick-Weg zum Protokoll (run.md) dieses Laufs — ohne den
@@ -968,6 +979,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   private managerReasonText(): string | null {
     const reason = this.managerRefusalReason();
     if (reason === "denied") return t("settings.connection.deniedEndpoints.blocked");
+    // Der Kit-Text zu `unreachable` („antwortet nicht“) schickte zum Schlüsselbund; hier ist der Manager gar nicht da.
+    if (reason === "unreachable" && findEndpointManager(this.app) === null) return t("run.choiceNoManager");
     return reason ? managerErrorText(resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" }), reason) : null;
   }
 
@@ -989,9 +1002,9 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
 
   /** Das Modell der Endpunkt-Zeile, wie die Modellanzeige es nennt. Das Panel pingt nie: welcher Endpunkt beim Start aktiv ist, steht erst dort fest.
    *  Ohne Manager ist es die Zeile, die zuerst antworten würde (die erste nicht gesperrte); mit Manager das Modell, das er beim letzten Auflösen
-   *  geliefert hat, vor dem ersten Auflösen null (er entscheidet beim Start). */
+   *  geliefert hat, vor dem ersten Auflösen null (er entscheidet beim Start). Ein gewählter Endpunkt zählt auch ohne Manager zu diesem Fall. */
   private panelFallbackModel(): string | null {
-    if (findEndpointManager(this.app) !== null) return this.managerSource?.model ?? null;
+    if (!this.endpointsAreLocal()) return this.managerSource?.model ?? null;
     return this.settings.endpoints.find((e) => !this.isDenied(e.url))?.model?.trim() ?? "";
   }
 
@@ -1115,7 +1128,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     const root = this.settings.crewRoot;
     let agentIds: string[] = [];
     try {
-      agentIds = (await this.meta.listMarkdownFiles(`${root}/agents`)).map(noteName);
+      agentIds = crewFileIds("agent", await this.meta.listMarkdownFiles(`${root}/agents`), root);
     } catch {
       agentIds = [];
     }
@@ -1150,7 +1163,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     try {
       const fm = await this.meta.getFrontmatter(path);
       const parsed = parseTeamDef(path, fm, { knownAgents: agentIds, maxima: limits, denylist });
-      if (parsed.ok) {
+      const folder = misplacedCrewFile("team", path, this.settings.crewRoot);
+      if (parsed.ok && folder === null) {
         const team = parsed.value;
         const agents = await this.readTeamAgents(team.tasks.filter((t): t is LlmTaskDef => t.kind === "llm"));
         return {
@@ -1160,7 +1174,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       }
       // Genau die erste Meldung: der Tooltip soll den Einstieg geben, nicht das ganze
       // Protokoll — das steht im Preflight.
-      const problem = parsed.errors[0] ?? null;
+      const problem = folder !== null ? t("crew.misplaced", path, folder) : parsed.ok ? null : parsed.errors[0] ?? null;
       if (fm !== null) {
         const name = typeof fm.name === "string" && fm.name.trim() !== "" ? fm.name.trim() : id;
         const description = typeof fm.description === "string" ? fm.description : "";
@@ -1212,7 +1226,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       status: result.status, when, runId: result.runId, undoable: result.undoable, writes: result.writes,
       durationS: result.durationS, errorKind: result.errorKind, emptyCollector: null,
     };
-    void this.saveSettings();
+    this.saveRuns();
   }
 
   // ── Command-Implementierungen ──────────────────────────────────────────────

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Geteilte Datentypen des pure-Layers — Quelle: Interface-Skelett
  *  Cockpit _SDD/2026-07-02-vault-crews-v1-interfaces.md (bindend). */
 
@@ -133,10 +133,13 @@ export type Action = FrontmatterPatchAction | NoteCreateAction | NoteAppendActio
 export type ActionResult = 'applied' | 'rejected' | 'stale' | 'failed' | 'planned' | 'declined';
 /** Was die Aktion nach Namensrichtlinie und Rück-Mapping wirklich trifft; steht nur an `planned`. */
 export interface ResolvedAction { path: string; to?: string; set?: Record<string, FmValue>; add?: Record<string, (string | number)[]> }
-/** `code` kennzeichnet Ablehnungen von `note.create`, die nicht für die Konsistenz-Schwelle zählen: der Titel ist schon belegt
- *  (`exists`) oder kommt in diesem Durchgang zweimal vor (`duplicate`). Das ist ein Versehen des Modells bei Titeln, kein Zeichen
- *  für eine kaputte Antwort. */
-export interface ActionOutcome { action: Action; result: ActionResult; reason: string | null; code?: 'exists' | 'duplicate'; resolved?: ResolvedAction; }
+/** `code` kennzeichnet Ablehnungen, die nicht für die Konsistenz-Schwelle zählen, weil sie kein Zeichen für eine kaputte Antwort sind. Bei `note.create`: der Titel ist schon belegt
+ *  (`exists`) oder kommt in diesem Durchgang zweimal vor (`duplicate`). Bei `note.move` (`blocked`): der Stand des Vaults lässt das Verschieben nicht zu (Ordner fehlt, Ziel belegt,
+ *  verlinkende Notiz gesperrt oder nicht UTF-8); den Ordner wählt das Modell aus einer festen Liste, den Dateinamen gar nicht. `masked` entsteht an `planned`: die Schwärzung von `state.json` hat den Text der Aktion geändert, „Anwenden“ schreibt ihn
+ *  geschwärzt (`persistRun`); alte Zustandsdateien tragen das Feld nicht. */
+export interface ActionOutcome { action: Action; result: ActionResult; reason: string | null; code?: 'exists' | 'duplicate' | 'blocked'; resolved?: ResolvedAction; masked?: boolean; }
+/** Eine geprüfte Aktion mit dem, was sie nach der Prüfung bedeutet. */
+export type PlannedAction = Pick<ActionOutcome, 'action' | 'resolved'>;
 
 export type RunStatus = 'ok' | 'partial' | 'failed' | 'aborted' | 'refused' | 'pending';
 /** Je Aktions-Schritt, was das Anwenden zum erneuten Prüfen braucht. Keine Notizinhalte. */

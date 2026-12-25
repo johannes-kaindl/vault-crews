@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
@@ -7,8 +7,10 @@
 import { t } from '../../../kit/i18n';
 import { noteName } from '../../../kit/rel-path';
 import { AGENT_LIBRARY_DEFAULT_FOLDER, isAgentLibraryProtected } from '../../../kit/agent-library';
+import { redactForStorage } from '../../../kit/redact-value';
 import { isKodaProtected } from '../../../kit/koda-protected';
 import { buildDenylist, expandTarget } from './paths';
+import { crewFileIds } from '../../../kit/crew-files';
 import { parseAgentDef, parseTeamDef } from './crew-parser';
 import { collectorSource, emptyInputSource, runCollector } from './collectors';
 import { buildPrompt } from './prompt-builder';
@@ -16,14 +18,13 @@ import { resolveDestinations, resolveValueTables } from './value-sources';
 import { buildSchema } from './schemas';
 import { validateOutput } from './output-validator';
 import { executeActions, planActions, type ExecutorContext, type PlannedPaths } from './action-executor';
-import { persistRun, RedactionFailed, takeRunLock, type HeldRunLock } from './run-files';
+import { maskedReason, persistRun, RedactionFailed, takeRunLock, type HeldRunLock } from './run-files';
 import { actionsErrorKind, finalStatusOf, protocolFailure, runResultOf } from './run-result';
 import { WriteSession } from './write-session';
 import { fnv1a } from './collectors';
 import { isAlwaysOnThinker } from './model-info';
 import { resolveTaskModel } from './model-resolution';
 import { buildCrewParams } from './crew-request';
-import { redactKeysInValue } from '../../../kit/redact';
 import { errorMessage as errMsg } from '../../../kit/error-message';
 import { gzipText } from '../../../kit/gzip-text';
 import { isInFolder } from '../../../kit/folder-scope';
@@ -41,7 +42,7 @@ import type {
 } from './ports';
 import type {
 	Action, ActionsTaskDef, AgentDef, Artifact, CollectedFile, CollectorTaskDef, Destination, ErrorKind, LlmTaskDef, NoteRecord,
-	PlanStep, RunInput, RunLimits, RunResult, RunState, RunStatus, SlugTableData, TaskDef, TaskRecord, TeamDef,
+	PlannedAction, PlanStep, RunInput, RunLimits, RunResult, RunState, RunStatus, SlugTableData, TaskDef, TaskRecord, TeamDef,
 } from './types';
 import { isPlainObject } from '../../../kit/settings_schema';
 
@@ -227,7 +228,7 @@ class RunFsm {
 		const agentFolder = `${this.deps.settings.crewRoot}/agents`;
 		let knownAgents: string[] = [];
 		try {
-			knownAgents = (await this.deps.meta.listMarkdownFiles(agentFolder)).map(noteName);
+			knownAgents = crewFileIds('agent', await this.deps.meta.listMarkdownFiles(agentFolder), this.deps.settings.crewRoot);
 		} catch { knownAgents = []; }
 
 		const teamFm = await this.deps.meta.getFrontmatter(this.teamPath);
@@ -738,7 +739,9 @@ class RunFsm {
 
 	/** Vorschau: nur Phase 1. Kein Sichern, kein Schreiben im Vault. */
 	private async plan(actions: Action[], ctx: ExecutorContext) {
-		const res = await planActions(actions, { ...ctx, ...(this.plannedPaths === undefined ? {} : { planned: this.plannedPaths }) }, this.deps.vault);
+		const keys = this.redactKeys();
+		const unstorable = (planned: PlannedAction): string | null => maskedReason(planned, redactForStorage(planned, keys));
+		const res = await planActions(actions, { ...ctx, unstorable, ...(this.plannedPaths === undefined ? {} : { planned: this.plannedPaths }) }, this.deps.vault);
 		this.plannedPaths = res.paths;
 		if (res.outcomes.some((o) => o.result === 'planned')) {
 			const sources = new Map(ctx.sources.map((f) => [f.path, f.contentHash]));
@@ -1038,9 +1041,11 @@ class RunFsm {
 		try { await this.lock?.release(); } catch { /* best effort */ }
 	}
 
+	private redactKeys(): (string | undefined)[] { return this.deps.settings.endpoints.map((e) => e.apiKey); }
+
 	private async persist(): Promise<void> {
 		await persistRun(this.state, {
-			vault: this.deps.vault, crewRoot: this.deps.settings.crewRoot, redactKeys: this.deps.settings.endpoints.map((e) => e.apiKey),
+			vault: this.deps.vault, crewRoot: this.deps.settings.crewRoot, redactKeys: this.redactKeys(),
 		});
 	}
 
@@ -1058,7 +1063,7 @@ class RunFsm {
 		// dieselbe Schlüsselliste, fail-closed. Lässt sie sich nicht schwärzen, wird nichts geschrieben, der Lauf endet wie dort.
 		let redacted: string;
 		try {
-			redacted = redactKeysInValue(content, this.deps.settings.endpoints.map((e) => e.apiKey));
+			redacted = redactForStorage(content, this.redactKeys());
 		} catch (e) {
 			throw new RedactionFailed(errMsg(e));
 		}

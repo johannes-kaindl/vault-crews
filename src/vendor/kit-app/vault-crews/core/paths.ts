@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/paths.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from '../../../kit/i18n';
 import { localDate } from '../../../kit/local-stamp';
 import { normalizeRelPath } from '../../../kit/rel-path';

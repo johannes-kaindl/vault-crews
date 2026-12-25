@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/koda-folder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/koda-folder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Der Ordner von koda-agent, frisch je Aufruf: aus den Einstellungen des geladenen Plugins, sonst aus seiner `data.json` (ein abgeschaltetes Koda behält seine Skills), ohne diese Datei der Standard.
  *  Gelesen wird nur das eine Feld `kodaFolder`; koda-agent bietet dafür keine API. */
 import type { App } from "obsidian";

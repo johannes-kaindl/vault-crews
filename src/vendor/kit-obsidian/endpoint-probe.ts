@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/obsidian/endpoint-probe.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/obsidian/endpoint-probe.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Endpunkt-Probe `GET /v1/models` mit Frist → Diagnosestatus plus Modell-IDs aus derselben Antwort (W47 E6).
  *
  *  Bestes Exemplar koda-agent `core/llm/probe.ts` (`probeModels`: Status und Liste aus einem Aufruf). Die Klassifikation ist code-kit `classifyEndpointStatus`,
@@ -11,7 +11,8 @@
  *  als erreichbar und gab den Status verloren, hier zählt die Form der Liste. */
 import type { RequestUrlParam, RequestUrlResponse } from "obsidian";
 import { classifyEndpointStatus, extractModelIds, type EndpointStatus, type ProbeInput } from "../kit/endpoint_diagnostics";
-import { authHeaders, EndpointInsecureError, type EndpointConfig } from "../kit/endpoint_config";
+import { anthropicAuthHeaders, authHeaders, EndpointInsecureError, type EndpointConfig } from "../kit/endpoint_config";
+import { ANTHROPIC_VERSION } from "../kit/anthropic-wire";
 import { normalizeEndpoint } from "../kit/endpoint";
 import type { TimeoutTimers } from "../kit/timeout";
 import { requestJson, type JsonResponse } from "./request";
@@ -25,8 +26,10 @@ export interface ProbeModelListOptions {
   path?: string;
   /** Zweiter Versuch, nur wenn `path` 404 antwortet. */
   fallbackPath?: string;
-  /** Ersetzt `Authorization: Bearer <apiKey>` vollständig. */
+  /** Ersetzt die Kopfzeilen aus `apiKey` und `provider` vollständig. */
   headers?: Record<string, string>;
+  /** Die Models-API von Anthropic: der Schlüssel geht als `x-api-key` statt als Bearer, dazu Version und die Zusage für den Aufruf aus einem Browser (wie `fetchEndpointContext`). */
+  provider?: "anthropic" | undefined;
   extractModels?: (body: unknown) => string[];
   /** `"model-list"` (Vorgabe): erreichbar nur mit `{ data: [...] }` und 200. `"any-2xx"`: jede 2xx-Antwort. */
   accept?: "model-list" | "any-2xx";
@@ -48,7 +51,11 @@ export async function probeModelList(cfg: EndpointConfig, opts: ProbeModelListOp
   const base = normalizeEndpoint(cfg.url);
   let headers: Record<string, string>;
   try {
-    headers = opts.headers ?? authHeaders(cfg.apiKey === "" ? undefined : cfg.apiKey, { url: cfg.url, allowInsecureHttp: cfg.allowInsecureHttp });
+    const key = cfg.apiKey === "" ? undefined : cfg.apiKey;
+    const target = { url: cfg.url, allowInsecureHttp: cfg.allowInsecureHttp };
+    headers = opts.headers ?? (opts.provider === "anthropic"
+      ? { ...anthropicAuthHeaders(key, target), "anthropic-version": ANTHROPIC_VERSION, "anthropic-dangerous-direct-browser-access": "true" }
+      : authHeaders(key, target));
   } catch (e) {
     if (!(e instanceof EndpointInsecureError)) throw e;
     return { status: classifyEndpointStatus({ kind: "error", message: "the key is not sent unencrypted to this address" }), models: [] };

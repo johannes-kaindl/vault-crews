@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.166.0"
+      "ref": "0.169.0"
     },
     "code-kit": {
-      "ref": "0.143.0"
+      "ref": "0.145.0"
     }
   },
   "targets": [
@@ -123,7 +123,12 @@
         "shared-settings",
         "endpoint-origin",
         "koda-protected",
-        "agent-library"
+        "agent-library",
+        "crew-files",
+        "llm-settings",
+        "map-texts",
+        "redact-value",
+        "link-after-move"
       ],
       "rewrite": [
         [
@@ -225,7 +230,9 @@
         "link-update-setting",
         "review-list",
         "segmented-control",
-        "vault-adapter-port"
+        "vault-adapter-port",
+        "notes-rewritten-by-move",
+        "trash-path"
       ],
       "rewrite": [
         [

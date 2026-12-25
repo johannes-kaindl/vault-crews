@@ -1,4 +1,4 @@
-// vendored from code-kit@0.143.0, src/ts/pure/glob-match.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from code-kit@0.145.0, src/ts/pure/glob-match.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** A small glob on whole paths: `**` crosses folders (`**` followed by `/` may also be nothing), `*` stays inside one segment,
  *  everything else is literal (also `?`, `[`, `{`). Case counts; a caller that does not want that folds both sides.
  *

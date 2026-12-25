@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/pure/agent-library.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/pure/agent-library.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die gemeinsame Sammlung für Rollen, Skills und Gedächtnis (Konzept `_SDD/2026-12-23-rollen-skills-gedaechtnis-konzept.md`, Stufe 1): ein Ordner im Vault mit
  *  `Roles/`, `Skills/` und `Memory/`. Der Unterordner sagt, was eine Notiz ist, der Dateiname ist ihr Name. Hier stehen die Ordnernamen, der Schreibschutz und der
  *  Leser für Rollen und Skills; das Lesen aus dem Vault macht `obsidian/agent-library.ts`. Herkunft des Skill-Lesers: koda-agent `core/skills/skill.ts`. Kein `obsidian`-Import. */

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // UI-Strings des Plugins (EN kanonisch, DE Übersetzung) — registriert die vendorte
 // i18n-Engine (src/vendor/kit/i18n.ts). main.ts (Task 16b) ruft registerI18n() +
 // setLang(pickLang(getLanguage())) einmalig im onload auf, VOR addCommand/
@@ -35,6 +35,8 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "settings.connection.probe": "Check connections",
   "settings.connection.deniedEndpoints.name": "Denied endpoints",
     "settings.connection.deniedEndpoints.blocked": "Blocked by “Denied endpoints”; not contacted.",
+  "settings.connection.deniedEndpoints.credentials":
+    "Not saved: an address in the list carries a user name, password or key, and it would be stored unencrypted. Leave it out; the block goes by host, port and path.",
   "settings.connection.deniedEndpoints.desc":
     "Endpoints that are never used, even if listed above. Port 8080 is denied by default because it is reserved for a mono-consumer local server (OpenClaw), which only ever accepts one connection.",
   "settings.connection.apiKey.placeholder": "API key (optional)",
@@ -55,7 +57,6 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "settings.connection.role.modelMismatch": "Reachable, but skipped (model mismatch)",
   "settings.connection.role.standby": "Standby — position {0}",
   "settings.connection.source.managed": "Endpoints come from the LLM Endpoint Manager",
-  "settings.connection.source.managedDesc": "This plugin uses the endpoints configured in the LLM Endpoint Manager plugin. Your local list stays as a fallback.",
   "settings.connection.source.openManager": "Open manager settings",
   "settings.connection.source.pickEndpoint": "Endpoint",
   "settings.connection.source.automatic": "automatic (first reachable)",
@@ -140,7 +141,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
 
   // --- Notices — error-kind reason text (matches core ErrorKind 1:1, Spec §7) —
   // used to fill the "{1}" of notice.run.failed/refused with one actionable line.
-  "notice.errorKind.endpoint_unreachable": "Start LM Studio, then run again.",
+  "notice.errorKind.endpoint_unreachable": "Start LM Studio or check the endpoint in the settings, then run again.",
   "notice.errorKind.endpoint_error": "The server rejected the call — see the run log for details.",
   "notice.errorKind.model_missing": "Model not found — choose a model on the active endpoint row, or check the model field in the agent note.",
   "notice.errorKind.timeout": "The call took too long and was stopped.",
@@ -203,6 +204,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "preview.kind.move": "Move",
   "preview.more": "{0} more characters not shown",
   "preview.coarse": "Rough comparison: the section is too large for a word-by-word view.",
+  "preview.masked": "Part of the text looks like an access key or password and is written as •••• or [redacted-…]. The original stays in the note the crew read: enter it by hand, or run the crew without preview (review: false).",
   "preview.links": "Obsidian updates links in other notes, also outside the write scope.",
   "preview.heading": "{0} · {1} · {2} actions",
   "preview.apply": "Apply ({0})",
@@ -313,6 +315,9 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "why.noFolder": "Target folder does not exist (it is not created): {0}",
   "why.targetTaken": "Target path is taken — note.move never overwrites: {0}",
   "why.andMore": " and {0} more",
+  "why.placeMasked": "Path, heading or field name looks like an access key or password and would be masked in the run folder; not queued. Rename it, or run the crew without preview (review: false): {0}",
+  "why.valueMasked": "The new text contains something that looks like an access key or password. It would replace what is there with ••••, so it is not queued. Enter it by hand, or run the crew without preview (review: false): {0}",
+  "why.linkersLocked": "linking note(s) are off limits for crews — Obsidian would rewrite them when moving; nothing moved: {0}",
   "why.linkersNotUtf8": "linking note(s) not UTF-8 — Obsidian would rewrite them with replacement characters when moving; nothing moved: {0}",
   "why.badKey": "Key is not in allowed_keys: {0}",
   "why.noFile": "File does not exist: {0}",
@@ -335,8 +340,10 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "prompt.repair": "Answer again, exactly in the format required by the system prompt.",
   "run.unreadable": "{0}: not readable ({1})",
   "run.linksNotFollowed": "The crew moves notes (note.move), but \"Automatically update internal links\" is off in Obsidian (Settings → Files and links). Obsidian would ask about the links during the run and the run would wait for a click, so the crew does not start.",
-  "run.noEndpointHint": "No reachable LLM endpoint ({0})",
+  "run.noEndpointHint": "No reachable LLM endpoint: {0}",
   "run.noEndpoint": "No reachable LLM endpoint",
+  "run.choiceNoManager":
+    "The endpoint chosen for Vault Crews belongs to the LLM Endpoint Manager, which is not active. Nothing was sent. Enable the manager, or remove the choice in the settings of Vault Crews.",
   "run.noModel": "No model is selected for this endpoint",
   "run.modelNotLoaded": "Model not loaded: {0}",
   "run.endpointQuery": "Endpoint query failed: {0}",
@@ -394,6 +401,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "prompt.context": "=== CONTEXT: {0} ({1} files) ===",
   "prompt.contextCut": "[truncated: {0} of {1} entries included]",
   "prompt.cut": "[truncated]",
+  "crew.misplaced": "{0}: Vault Crews only runs files directly in “{1}”, not in a subfolder",
   "crew.path.invalid": "Invalid path ({0}): {1}",
   "crew.folder.placeholder": "'{0}': the placeholder {1} is not allowed here (only {{today}})",
   "crew.folder.invalid": "'{0}': invalid folder (\"..\" and NUL are not allowed)",
@@ -559,6 +567,8 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "settings.connection.probe": "Verbindungen prüfen",
   "settings.connection.deniedEndpoints.name": "Gesperrte Endpunkte",
     "settings.connection.deniedEndpoints.blocked": "Durch „Gesperrte Endpunkte“ gesperrt; wird nicht angefragt.",
+  "settings.connection.deniedEndpoints.credentials":
+    "Nicht gespeichert: Eine Adresse in der Liste enthält Benutzername, Passwort oder Schlüssel und stünde unverschlüsselt in den Einstellungen. Lass das weg; gesperrt wird nach Host, Port und Pfad.",
   "settings.connection.deniedEndpoints.desc":
     "Endpunkte, die niemals verwendet werden, selbst wenn sie oben aufgeführt sind. Port 8080 ist standardmäßig gesperrt, weil er für einen Mono-Consumer-Lokalserver (OpenClaw) reserviert ist, der immer nur eine Verbindung gleichzeitig annimmt.",
   "settings.connection.apiKey.placeholder": "API-Schlüssel (optional)",
@@ -579,7 +589,6 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "settings.connection.role.modelMismatch": "Erreichbar, aber übersprungen (Modell passt nicht)",
   "settings.connection.role.standby": "Bereitschaft — Platz {0}",
   "settings.connection.source.managed": "Endpunkte kommen vom LLM Endpoint Manager",
-  "settings.connection.source.managedDesc": "Dieses Plugin nutzt die Endpunkte aus dem Plugin LLM Endpoint Manager. Die lokale Liste bleibt als Rückfall erhalten.",
   "settings.connection.source.openManager": "Manager-Einstellungen öffnen",
   "settings.connection.source.pickEndpoint": "Endpunkt",
   "settings.connection.source.automatic": "automatisch (erster erreichbarer)",
@@ -663,7 +672,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "notice.settingsUnavailable": "Die Einstellungen ließen sich hier nicht öffnen. Bitte über Einstellungen → Community-Plugins → Vault Crews öffnen.",
 
   // --- Notices — Fehlerklassen-Text (1:1 zu core-ErrorKind, Spec §7) ------
-  "notice.errorKind.endpoint_unreachable": "LM Studio starten, dann erneut ausführen.",
+  "notice.errorKind.endpoint_unreachable": "LM Studio starten oder den Endpunkt in den Einstellungen prüfen, dann erneut ausführen.",
   "notice.errorKind.endpoint_error": "Der Server hat den Aufruf abgelehnt — Details im Run-Log.",
   "notice.errorKind.model_missing": "Modell nicht gefunden — ein Modell in der aktiven Endpunkt-Zeile wählen oder das Modell-Feld der Agenten-Notiz prüfen.",
   "notice.errorKind.timeout": "Der Aufruf hat zu lange gedauert und wurde abgebrochen.",
@@ -724,6 +733,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "preview.kind.move": "Verschieben",
   "preview.more": "{0} weitere Zeichen nicht gezeigt",
   "preview.coarse": "Grober Vergleich: der Abschnitt ist für die Wort-Ansicht zu groß.",
+  "preview.masked": "Ein Teil des Textes sieht wie ein Zugangsschlüssel oder Kennwort aus und wird als •••• oder [redacted-…] geschrieben. Das Original steht weiter in der gelesenen Notiz: von Hand eintragen oder die Crew ohne Vorschau ausführen (review: false).",
   "preview.links": "Obsidian zieht Links in anderen Notizen nach, auch außerhalb des write_scope.",
   "preview.heading": "{0} · {1} · {2} Aktionen",
   "preview.apply": "Anwenden ({0})",
@@ -833,6 +843,9 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "why.noFolder": "Zielordner existiert nicht (wird nicht angelegt): {0}",
   "why.targetTaken": "Zielpfad belegt — note.move überschreibt nie: {0}",
   "why.andMore": " und {0} weitere",
+  "why.placeMasked": "Pfad, Überschrift oder Feldname sieht wie ein Zugangsschlüssel oder Kennwort aus und stünde im Lauf-Ordner nur unkenntlich; nicht vorgemerkt. Umbenennen oder die Crew ohne Vorschau ausführen (review: false): {0}",
+  "why.valueMasked": "Der neue Text enthält etwas, das wie ein Zugangsschlüssel oder Kennwort aussieht. Vorhandenes würde damit durch •••• ersetzt, deshalb nicht vorgemerkt. Von Hand eintragen oder die Crew ohne Vorschau ausführen (review: false): {0}",
+  "why.linkersLocked": "verlinkende Notiz(en) für Crews gesperrt — Obsidian schriebe sie beim Verschieben um, nichts verschoben: {0}",
   "why.linkersNotUtf8": "verlinkende Notiz(en) nicht UTF-8 — Obsidian schriebe sie beim Verschieben mit Ersatzzeichen neu, nichts verschoben: {0}",
   "why.badKey": "Key nicht in allowed_keys: {0}",
   "why.noFile": "Datei existiert nicht: {0}",
@@ -855,8 +868,10 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "prompt.repair": "Antworte erneut, exakt in dem im System-Prompt geforderten Format.",
   "run.unreadable": "{0}: nicht lesbar ({1})",
   "run.linksNotFollowed": "Die Crew verschiebt Notizen (note.move), aber in Obsidian ist „Interne Links automatisch aktualisieren“ aus (Einstellungen → Dateien und Links). Obsidian würde im Lauf nach den Links fragen und der Lauf wartete auf einen Klick; die Crew startet deshalb nicht.",
-  "run.noEndpointHint": "Kein erreichbarer LLM-Endpoint ({0})",
+  "run.noEndpointHint": "Kein erreichbarer LLM-Endpoint: {0}",
   "run.noEndpoint": "Kein erreichbarer LLM-Endpoint",
+  "run.choiceNoManager":
+    "Der für Vault Crews gewählte Endpunkt gehört zum LLM Endpoint Manager, der nicht aktiv ist. Es wurde nichts gesendet. Aktiviere den Manager oder verwirf die Wahl in den Einstellungen von Vault Crews.",
   "run.noModel": "Für diesen Endpunkt ist kein Modell gewählt",
   "run.modelNotLoaded": "Modell nicht geladen: {0}",
   "run.endpointQuery": "Endpoint-Abfrage fehlgeschlagen: {0}",
@@ -914,6 +929,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "prompt.context": "=== KONTEXT: {0} ({1} Dateien) ===",
   "prompt.contextCut": "[gekürzt: {0} von {1} Einträgen enthalten]",
   "prompt.cut": "[gekürzt]",
+  "crew.misplaced": "{0}: Vault Crews führt nur Dateien direkt in „{1}“ aus, keine aus einem Unterordner",
   "crew.path.invalid": "Pfad ungültig ({0}): {1}",
   "crew.folder.placeholder": "'{0}': der Platzhalter {1} ist hier nicht erlaubt (nur {{today}})",
   "crew.folder.invalid": "'{0}': ungültiger Ordner (\"..\" und NUL sind nicht erlaubt)",

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from "../../../kit/i18n";
 import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
 import { normalizePath, TFile, TFolder, type App } from "obsidian";
@@ -9,6 +9,7 @@ import { linksFollowMoves } from "../../../kit-obsidian/link-update-setting";
 import { vaultAdapterPort, type VaultAdapterPort } from "../../../kit-obsidian/vault-adapter-port";
 import { createExclusive } from "../../../kit-obsidian/path-reservation";
 import { nonUtf8Linkers } from "../../../kit-obsidian/non-utf8-linkers";
+import { notesRewrittenByMove } from "../../../kit-obsidian/notes-rewritten-by-move";
 import { machineReadRange, machineReadText } from "../../../kit/machine-read";
 
 /**
@@ -108,6 +109,10 @@ export class ObsidianVaultPort implements VaultPort {
   /** Die Notizen mit Verweis auf `path`, deren Bytes kein UTF-8 sind (Kit `non-utf8-linkers`, über `metadataCache.resolvedLinks`). */
   async nonUtf8Linkers(path: string): Promise<string[]> {
     return nonUtf8Linkers(this.app, normalizePath(path));
+  }
+
+  notesRewrittenByMove(from: string, to: string, among: (path: string) => boolean): string[] {
+    return notesRewrittenByMove(this.app, normalizePath(from), normalizePath(to), among);
   }
 
   /** Aus: `renameFile` fragt per Dialog und der Lauf wartet; die Crew wird dann verweigert (Kit `link-update-setting`, nicht lesbar heißt „aus“). */

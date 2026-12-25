@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/write-session.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/write-session.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Schreibsitzung eines Laufs: Sichern vor jedem Schreiben, Mitführen des Stands, den der Lauf hinterlässt, Nachführen des
  *  Schreibregisters und Abschluss des Snapshots. Geteilt von Lauf und Anwenden. Pure. */
 import { isLinkRetarget } from '../../../kit/link-retarget';

@@ -1,14 +1,14 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/run-files.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/run-files.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die zwei Schreibwege, die jeder Vorgang an einem Lauf teilt (Lauf, Anwenden, Verwerfen, Wiederherstellung): der Lauf-Ordner
  *  (`run.md`, `state.json`, geschwärzt) und die Ein-Lauf-Sperre. Pure: nur über Ports. */
 import { t } from '../../../kit/i18n';
 import { vaultDirname } from '../../../kit/vault-path';
-import { redactKeysInValue } from '../../../kit/redact';
+import { redactForStorage } from '../../../kit/redact-value';
 import { errorMessage } from '../../../kit/error-message';
 import { isPlainObject } from '../../../kit/settings_schema';
 import { buildRunMd, buildStateJson } from './run-log';
 import type { VaultPort } from './ports';
-import type { RunState } from './types';
+import type { PlannedAction, RunState } from './types';
 
 /** Die Schwärzung des Lauf-Zustands warf (fail-closed); es wurde nichts geschrieben. */
 export class RedactionFailed extends Error {
@@ -22,6 +22,43 @@ async function writeFile(vault: VaultPort, path: string, content: string): Promi
 	else await vault.create(path, content);
 }
 
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Wo die Aktion schreibt: Pfade, Überschrift, Feldnamen. */
+function placesOf({ action, resolved }: PlannedAction): unknown[] {
+	return [
+		action.path, resolved?.path, resolved?.to, action.type === 'note.move' ? action.to : null, action.type === 'note.append' ? action.heading : null,
+		...(action.type === 'frontmatter.patch' ? [Object.keys(action.set), action.remove, Object.keys(action.add ?? {})] : []),
+	];
+}
+
+/** Was die Aktion in die Notiz schreibt. Ein Feld zählt mit dem Wert nach dem Rück-Mapping: Die Kurzform des Modells steht nie in der Notiz. */
+const textOf = ({ action, resolved }: PlannedAction): unknown =>
+	action.type === 'note.move' ? null : action.type === 'frontmatter.patch' ? [resolved?.set ?? action.set, resolved?.add ?? action.add ?? null] : action.content;
+
+/** Warum eine Aktion, die `raw` war und als `kept` im Lauf-Ordner stünde, nicht warten darf; null: sie darf. Eine unkenntliche Stelle träfe keine oder eine andere Notiz, ein unkenntlicher
+ *  Text stünde anstelle eines vorhandenen Werts. Nur neuer Text (neue Notiz, Anhängen) darf unkenntlich warten: Das Original steht weiter in der gelesenen Notiz. */
+export function maskedReason(raw: PlannedAction, kept: PlannedAction): string | null {
+	if (!same(placesOf(raw), placesOf(kept))) return t('why.placeMasked', kept.action.path);
+	const replaces = raw.action.type === 'frontmatter.patch' || raw.action.type === 'section.replace';
+	return replaces && !same(textOf(raw), textOf(kept)) ? t('why.valueMasked', kept.action.path) : null;
+}
+
+/** „Anwenden“ schreibt den geschwärzten Text aus `state.json`: jede geplante Aktion, deren Text die Schwärzung ändert, bekommt `masked`. Ein weiteres Schwärzen ändert
+ *  nichts mehr, das Feld steht dann schon im Zustand und bleibt. Was so nicht warten darf, ist schon beim Planen abgelehnt; hier fällt es noch, wenn ein Schlüssel erst
+ *  eingetragen wurde, während der Lauf wartete. */
+function markMasked(before: RunState, after: RunState): void {
+	after.tasks.forEach((rec, r) => {
+		rec.outcomes.forEach((o, i) => {
+			const raw = before.tasks[r]?.outcomes[i];
+			if (o.result !== 'planned' || raw === undefined) return;
+			const reason = maskedReason(raw, o);
+			if (reason !== null) Object.assign(o, { result: 'rejected', reason });
+			else if (!same(textOf(raw), textOf(o))) o.masked = true;
+		});
+	});
+}
+
 /** Schwärzt den Zustand (fail-closed), übernimmt das Ergebnis in `state` und schreibt erst run.md, dann state.json. */
 export async function persistRun(state: RunState, deps: RunFilesDeps): Promise<void> {
 	const dir = `${deps.crewRoot}/runs/${state.runId}`;
@@ -32,10 +69,12 @@ export async function persistRun(state: RunState, deps: RunFilesDeps): Promise<v
 	// manche Gateways spiegeln den Authorization-Header in ihrer 401-Antwort.
 	let redacted: RunState;
 	try {
-		redacted = redactKeysInValue(state, [...deps.redactKeys]);
+		// Auch was wie ein Schlüssel aussieht, muss heraus: Der Chat-Client verbirgt es nur vor dem Modell und setzt es in die Antwort zurück.
+		redacted = redactForStorage(state, deps.redactKeys);
 	} catch (e) {
 		throw new RedactionFailed(errorMessage(e));
 	}
+	markMasked(state, redacted);
 	Object.assign(state, redacted);
 	await writeFile(deps.vault, `${dir}/run.md`, buildRunMd(state));
 	await writeFile(deps.vault, `${dir}/state.json`, buildStateJson(state));

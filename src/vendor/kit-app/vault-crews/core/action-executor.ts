@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -6,7 +6,7 @@
 import { t } from '../../../kit/i18n';
 import { vaultDirname } from '../../../kit/vault-path';
 import type {
-	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, NoteAppendAction, ResolvedAction, RunLimits, SectionReplaceAction, SlugTableData, TeamDef,
+	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, NoteAppendAction, PlannedAction, ResolvedAction, RunLimits, SectionReplaceAction, SlugTableData, TeamDef,
 } from './types';
 import type { VaultPort } from './ports';
 import { normalizeVaultPath } from './paths';
@@ -19,6 +19,7 @@ import { machineReadLines } from '../../../kit/machine-read';
 import { parseCritic } from '../../../kit/critic-markup';
 import { frontmatterEnd } from '../../../kit/critic-review';
 import { baseName } from '../../../kit/rel-path';
+import { RUN_MD } from './waiting-run';
 
 export interface ExecutorContext {
 	team: TeamDef;
@@ -63,6 +64,8 @@ export interface ExecutorContext {
 	 *  die ein früherer Schritt desselben Laufs verändert hat: ihr Stand gilt neben dem gesammelten als nicht veraltet. Eine fremde Änderung
 	 *  (weder gesammelter noch eigener Stand) bleibt `stale`. Optional: Tests und Läufe ohne frühere Schreibschritte lassen es weg. */
 	ownHashes?: ReadonlyMap<string, string>;
+	/** Nur beim Planen: warum diese Aktion nicht in `state.json` warten darf (`maskedReason`); null heißt, sie darf. */
+	unstorable?: (planned: PlannedAction) => string | null;
 }
 
 /** Pfade, die frühere Schritte desselben Plans belegen; gefaltet (`foldCase`). */
@@ -157,6 +160,11 @@ function mapFmValue(key: string, value: FmValue, ctx: ExecutorContext): { ok: tr
 	return { ok: true, value };
 }
 
+/** Die ersten fünf Pfade, der Rest als Zahl. */
+function shortList(paths: readonly string[]): string {
+	return paths.slice(0, 5).join(', ') + (paths.length > 5 ? t('why.andMore', paths.length - 5) : '');
+}
+
 async function validateAction(action: Action, ctx: ExecutorContext, vault: VaultPort): Promise<ValidatedAction> {
 	const v: ValidatedAction = { action, path: '', to: '', outcome: null, mappedSet: null, mappedAdd: null };
 
@@ -230,19 +238,25 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		}
 		const folder = vaultDirname(v.to);
 		if (folder && !(await vault.exists(folder))) {
-			v.outcome = outcomeOf(action, 'rejected', t('why.noFolder', folder));
+			v.outcome = outcomeOf(action, 'rejected', t('why.noFolder', folder), 'blocked');
 			return v;
 		}
 		if (await taken(v.to)) {
-			v.outcome = outcomeOf(action, 'rejected', t('why.targetTaken', v.to));
+			v.outcome = outcomeOf(action, 'rejected', t('why.targetTaken', v.to), 'blocked');
 			return v;
 		}
-		// Obsidian zieht beim Verschieben die Verweise nach und schreibt dafür jede verlinkende Notiz als UTF-8 neu: eine Latin-1-Notiz verlöre ihre Umlaute, ohne dass ein Schnappschuss ihre Bytes hält.
+		// Obsidian zieht beim Verschieben die Verweise nach und schreibt dafür auch eine Notiz neu, die für Crews gesperrt ist (Kodas Skills, Crew-Dateien). Beide Sperren
+		// gelten deshalb auch hier. Ausgenommen ist das Protokoll eines Laufs: vault-crews schreibt es selbst, es steuert nichts, und ein Verweis darin hielte die Notiz sonst für immer fest.
+		const locked = vault.notesRewrittenByMove(v.path, v.to, (p) => ctx.protectedPath?.(p) === true || (isDenied(p, ctx.denylist) && !RUN_MD.test(p)));
+		if (locked.length > 0) {
+			v.outcome = outcomeOf(action, 'rejected', t('why.linkersLocked', shortList(locked)), 'blocked');
+			return v;
+		}
+		// Neu geschrieben wird als UTF-8: eine Latin-1-Notiz verlöre ihre Umlaute, ohne dass ein Schnappschuss ihre Bytes hält.
 		// Deshalb vorab abweisen (nichts verschoben, nichts gesichert), mit den Pfaden.
 		const bad = await vault.nonUtf8Linkers(v.path);
 		if (bad.length > 0) {
-			const shown = bad.slice(0, 5).join(', ') + (bad.length > 5 ? t('why.andMore', bad.length - 5) : '');
-			v.outcome = outcomeOf(action, 'rejected', t('why.linkersNotUtf8', shown));
+			v.outcome = outcomeOf(action, 'rejected', t('why.linkersNotUtf8', shortList(bad)), 'blocked');
 			return v;
 		}
 	} else if (action.type === 'frontmatter.patch') {
@@ -490,10 +504,10 @@ async function checkActions(actions: Action[], ctx: ExecutorContext, vault: Vaul
 			if (action.type === 'note.create' && plannedCreates.has(key)) {
 				v.outcome = outcomeOf(action, 'rejected', t('why.pathTwice', v.path), 'duplicate');
 			} else if (action.type === 'note.move' && plannedMoveSources.has(key)) {
-				// Ohne `code`: nur Ablehnungen von note.create nehmen sich aus der Konsistenz-Schwelle.
+				// Ohne `code`: dieselbe Notiz zweimal zu verschieben ist ein Fehler der Antwort.
 				v.outcome = outcomeOf(action, 'rejected', t('why.sourceTwice', v.path));
 			} else if ((action.type === 'note.move' || action.type === 'note.create') && plannedTargets.has(targetKey)) {
-				v.outcome = outcomeOf(action, 'rejected', t('why.targetTwice', action.type === 'note.move' ? v.to : v.path));
+				v.outcome = outcomeOf(action, 'rejected', t('why.targetTwice', action.type === 'note.move' ? v.to : v.path), action.type === 'note.move' ? 'blocked' : undefined);
 			} else if (!alreadyWritten.has(key) && !budgeted.has(key) && alreadyWritten.size + budgeted.size + 1 > ctx.team.maxWrites) {
 				// 6. Schreiblimit (Notizen aus dem Lauf + in diesem Task budgetierte Notizen)
 				v.outcome = outcomeOf(action, 'rejected', `write_limit: ${t('why.writeLimit', ctx.team.maxWrites)}`);
@@ -521,7 +535,7 @@ async function checkActions(actions: Action[], ctx: ExecutorContext, vault: Vaul
 	}
 
 	// Konsistenz-Schwelle: > 50 % rejected/stale → Task-Fail, KEINE Aktion anwenden.
-	// Ablehnungen mit `code` (Titel belegt, Titel doppelt) zählen weder im Zähler noch im Nenner.
+	// Ablehnungen mit `code` (Titel belegt oder doppelt, Verschieben am Stand des Vaults nicht möglich) zählen weder im Zähler noch im Nenner.
 	// Beim Anwenden (`expected`) entfällt die Schwelle: sie misst die Güte einer Modellantwort, hier hat der Nutzer jede Aktion einzeln freigegeben,
 	// und eine veraltete darf die frischen nicht mitreißen.
 	const counted = validated.filter((v) => v.outcome?.code === undefined);
@@ -551,10 +565,13 @@ export async function planActions(
 	const movedAway = new Set(ctx.planned?.movedAway);
 	const outcomes = validated.map((v): ActionOutcome => {
 		if (v.outcome !== null) return v.outcome;
+		const planned = { action: v.action, resolved: resolvedOf(v) };
+		const unstorable = ctx.unstorable?.(planned) ?? null;
+		if (unstorable !== null) return outcomeOf(v.action, 'rejected', unstorable);
 		written.add(foldCase(v.path));
 		if (v.action.type === 'note.create') taken.add(foldCase(v.path));
 		if (v.action.type === 'note.move') { taken.add(foldCase(v.to)); movedAway.add(foldCase(v.path)); }
-		return { action: v.action, result: 'planned', reason: null, resolved: resolvedOf(v) };
+		return { ...planned, result: 'planned', reason: null };
 	});
 	return { outcomes, taskFailed, paths: { written, taken, movedAway } };
 }

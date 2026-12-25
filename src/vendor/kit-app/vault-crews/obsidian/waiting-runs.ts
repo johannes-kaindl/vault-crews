@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/obsidian/waiting-runs.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/waiting-runs.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die wartenden Läufe im Speicher der App: Liste, Auswahl je Aktion und das Anwenden oder Verwerfen. Gemerkt wird die Auswahl nur hier, nach
  *  einem Neustart ist wieder alles gewählt. Ohne Obsidian testbar: alles Äußere kommt über `WaitingRunsDeps`. */
 import { t } from "../../../kit/i18n";

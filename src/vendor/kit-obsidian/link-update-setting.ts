@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/obsidian/link-update-setting.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/obsidian/link-update-setting.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: obsidian-kit selbst (Welle 47). Dritter Verbraucher derselben Frage: `apps/vault-crews/obsidian/vault-port` (`linksFollowMoves`), `apps/filename-sanitizer`
 // (`obsidian/engine`, `obsidian/settings-tab`), neu `apps/pseudonymizer` (Lauf über Ordner und Vault).
 //

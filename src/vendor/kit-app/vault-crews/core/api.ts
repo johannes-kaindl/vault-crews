@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/api.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Plugin-API v1: ein Objekt mit zwei Kit-Verträgen, `vault-crews-source` (Nachbar-Plugins: auflisten, starten, warten, abbrechen) und
  *  `tool-provider` (Koda: `list_crews`, `run_crew`). Dünner Adapter über der Lauf-Schlange: weder Plugin-Objekt noch Orchestrator gehen nach
  *  außen. Ein Aufrufer bestimmt, WANN eine Crew läuft und welche Notizen sie liest; was sie schreiben darf, kommt allein aus der Crew-Datei und
@@ -7,6 +7,7 @@ import { visibleLine } from '../../../kit/visible-line';
 import { normalizeVaultPath } from './paths';
 import { queueStatus, type RunQueue, type RunRequest } from './run-queue';
 import { isRecord } from '../../../kit/is-record';
+import { isInFolder } from '../../../kit/folder-scope';
 import type { ProviderCallOptions, ProviderConfirmPreview, ProviderResult, ProviderToolDef, ToolLang, ToolProviderApi } from '../../../kit/tool-provider';
 import {
 	CREWS_MAX_NOTES, type CrewInfo, type CrewRunProgress, type CrewRunSummary, type CrewRunTicket, type CrewsApiError, type CrewsApiErrorCode,
@@ -188,6 +189,17 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		try { return queue.unloaded || !isKind(kind) ? '' : deps.crewTemplate(kind, lang ?? 'en'); } catch { return ''; }
 	}
 
+	/** Dieselbe Lesart wie die Dateiliste, aus der Crew-Liste und Persona-Ids kommen (`listMarkdownFiles`): Markdown in `teams/` oder `agents/`, auch in Unterordnern. */
+	function crewFileKind(path: string): CrewFileKind | null {
+		try {
+			if (queue.unloaded || typeof path !== 'string' || !path.endsWith('.md')) return null;
+			const root = deps.folders().crewRoot.trim();
+			if (root === '') return null;
+			if (isInFolder(path, `${root}/teams`)) return 'team';
+			return isInFolder(path, `${root}/agents`) ? 'agent' : null;
+		} catch { return null; }
+	}
+
 	// --- Werkzeugvertrag der Bibliothek (Kit `tool-provider`) -------------------------------------------------------------------------------------
 
 	const say = (lang: ToolLang | undefined, en: string, de: string): string => (lang === 'de' ? de : en);
@@ -315,6 +327,6 @@ export function createVaultCrewsApi(deps: CrewsApiDeps): VaultCrewsPluginApi {
 		version: 1,
 		list,
 		status: () => (queue.unloaded ? { running: null, queued: 0 } : queueStatus(queue)),
-		run, wait, abort, on, validate, template, tools, executeTool,
+		run, wait, abort, on, validate, template, crewFileKind, tools, executeTool,
 	};
 }

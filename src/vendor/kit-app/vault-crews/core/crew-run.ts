@@ -1,15 +1,15 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/crew-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Naht zwischen Lauf-Schlange, Plugin-API und Orchestrator: die frisch gelesene Crew-Datei bei der Annahme, und der eine Lauf je Eintrag
  *  der Schlange. Ohne Plugin testbar; `main.ts` liefert nur die Ports. Pure. */
 import { t } from '../../../kit/i18n';
 import { touchedPaths, type CrewInspection, type CrewTouch } from './api';
+import { crewFileIds, misplacedCrewFile } from '../../../kit/crew-files';
 import { acceptsNotes, parseAgentDef, parseTeamDef } from './crew-parser';
 import type { CrewFileKind } from '../../../kit/vault-crews-source';
 import { executeRun, type RunDeps } from './orchestrator';
 import type { MetadataPort } from './ports';
 import type { JobOutcome, RunJob } from './run-queue';
 import type { RunLimits, TeamDef } from './types';
-import { baseName } from '../../../kit/rel-path';
 
 export interface CrewLookupDeps { meta: MetadataPort; crewRoot: string; denylist: string[]; maxima: RunLimits }
 
@@ -39,12 +39,13 @@ export async function checkCrewFile(
 	const parsed = kind === 'agent'
 		? parseAgentDef(path, frontmatter, body)
 		: parseTeamDef(path, frontmatter, { knownAgents: await knownAgentIds(deps), maxima: deps.maxima, denylist: deps.denylist });
-	return parsed.ok ? [] : parsed.errors;
+	const folder = misplacedCrewFile(kind, path, deps.crewRoot);
+	return [...(folder === null ? [] : [t('crew.misplaced', path, folder)]), ...(parsed.ok ? [] : parsed.errors)];
 }
 
 async function knownAgentIds(deps: CrewLookupDeps): Promise<string[]> {
 	try {
-		return (await deps.meta.listMarkdownFiles(`${deps.crewRoot}/agents`)).map((p) => baseName(p).slice(0, -'.md'.length));
+		return crewFileIds('agent', await deps.meta.listMarkdownFiles(`${deps.crewRoot}/agents`), deps.crewRoot);
 	} catch { return []; }
 }
 

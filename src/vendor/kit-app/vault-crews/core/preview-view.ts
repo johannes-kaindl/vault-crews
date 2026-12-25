@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/preview-view.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/preview-view.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die reine Abbildung wartender Läufe auf die Karten des Kit-Bausteins `review-list`. Was eine Karte sperrt, ist nur Anzeige: maßgeblich
  *  bleibt die erneute Prüfung beim Anwenden. Kein `obsidian`-Import. */
 import { t } from '../../../kit/i18n';
@@ -136,11 +136,12 @@ export function previewItems(run: WaitingRun, live: LiveNotes, ticked: (actionId
 		} catch (e) {
 			locked ??= errorMessage(e);
 		}
+		const comments = result === 'planned' && a.outcome.masked === true ? [t('preview.masked'), ...shown.comments] : shown.comments;
 		return {
 			kind: 'change', id: a.id, author: a.taskId, when: '',
 			changeKind: action.type === 'note.create' || action.type === 'note.append' ? 'insertion' : 'substitution',
 			kindLabel: t(KIND_KEY[action.type]), path: pathOf(a), segments: shown.segments,
-			...(shown.comments.length > 0 ? { comments: shown.comments } : {}),
+			...(comments.length > 0 ? { comments } : {}),
 			...(locked !== null ? { lockedReason: locked } : { decision: ticked(a.id) ? 'accepted' as const : 'rejected' as const }),
 		};
 	});

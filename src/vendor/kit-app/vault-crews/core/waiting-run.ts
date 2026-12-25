@@ -1,7 +1,8 @@
-// vendored from obsidian-kit@0.166.0, src/apps/vault-crews/core/waiting-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/waiting-run.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Wartende Läufe aus den Lauf-Ordnern lesen. `state.json` entscheidet; sie liegt im Vault (Sync, Handarbeit), darum wird jedes Feld
  *  geprüft, das Anzeige, Protokoll oder Anwenden benutzen. Pure: nur über Ports. */
 import { t } from '../../../kit/i18n';
+import { isFiniteNumber, isString } from '../../../kit/read-value';
 import { isPlainObject } from '../../../kit/settings_schema';
 import type { MetadataPort, VaultPort } from './ports';
 import type { Action, ActionOutcome, PlanStep, RunState } from './types';
@@ -9,24 +10,22 @@ import type { Action, ActionOutcome, PlanStep, RunState } from './types';
 export interface WaitingAction { id: string; taskId: string; outcome: ActionOutcome }
 export interface WaitingRun { runId: string; teamId: string; pendingSince: number; actions: WaitingAction[]; hints: string[]; state: RunState }
 
-const isStr = (v: unknown): v is string => typeof v === 'string';
-const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const listOf = (v: unknown, ok: (x: unknown) => boolean): boolean => Array.isArray(v) && v.every(ok);
 const recordOf = (v: unknown, ok: (x: unknown) => boolean): boolean => isPlainObject(v) && Object.values(v).every(ok);
 const optional = (v: unknown, ok: (x: unknown) => boolean): boolean => v === undefined || ok(v);
-const isScalar = (v: unknown): boolean => v === null || isStr(v) || isNum(v);
-const isItem = (v: unknown): boolean => isStr(v) || isNum(v);
+const isScalar = (v: unknown): boolean => v === null || isString(v) || isFiniteNumber(v);
+const isItem = (v: unknown): boolean => isString(v) || isFiniteNumber(v);
 const isFmValue = (v: unknown): boolean => isScalar(v) || listOf(v, isItem);
 const isList = (v: unknown): boolean => listOf(v, isItem);
 
 function isAction(a: unknown): a is Action {
-	if (!isPlainObject(a) || !isStr(a.path)) return false;
+	if (!isPlainObject(a) || !isString(a.path)) return false;
 	switch (a.type) {
-		case 'frontmatter.patch': return recordOf(a.set, isFmValue) && listOf(a.remove, isStr) && optional(a.add, (x) => recordOf(x, isList));
+		case 'frontmatter.patch': return recordOf(a.set, isFmValue) && listOf(a.remove, isString) && optional(a.add, (x) => recordOf(x, isList));
 		case 'note.create':
-		case 'section.replace': return isStr(a.content);
-		case 'note.append': return isStr(a.content) && (a.heading === null || isStr(a.heading));
-		case 'note.move': return isStr(a.to);
+		case 'section.replace': return isString(a.content);
+		case 'note.append': return isString(a.content) && (a.heading === null || isString(a.heading));
+		case 'note.move': return isString(a.to);
 		default: return false;
 	}
 }
@@ -34,26 +33,27 @@ function isAction(a: unknown): a is Action {
 const RESULTS: ReadonlySet<unknown> = new Set(['applied', 'rejected', 'stale', 'failed', 'planned', 'declined']);
 
 function isOutcome(o: unknown): boolean {
-	if (!isPlainObject(o) || !isAction(o.action) || !RESULTS.has(o.result) || !(o.reason === null || isStr(o.reason))) return false;
+	if (!isPlainObject(o) || !isAction(o.action) || !RESULTS.has(o.result) || !(o.reason === null || isString(o.reason))) return false;
+	if (!optional(o.masked, (x) => typeof x === 'boolean')) return false;
 	if (o.result !== 'planned') return true;
 	const r = o.resolved;
-	return isPlainObject(r) && isStr(r.path) && optional(r.to, isStr) && optional(r.set, (x) => recordOf(x, isFmValue)) && optional(r.add, (x) => recordOf(x, isList));
+	return isPlainObject(r) && isString(r.path) && optional(r.to, isString) && optional(r.set, (x) => recordOf(x, isFmValue)) && optional(r.add, (x) => recordOf(x, isList));
 }
 
 function isTaskRecord(r: unknown): boolean {
-	return isPlainObject(r) && isStr(r.taskId) && isStr(r.kind) && isStr(r.status) && isNum(r.startedAt) && isNum(r.endedAt) && isNum(r.thinkTokens)
-		&& (r.model === null || isStr(r.model)) && (r.promptHash === null || isStr(r.promptHash))
-		&& (r.error === null || (isPlainObject(r.error) && isStr(r.error.kind) && isStr(r.error.message)))
-		&& listOf(r.outcomes, isOutcome) && optional(r.skipReason, isStr) && optional(r.valueNotes, (x) => listOf(x, isStr))
-		&& optional(r.collected, (c) => isPlainObject(c) && isNum(c.count) && isStr(c.source))
-		&& optional(r.notes, (x) => listOf(x, (n) => isPlainObject(n) && isStr(n.path) && isStr(n.status) && (n.reason === null || isStr(n.reason))
-			&& (n.truncated === null || (isPlainObject(n.truncated) && isNum(n.truncated.shown) && isNum(n.truncated.total)))));
+	return isPlainObject(r) && isString(r.taskId) && isString(r.kind) && isString(r.status) && isFiniteNumber(r.startedAt) && isFiniteNumber(r.endedAt) && isFiniteNumber(r.thinkTokens)
+		&& (r.model === null || isString(r.model)) && (r.promptHash === null || isString(r.promptHash))
+		&& (r.error === null || (isPlainObject(r.error) && isString(r.error.kind) && isString(r.error.message)))
+		&& listOf(r.outcomes, isOutcome) && optional(r.skipReason, isString) && optional(r.valueNotes, (x) => listOf(x, isString))
+		&& optional(r.collected, (c) => isPlainObject(c) && isFiniteNumber(c.count) && isString(c.source))
+		&& optional(r.notes, (x) => listOf(x, (n) => isPlainObject(n) && isString(n.path) && isString(n.status) && (n.reason === null || isString(n.reason))
+			&& (n.truncated === null || (isPlainObject(n.truncated) && isFiniteNumber(n.truncated.shown) && isFiniteNumber(n.truncated.total)))));
 }
 
 function isPlanStep(p: unknown): p is PlanStep {
-	return isPlainObject(p) && isStr(p.taskId)
-		&& listOf(p.sources, (s) => isPlainObject(s) && isStr(s.path) && isStr(s.contentHash))
-		&& recordOf(p.slugTables, (x) => isPlainObject(x) && recordOf(x.toSlug, isStr) && recordOf(x.fromSlug, isStr));
+	return isPlainObject(p) && isString(p.taskId)
+		&& listOf(p.sources, (s) => isPlainObject(s) && isString(s.path) && isString(s.contentHash))
+		&& recordOf(p.slugTables, (x) => isPlainObject(x) && recordOf(x.toSlug, isString) && recordOf(x.fromSlug, isString));
 }
 
 function hintsOf(state: RunState): string[] {
@@ -71,11 +71,11 @@ function hintsOf(state: RunState): string[] {
 /** Prüft die Form jedes Felds, das Anzeige oder Anwenden benutzt. null: kein lesbarer wartender Lauf. */
 export function parseWaitingRun(raw: unknown, runId: string): WaitingRun | null {
 	if (!isPlainObject(raw) || raw.status !== 'pending' || raw.runId !== runId) return null;
-	if (!isStr(raw.teamId) || raw.teamId === '' || /[/\\]/.test(raw.teamId) || !isStr(raw.teamPath) || !isStr(raw.model)) return null;
-	if (!isNum(raw.startedAt) || !isNum(raw.pendingSince) || !isNum(raw.llmCalls) || !listOf(raw.writeRegister, isStr)) return null;
-	if (!(raw.errorTask === null || isStr(raw.errorTask)) || !(raw.errorKind === null || isStr(raw.errorKind))) return null;
-	if (!optional(raw.input, (i) => isPlainObject(i) && isStr(i.caller) && listOf(i.notes, isStr))) return null;
-	if (!optional(raw.callLog, (c) => isPlainObject(c) && (isStr(c.failed) || (isStr(c.file) && isNum(c.calls))))) return null;
+	if (!isString(raw.teamId) || raw.teamId === '' || /[/\\]/.test(raw.teamId) || !isString(raw.teamPath) || !isString(raw.model)) return null;
+	if (!isFiniteNumber(raw.startedAt) || !isFiniteNumber(raw.pendingSince) || !isFiniteNumber(raw.llmCalls) || !listOf(raw.writeRegister, isString)) return null;
+	if (!(raw.errorTask === null || isString(raw.errorTask)) || !(raw.errorKind === null || isString(raw.errorKind))) return null;
+	if (!optional(raw.input, (i) => isPlainObject(i) && isString(i.caller) && listOf(i.notes, isString))) return null;
+	if (!optional(raw.callLog, (c) => isPlainObject(c) && (isString(c.failed) || (isString(c.file) && isFiniteNumber(c.calls))))) return null;
 	if (!listOf(raw.tasks, isTaskRecord) || !listOf(raw.plan, isPlanStep)) return null;
 	const state = raw as unknown as RunState;
 	const actions: WaitingAction[] = [];
@@ -88,7 +88,8 @@ export function parseWaitingRun(raw: unknown, runId: string): WaitingRun | null 
 	return { runId, teamId: state.teamId, pendingSince: raw.pendingSince, actions, hints: hintsOf(state), state };
 }
 
-const RUN_MD = /\/runs\/([^/]+)\/run\.md$/;
+/** Das Protokoll eines Laufs (`<Crew-Ordner>/runs/<Lauf>/run.md`). */
+export const RUN_MD = /\/runs\/([^/]+)\/run\.md$/;
 
 export async function listWaitingRuns(
 	deps: { vault: VaultPort; meta: MetadataPort; crewRoot: string }, known: ReadonlySet<string>,

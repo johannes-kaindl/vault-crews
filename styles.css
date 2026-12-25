@@ -1,4 +1,4 @@
-/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.166.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
+/* Vault Crews — styles. Kopie der Kit-Konstante VAULT_CREWS_CSS (obsidian-kit 0.169.0, src/apps/vault-crews/css.ts); nicht hier ändern, sondern im Kit, dann `npm run styles`. */
 .setting-item .dropdown.is-measuring {
   left: -10000px;
   top: 0;
