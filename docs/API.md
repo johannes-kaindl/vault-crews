@@ -40,6 +40,7 @@ status(): { running: { ticket: string; crewId: string } | null; queued: number }
 run(crewId: string, opts: { caller: string; notes?: string[] }): Promise<CrewRunTicket | CrewsApiError>
 validate?(file: { kind: "team" | "agent"; path: string; content: string }): Promise<CrewValidation | CrewsApiError>
 template?(kind: "team" | "agent", lang?: "de" | "en"): string
+crewFileKind?(path: string): "team" | "agent" | null
 wait(ticket: string): Promise<CrewRunSummary | CrewsApiError>
 abort(ticket: string): Promise<{ aborted: boolean } | CrewsApiError>
 on(event: "finished", cb: (summary: CrewRunSummary) => void): () => void
@@ -49,7 +50,7 @@ executeTool(name: string, args: Record<string, unknown>, opts?: ProviderCallOpti
 ```
 
 - `list()` is synchronous and empty until Obsidian's layout is ready. `CrewInfo` carries `id` (the file name of the team note), `name`, `description`, `acceptsNotes`, `writeScope` (for display; only Vault Crews decides whether a path fits), `review` and `valid`. A crew file with an error is listed with `valid: false`, `acceptsNotes: false` and an empty `writeScope`.
-- `validate` and `template` are optional (older versions of the plugin do not have them). `validate` checks the text of a crew file as the run would read it and answers `{ valid, errors }`; broken frontmatter is an error line, not a thrown exception. `template` returns the text of an example team or agent note. Both write nothing.
+- `validate`, `template` and `crewFileKind` are optional (older versions of the plugin do not have them). `crewFileKind` tells whether a path is a Markdown file under `teams/` or `agents/` of the crew folder, subfolders included, and answers `null` for anything else. `validate` checks the text of a crew file as the run would read it and answers `{ valid, errors }`; broken frontmatter is an error line, not a thrown exception. `template` returns the text of an example team or agent note. Both write nothing.
 - `run` returns as soon as the entry is accepted, not when the run ends. It waits for the first build of the crew list and reads the crew file fresh. It takes exactly a crew id, a caller name and up to 20 note paths inside the vault; anything else in the options is ignored. `position: 0` means the run starts now.
 - `caller` is stored in the run log and in the summary: control and format characters become spaces, the name is cut to 80 characters, and it never goes into a prompt.
 - One run at a time. Further `run` calls wait in a queue in memory (at most 20, then `queue-full`). A waiting entry with the same crew and the same paths is not added twice; the existing ticket comes back (a run confirmed through `run_crew` only merges with one confirmed for the same preview). While "Undo last run" writes the old state back, nothing starts and `run` calls wait in the queue. The queue is lost when the plugin unloads.

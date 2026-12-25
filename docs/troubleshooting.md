@@ -14,13 +14,13 @@ Each entry starts with what you see — the wording is the plugin's own English 
 
 **Cause:** the crew folder holds no team. Teams are only picked up from `<crew root>/teams/` and agents from `<crew root>/agents/`.
 
-**Fix:** run **Install example crews**, or put your own team file into `teams/` under the crew root (default `_crews`, see **Settings → Vault Crews → Crews**). If the panel instead says "N file(s) with a crew-kind: field sit directly in the crew folder. Crews are only picked up from teams/ and agents/.", move those files into the two subfolders.
+**Fix:** run **Install example crews**, or put your own team file into `teams/` under the crew root (default `_crews`, see **Settings → Vault Crews → Crews**). If the panel instead says "N file(s) with a crew-kind: field sit directly in the crew folder. Crews are only picked up from teams/ and agents/.", move those files into the two subfolders. A team or agent file has to lie directly in its folder: one in a further subfolder, such as `teams/work/`, does not run, and the crew is shown as invalid with the reason.
 
 ## The run is refused before it starts
 
 > Note tagger: run refused — Start LM Studio, then run again.
 
-**With the LLM Endpoint Manager installed,** the notice names the manager's reason instead of "Start LM Studio": for example that the endpoint you chose has no API key, is switched off, or answers nothing. Each message says where to fix it (in the manager's settings), and the run log (`run.md`) carries the manager's code in brackets, such as `(secret-missing)`.
+**With the LLM Endpoint Manager installed,** the notice names the manager's reason instead of "Start LM Studio": for example that the endpoint you chose is missing its API key, is switched off or no longer exists. A crew does not fall back to another endpoint then. Each message says where to fix it. If you picked an endpoint of the manager and the manager is not active, enable it or remove the choice in the settings of Vault Crews. The run log (`run.md`) carries the manager's code in brackets, such as `(secret-missing)`.
 
 **Cause (without the manager):** the plugin found no reachable endpoint. It tries the endpoints in the order of the list, skips the denied ones (port 8080 by default) and uses the first that answers.
 
@@ -36,7 +36,7 @@ Each entry starts with what you see — the wording is the plugin's own English 
 | The key is not sent: this address is plain http to another device. (below the row) | The server has a key but its address is `http` on another device. Use `https`, or turn on **Allow unencrypted in the home network** in that row (with the LLM Endpoint Manager: in the settings of that endpoint there). Anyone on the network path can read the key. |
 | Not reachable — followed by the error text | Anything else; the text after the dash is what the connection reported. |
 
-Local servers almost always need a port, for example `http://localhost:1234/v1`.
+Local servers almost always need a port, for example `http://127.0.0.1:1234`.
 
 ## Model not found
 

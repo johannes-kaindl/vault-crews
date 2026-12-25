@@ -10,7 +10,7 @@ This walk-through takes you from a fresh install to a crew that has tagged a few
 
 ## 1. Start a local model server
 
-Vault Crews talks to any OpenAI-compatible server. The default address is `http://localhost:1234/v1`, which is what [LM Studio](https://lmstudio.ai) uses out of the box; Ollama listens on `http://localhost:11434/v1`.
+Vault Crews talks to any OpenAI-compatible server. The default address is `http://127.0.0.1:1234`, which is what [LM Studio](https://lmstudio.ai) uses out of the box; Ollama listens on `http://127.0.0.1:11434`.
 
 1. Start the server and load a chat model.
 2. Enable CORS on the server, otherwise the live token stream is blocked. In LM Studio: Settings → Developer → *Enable CORS* (or `lms server start --cors`). Ollama needs the environment variable `OLLAMA_ORIGINS` to allow Obsidian. Without CORS the run still completes, but the panel shows "Waiting for output…" until the task is done — see [Troubleshooting](troubleshooting.md#the-panel-only-says-waiting-for-output).
@@ -23,17 +23,17 @@ Follow one of the [install routes in the README](https://github.com/johannes-kai
 
 ## 3. Check the connection and pick a model
 
-Open **Settings → Community plugins → Vault Crews**. Under **Connection** the first row of **Endpoints** already holds `http://localhost:1234/v1`. Its status line should read **Connected** and the row is marked **Active**. If your server runs elsewhere, change the address there.
+Open **Settings → Community plugins → Vault Crews**. Under **Connection** the first row of **Endpoints** already holds `http://127.0.0.1:1234`. Its status line should read **Connected** and the row is marked **Active**. If your server runs elsewhere, change the address there.
 
 Every endpoint row carries its own model. Open the model dropdown of the active row and choose the model you loaded (**Refresh model list** re-reads it from the server). A row set to **— (server picks)** has no model; every run on it stops with "Model not found" unless the agent note names one with `model:`. Under a row that is reachable and has a model, the settings show the context window the server reports ("Context: loaded N · max M tokens").
 
 To see which model and thinking level each agent of a crew will get, open **Models** under the crew in the panel. It is read-only: it shows the `model:` and `thinking:` of the agent notes next to the model of the endpoint row, which is the fallback. After a run, the same block adds one **Last run** line per agent with the model that run actually used.
 
-If the **LLM Endpoint Manager** plugin is installed, the endpoint and model come from there instead; the settings then show its picker.
+If the **LLM Endpoint Manager** plugin is installed, the endpoint and model come from there instead; the settings then show its picker. A crew then runs only on the endpoint you pick; with automatic, the manager chooses.
 
 ## 4. Install the example crews
 
-Run the command **Install example crews** (or press the button of the same name under **Crews** in the settings). It creates the crew folder `_crews` with four ready-made teams — **Task triage**, **Daily briefing**, **Note tagger**, **Maturity tagger** (with a German Obsidian interface they come in German: Task-Triage, Daily-Briefing, Notiz-Tagger, Reifegrad-Tagger) — their agents, and the `runs.base` dashboard. A notice says "Example crews installed (N file(s))."; running it again changes nothing that already exists.
+Run the command **Install example crews** (or press the button of the same name under **Crews** in the settings). It creates the crew folder `_crews` with six ready-made teams — **Task triage**, **Daily briefing**, **Note tagger**, **Maturity tagger**, **Sort inbox**, **Classify transcript** (with a German Obsidian interface they come in German: Task-Triage, Daily-Briefing, Notiz-Tagger, Reifegrad-Tagger, Eingangsordner einsortieren, Transkript einordnen) — their agents, and the `runs.base` dashboard. A notice says "Example crews installed (N file(s))."; running it again changes nothing that already exists.
 
 ## 5. Prepare a few notes
 
