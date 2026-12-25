@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-12-25
+
 ### Added
 
 - Preview before writing: a crew with `review: true` puts its actions up for approval in the sidebar and writes nothing until you click “Apply”. This is the default for crews that create, append or move notes, and the examples “Sort inbox” and “Classify transcript” now use it; crews you already have with `review: false` keep writing directly until you change that line.
