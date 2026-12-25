@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Preview before writing: a crew with `review: true` puts its actions up for approval in the sidebar and writes nothing until you click “Apply”. This is the default for crews that create, append or move notes, and the examples “Sort inbox” and “Classify transcript” now use it; crews you already have with `review: false` keep writing directly until you change that line.
+- Plugin API: with `validate`, `template` and `crewFileKind`, other plugins can check a crew file and start from a template.
+- CLI: `vault-crews:run`.
+- `SECURITY.md`: how to report a vulnerability, and what Vault Crews sends, stores and changes.
+- The example crew “Classify transcript” also creates tasks and files the transcript. For that it needs the folder `Transcripts/` and Obsidian's setting **Automatically update internal links**. Installed example files are never overwritten: to get the new version, delete `teams/classify-transcript.md` and `agents/transcript-curator.md` in the crew folder and install the examples again.
+
+### Changed
+
+- The command “Open crews panel” is now called “Open sidebar”; a hotkey you set for it keeps working.
+- The run log, rejection and error reasons and crew file errors now follow the interface language (English or German).
+- The lines Vault Crews adds to a prompt, including the sample answer, now follow the interface language, and the sample answer for section and append steps no longer suggests a heading. The example crew “Daily briefing” (`briefing-v1`) keeps its German lines.
+- A new installation reaches the local server at `127.0.0.1` instead of `localhost`. Stored addresses stay as they are.
+- A crew file in a subfolder of `teams/` is now shown as invalid with the reason; such a file never ran. A crew whose agent file lies in a subfolder of `agents/` is shown as invalid too, because the agent is unknown.
+- A crew no longer moves a note when Obsidian would then rewrite a link in a protected file, such as a skill or a crew file. The preview gives the reason.
+
+### Fixed
+
+- Undo now reports a conflict for a note changed between the snapshot and the write, and the result card no longer offers Undo after it was used.
+- When more than half of a step's notes could not be moved (target folder missing, name taken, or a note linking to them is not UTF-8), the whole step failed and nothing was written. Now only those notes stay where they are, with the reason in the run log and the preview; the other actions go ahead.
+- A note that is already filed further down in the target folder stays there.
+- If the plugin's `data.json` is damaged or half written when Obsidian starts, the plugin no longer replaces it with default settings on its own, for example at the end of a crew run. Changing a setting still replaces it, so restore the file first.
+- After Obsidian closed unexpectedly during a crew run, “Undo last run” now reaches that run once you have finished it in the recovery window. Before, the window promised this but it did not work.
+
+### Security
+
+- Crews can no longer write into Koda's skills, works or memory (`Skills/`, `Arbeiten/` and `Memory.md` in Koda's folder, by default `Koda/`), nor into `Roles/`, `Skills/` and `Memory/` in the shared folder (by default `AI/`). This also applies when Koda is not installed.
+- Requests that carry your notes or an API key no longer follow a redirect to another server. Before, both could be sent on to that address. A server entered as `http://` that redirects to `https://` is now refused: enter the `https://` address.
+- Addresses under “Denied endpoints” are no longer contacted from the settings either (connection check, model list, context window), including endpoints from the LLM Endpoint Manager. `localhost` and `127.0.0.1` now count as the same address, and `http://` or `https://` makes no difference.
+- Text that looks like an access key or password is now masked in the run folder (`state.json`, `run.md`, `artifacts/`). Not every password can be recognized, and run folders from earlier versions keep what they stored; delete old folders under `runs/` in the crew folder if they may contain such text.
+- With the preview on, a new note or an appended text is therefore written masked, and the card says so. An action is refused, with the reason, if the mask would replace something (a field, the crew's section) or if its path, heading or field name looks like a key. Without the preview the note still gets the original text.
+- “Denied endpoints” refuses a new address that contains a user name, password or key, because it would be stored unencrypted in `data.json`. An address already in the list stays there; remove such an entry yourself.
+- If the endpoint you chose from the LLM Endpoint Manager is switched off, deleted or has no API key there, or if the manager is not active, a crew no longer runs on another endpoint. It does not start, and the message names the reason.
+- More kinds of secrets in your notes are masked before a model sees them: passwords the plugin recognizes (behind a label such as `password:` or inside an address) and further key formats, for example from Google, GitLab, Groq, Hugging Face and xAI.
+
 ## [0.38.1] — 2026-12-23
 
 ### Changed
