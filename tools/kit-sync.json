@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.169.0"
+      "ref": "0.172.0"
     },
     "code-kit": {
-      "ref": "0.145.0"
+      "ref": "0.152.0"
     }
   },
   "targets": [
@@ -95,7 +95,13 @@
         "typed-emitter",
         "validate-input",
         "data-url",
-        "read-value"
+        "read-value",
+        "decode-entities",
+        "diff",
+        "fences",
+        "kept-lines",
+        "model-profiles",
+        "quiet-text"
       ]
     },
     {
@@ -128,7 +134,14 @@
         "llm-settings",
         "map-texts",
         "redact-value",
-        "link-after-move"
+        "link-after-move",
+        "edit-confirmed",
+        "editor-write",
+        "quiet-code",
+        "quiet-marks",
+        "quiet-note",
+        "quiet-places",
+        "strict-text"
       ],
       "rewrite": [
         [
@@ -232,7 +245,19 @@
         "segmented-control",
         "vault-adapter-port",
         "notes-rewritten-by-move",
-        "trash-path"
+        "trash-path",
+        "device-store",
+        "edit-frontmatter",
+        "edit-note",
+        "foreign-note",
+        "key-servers",
+        "main-markdown-view",
+        "note-flush",
+        "note-settled",
+        "plugin-dir",
+        "settings-file-notices",
+        "short-name",
+        "workspace-documents"
       ],
       "rewrite": [
         [

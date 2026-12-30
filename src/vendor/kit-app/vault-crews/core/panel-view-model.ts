@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/panel-view-model.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Pure ViewModel-Schicht des Run-Panels (UI-STANDARD §6): die gesamte
 // Entscheidungslogik als `State → ViewModel`, ganz OHNE `obsidian`-Import und ohne
 // DOM. Node-testbar ohne Mock. Die View (panel.ts) hält nur den Zustand, ruft
@@ -190,6 +190,7 @@ export interface TeamRowVM {
   description: string;
   statusText: string;
   runLabel: string;
+  editLabel: string;
   /** Erste Fehlermeldung, falls die Definition nicht vollstaendig parst — die Zeile bleibt
    *  startbar (der Preflight zeigt den echten Fehler), deutet ihn aber schon hier an. */
   problem: string | null;
@@ -205,12 +206,19 @@ export interface ModelsVM {
   settingsLabel: string;
 }
 
+/** Eine Zeile der Dateiliste: Pfad, was sich getan hat (`null`: unbekannt), und bei einer Änderung beide Stände. */
+export interface SummaryFileVM {
+  path: string;
+  note: string | null;
+  change: { before: string; after: string; label: string } | null;
+}
+
 export interface SummaryVM {
   /** Bei Verlauf-Karten der Crew-Name, sonst null (Crews-Done kennt seine Crew im Header). */
   teamName: string | null;
   heading: string;
   filesText: string;
-  files: string[];
+  files: SummaryFileVM[];
   durationText: string;
   abortNote: string | null;
   primaryLabel: string;
@@ -307,6 +315,7 @@ function buildCrewsBody(runState: RunState, teams: TeamInfo[], nowMs: number, st
         ? t("panel.idle.never")
         : `${t(`panel.status.${tm.lastRun.status}`)} · ${formatRelative(nowMs, tm.lastRun.when)}${lastRunReason(tm.lastRun)}`,
       runLabel: t("panel.idle.run"),
+      editLabel: t("panel.idle.edit"),
       problem: tm.problem,
       models: buildModelsVM(tm.models ?? [], tm.lastRun?.models ?? []),
     })),
@@ -386,12 +395,21 @@ function buildStatusLine(s: RunningState): StatusLineVM {
 
 // ── Summary-Mapping (live Done vs. persistenter Verlauf) ──────────────────────
 
+function summaryFiles(result: RunResult, writes: string[]): SummaryFileVM[] {
+  if (result.changes === undefined) return writes.map((path) => ({ path, note: null, change: null }));
+  return result.changes.map(({ path, kind, before, after }) => ({
+    path,
+    note: t(`panel.file.${kind}`),
+    change: kind !== "new" && kind !== "unchanged" && before !== null && after !== null && before !== after ? { before, after, label: t("panel.file.showChange") } : null,
+  }));
+}
+
 function summaryFromResult(result: RunResult, writes: string[], abortRequested: boolean): SummaryVM {
   return {
     teamName: null,
     heading: t(`panel.status.${result.status}`),
     filesText: t("panel.done.filesWritten", result.writes),
-    files: writes,
+    files: summaryFiles(result, writes),
     durationText: t("panel.done.duration", result.durationS),
     abortNote: abortNote(result.status, abortRequested),
     primaryLabel: result.status === "ok" || (result.writes === 0 && result.emptyCollector != null) ? t("panel.openLog") : t("panel.viewFailure"),

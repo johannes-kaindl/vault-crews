@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/css.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/css.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — das CSS des Plugins (Welle 42): die eigenen Regeln zwischen den Kit-Konstanten der Bausteine, die Lauf-Panel, Modale und Einstellungs-Tab zeichnen. Das Kit injiziert kein CSS: das Plugin kopiert
 // `VAULT_CREWS_CSS` mit Kopf in seine `styles.css` (`npm run styles`); der Verdrahtungstest des Plugins vergleicht beide. Die Reihenfolge entspricht der bisherigen `styles.css` (Kaskade). Nur Theme-Variablen (UI-STANDARD §3).
 import { MODAL_TITLE_CSS } from "../../kit-obsidian/confirm";
@@ -195,6 +195,11 @@ const OWN_4 = `
   flex-direction: column;
   gap: var(--size-4-1);
 }
+.vault-crews-team-buttons { display: flex; flex-wrap: wrap; gap: var(--size-4-2); }
+.vault-crews-team-problem-text { color: var(--text-warning); font-size: var(--font-ui-smaller); }
+.vault-crews-file { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--size-4-1) var(--size-4-2); }
+.vault-crews-file-note { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.vault-crews-file-change { flex-basis: 100%; font-size: var(--font-ui-smaller); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .vault-crews-summary-actions {
   display: flex;
   gap: var(--size-4-2);

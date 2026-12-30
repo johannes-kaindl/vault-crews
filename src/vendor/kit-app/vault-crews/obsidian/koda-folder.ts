@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/koda-folder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/koda-folder.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Der Ordner von koda-agent, frisch je Aufruf: aus den Einstellungen des geladenen Plugins, sonst aus seiner `data.json` (ein abgeschaltetes Koda behält seine Skills), ohne diese Datei der Standard.
  *  Gelesen wird nur das eine Feld `kodaFolder`; koda-agent bietet dafür keine API. */
 import type { App } from "obsidian";
@@ -8,6 +8,7 @@ import { normalizeVaultDir } from "../../../kit/vault-path";
 import { KODA_DEFAULT_FOLDER, KODA_PLUGIN_ID } from "../../../kit/koda-protected";
 import { AGENT_LIBRARY_DEFAULT_FOLDER } from "../../../kit/agent-library";
 import { isRecord } from "../../../kit/is-record";
+import { pluginWaits } from "../../../kit-obsidian/plugin-api";
 
 const folderIn = (data: unknown, key: "kodaFolder" | "libraryFolder"): string | null => {
   if (!isRecord(data)) return null;
@@ -28,7 +29,8 @@ export async function libraryFolderOf(app: App): Promise<string> {
 
 async function kodaSettingFolder(app: App, key: "kodaFolder" | "libraryFolder", fallback: string): Promise<string> {
   const registry = (app as unknown as { plugins?: { plugins?: Record<string, { settings?: unknown } | undefined> } }).plugins?.plugins;
-  const loaded = registry !== undefined && Object.prototype.hasOwnProperty.call(registry, KODA_PLUGIN_ID) ? folderIn(registry[KODA_PLUGIN_ID]?.settings, key) : null;
+  // Wartet Koda auf eine lesbare data.json, stehen an seinem `settings` Vorgaben: dann entscheidet die Datei, und solange sie unlesbar ist, wirft das Lesen unten.
+  const loaded = registry !== undefined && !pluginWaits(app, KODA_PLUGIN_ID) && Object.prototype.hasOwnProperty.call(registry, KODA_PLUGIN_ID) ? folderIn(registry[KODA_PLUGIN_ID]?.settings, key) : null;
   if (loaded !== null) return loaded;
   const path = `${app.vault.configDir}/plugins/${KODA_PLUGIN_ID}/data.json`;
   // Den Standard gibt es nur, wenn die Datei fehlt: eine vorhandene, unlesbare kann einen anderen Ordner nennen. Dann wirft die Funktion,
@@ -41,7 +43,10 @@ async function kodaSettingFolder(app: App, key: "kodaFolder" | "libraryFolder", 
     return fallback;
   }
   try {
-    return folderIn(JSON.parse(text) as unknown, key) ?? fallback;
+    const data = JSON.parse(text) as unknown;
+    // Lesbares JSON, das keine Einstellungen sind: Koda startet damit auch nicht (`external-settings`).
+    if (data !== null && !isRecord(data)) throw new Error("not an object");
+    return folderIn(data, key) ?? fallback;
   } catch (e) {
     throw new Error(t("run.kodaUnreadable", path, errorMessage(e)));
   }

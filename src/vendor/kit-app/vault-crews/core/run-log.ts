@@ -1,6 +1,6 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/run-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/run-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from '../../../kit/i18n';
-import { activeMs } from './run-result';
+import { activeMs, writtenCount } from './run-result';
 import type { ActionOutcome, ErrorKind, NoteRecord, RunState, TaskRecord } from './types';
 
 export const ERROR_KINDS: readonly ErrorKind[] = [
@@ -34,7 +34,7 @@ function frontmatterLines(state: RunState): string[] {
   if (state.pendingSince !== undefined) lines.push(`pending_since: ${iso(state.pendingSince)}`);
   if (state.decidedAt !== undefined) lines.push(`decided_at: ${iso(state.decidedAt)}`);
   if (isUndoable(state)) lines.push('undoable: true');
-  lines.push(`writes: ${state.writeRegister.length}`, `llm_calls: ${state.llmCalls}`);
+  lines.push(`writes: ${writtenCount(state)}`, `llm_calls: ${state.llmCalls}`);
   if (state.endedAt !== null) lines.push(`duration_s: ${Math.round(activeMs(state) / 1000)}`);
   lines.push(`model: ${state.model}`);
   if (state.alwaysOnThinker) lines.push('always_on_thinker: true');

@@ -1,9 +1,18 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from "../../../kit/i18n";
 import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
-import { normalizePath, TFile, TFolder, type App } from "obsidian";
+import { editFrontmatter } from "../../../kit-obsidian/edit-frontmatter";
+import { editNote, NoteNotSavedError } from "../../../kit-obsidian/edit-note";
+import { flushNote } from "../../../kit-obsidian/note-flush";
+import { editedNoteText, newNoteText } from "../../../kit-obsidian/foreign-note";
+import { unquietValue } from "../../../kit/quiet-marks";
+import { sameNoteText } from "../../../kit/note-edit";
+import { obsidianWritePorts } from "../../../kit-obsidian/write-ports";
+import { isRecord } from "../../../kit/is-record";
+import { noteName } from "../../../kit/rel-path";
+import { getFrontMatterInfo, normalizePath, parseYaml, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
-import type { MetadataPort, VaultPort } from "../core/ports";
+import { WriteUnsavedError, type MetadataPort, type VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
 import { linksFollowMoves } from "../../../kit-obsidian/link-update-setting";
 import { vaultAdapterPort, type VaultAdapterPort } from "../../../kit-obsidian/vault-adapter-port";
@@ -31,25 +40,58 @@ export class ObsidianVaultPort implements VaultPort {
     return f;
   }
 
+  /** Eine offene Notiz wird vorher gesichert: Der Lauf sieht, was die Person sieht, und das Vorabbild für das Rückgängig enthält es. Kommt sie nicht zur Ruhe, wirft es mit ihrem Namen. */
   async read(path: string): Promise<string> {
-    return this.app.vault.read(this.file(path));
+    const f = this.file(path);
+    if (f.extension === "md") await flushNote(this.app, f.path);
+    return this.app.vault.read(f);
   }
 
   /** Legt genau den geprüften Pfad an (write_scope, Denylist und Undo-Vorabbild hängen an ihm), deshalb nicht über `createNote`, das den Namen
    *  ein zweites Mal durch `safeFileName` schickt, sondern über Kit `createExclusive`: nie überschreiben, auch nicht bei gleichzeitigem Anlegen. */
-  async create(path: string, content: string): Promise<void> {
-    const np = normalizePath(path);
-    if ((await createExclusive(this.app, np, content)) === null) throw new Error(`vault-crews: ${t('port.exists', np)}`);
+  async create(path: string, content: string): Promise<string> {
+    const np = normalizePath(path), text = newNoteText(np, content, "foreign");
+    if ((await createExclusive(this.app, np, text)) === null) throw new Error(`vault-crews: ${t('port.exists', np)}`);
+    return text;
   }
 
   async modify(path: string, content: string): Promise<void> {
-    await this.app.vault.modify(this.file(path), content);
+    const f = this.file(path), text = newNoteText(f.path, content, "foreign");
+    // Eine Notiz wie bei `process` über `editNote`: Ist sie offen, legte Obsidians nächstes Sichern sonst den alten Text wieder darüber.
+    if (f.extension === "md") await editNote(this.app, f, () => text);
+    else await this.app.vault.modify(f, text);
   }
 
+  /** Führt ein Schreiben aus. Scheitert nur das Sichern, trägt der offene Editor die Änderung schon: Dann wirft es `WriteUnsavedError` statt des Fehlers von `editNote`. */
+  private async orUnsaved<T>(path: string, act: () => Promise<T>, text: () => string | null): Promise<T> {
+    const inEditor = (): string | null => obsidianWritePorts(this.app).editorFor(path)?.getValue() ?? null;
+    const before = inEditor();
+    try {
+      return await act();
+    } catch (e) {
+      const now = inEditor();
+      if (!(e instanceof NoteNotSavedError) || now === null || now === before) throw e;
+      throw new WriteUnsavedError(t('port.unsaved', noteName(path)), text());
+    }
+  }
+
+  /** Eine Notiz geht über `editNote`: im offenen Editor, sonst an der Datei, und Rückkehr heißt, die Änderung steht auf der Platte. Alles andere (Sperre, Zustand) hat keinen Editor. */
   async process(path: string, fn: (content: string) => string): Promise<string> {
+    const f = this.file(path);
+    if (f.extension === "md") {
+      let left: string | null = null;
+      const { after } = await this.orUnsaved(f.path, () => editNote(this.app, f, (text) => (left = editedNoteText(f.path, text, fn(text), "foreign"))), () => left);
+      // Der Editor führt `\n`, die Datei vielleicht `\r\n`: Zurück kommt die Fassung der Datei, denn an ihr misst der Lauf später, ob jemand anderes geschrieben hat. Geschrieben ist hier schon.
+      try {
+        const disk = await this.app.vault.read(f);
+        return sameNoteText(disk, after) ? disk : after;
+      } catch {
+        return after;
+      }
+    }
     // `vault.process` gibt den BOM mit, `vault.read` nicht: `fn` muss denselben Text sehen wie `read`, sonst gilt die Datei als fremd geändert.
     const strip = (text: string): string => text.replace(/^\uFEFF/, "");
-    const after = await this.app.vault.process(this.file(path), (raw) => {
+    const after = await this.app.vault.process(f, (raw) => {
       const content = strip(raw);
       const next = fn(content);
       return next === content ? raw : next;
@@ -77,13 +119,12 @@ export class ObsidianVaultPort implements VaultPort {
     remove: string[],
     add?: Record<string, (string | number)[]>,
   ): Promise<void> {
+    // Kit `editFrontmatter`: ändert wie Obsidian nur den YAML-Block (Spec §2.5: nie ganzes Frontmatter re-serialisieren), aber über den offenen Editor, sonst legte dessen Sichern den alten Kopf darüber.
     const f = this.file(path);
-    // processFrontMatter patcht nur den YAML-Block und lässt alle anderen Bytes
-    // der Datei unangetastet (Spec §2.5: nie ganzes Frontmatter re-serialisieren).
-    await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
+    await this.orUnsaved(f.path, () => editFrontmatter(this.app, f, (fm) => {
       for (const [key, value] of Object.entries(set)) fm[key] = value; // set: auch null-Werte
       for (const key of remove) delete fm[key];                        // remove: Key verschwindet
-      // add: Vereinigung aus dem Stand, den Obsidian HIER übergibt (nicht aus einem vorher gelesenen), exakt und ohne Normalisierung.
+      // add: Vereinigung aus dem Stand, den der Schreibzug HIER übergibt (nicht aus einem vorher gelesenen), exakt und ohne Normalisierung.
       for (const [key, values] of Object.entries(add ?? {})) {
         const before = fm[key];
         let merged: unknown[];
@@ -91,10 +132,10 @@ export class ObsidianVaultPort implements VaultPort {
         else if (Array.isArray(before)) merged = [...(before as unknown[])];
         else if (typeof before === "string" || typeof before === "number") merged = [before];
         else throw new Error(`vault-crews: ${t('port.notAList', key)}`);
-        for (const v of values) if (!merged.includes(v)) merged.push(v);
+        for (const v of values) if (!merged.some((m) => m === v || unquietValue(m) === v)) merged.push(v);
         fm[key] = merged;
       }
-    });
+    }, [...Object.keys(set), ...Object.keys(add ?? {})]), () => null);
   }
 
   /** Verschiebt über `fileManager.renameFile`, damit Obsidian die Links auf die Notiz nachzieht (`vault.rename` täte es nicht). Der Zielpfad muss frei
@@ -158,6 +199,17 @@ export class ObsidianMetadataPort implements MetadataPort {
     const cache = this.app.metadataCache.getFileCache(f);
     // Rohes Cache-Objekt durchreichen — Normalisierung/Kopie macht der Collector (core).
     return cache?.frontmatter ?? null;
+  }
+
+  frontmatterIn(text: string): Record<string, unknown> | null {
+    const info = getFrontMatterInfo(text);
+    if (!info.exists) return null;
+    try {
+      const fields: unknown = parseYaml(info.frontmatter);
+      return isRecord(fields) ? fields : null;
+    } catch {
+      return null; // kaputtes YAML: auch der Cache führt dann keine Eigenschaften
+    }
   }
 
   /** Tags aus `cache.tags` (im Text) und `cache.frontmatter.tags` (Liste oder Text mit Komma/Leerraum), ohne `#`, je Notiz einmal.

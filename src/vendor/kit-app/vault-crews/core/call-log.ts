@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/call-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/call-log.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Mitschnitt je Modellaufruf (`calls.jsonl.gz`): rein, kein `obsidian`-Import.
  *
  *  Die Aufzeichnung geschieht am Draht (Kit `recordingTransport`, in `main.ts` um die Transporte des Chat-Clients gelegt); dieser Baustein
@@ -9,7 +9,7 @@
  *  (Quelle: focus-crew, Erweiterung 7). */
 import { isTruncated } from '../../../kit/sampling-profiles';
 import type { TransportExchange } from '../../../kit/recording-transport';
-import { redactKeysInValue, redactText } from '../../../kit/redact';
+import { publicUrl, redactKeysInValue, redactText, WIDE_REDACT_RULES } from '../../../kit/redact';
 import { isPlainObject } from '../../../kit/settings_schema';
 import { serializeJsonlLine } from '../../../kit/jsonl';
 
@@ -148,7 +148,8 @@ export function buildCallEntries(exchanges: readonly TransportExchange[], outcom
 			gestartet: new Date(x.startedAt).toISOString(),
 			dauer_s: Math.round(Math.max(0, x.endedAt - x.startedAt)) / 1000,
 			status,
-			anfrage: { url: x.url, body: x.body },
+			// Die Adresse ohne Benutzer, Passwort und Abfrage: der Mitschnitt liegt als Datei im Vault.
+			anfrage: { url: publicUrl(x.url).url, body: x.body },
 			antwort: { http_status: x.status, body: parseBody(x.raw), roh: x.raw },
 			content: r?.content ?? '',
 			reasoning,
@@ -160,13 +161,13 @@ export function buildCallEntries(exchanges: readonly TransportExchange[], outcom
 }
 
 /** Schwärzt eine Zeile für den Vault: `content` und `reasoning` tragen die Klartext-Originale (der Kit-Client setzt Geheimnisse aus den Notizen nach der Antwort wieder
- *  ein), deshalb zuerst mit den Standardregeln des Kits, die er vor dem Senden anwendet; dann die ganze Zeile mit der Schlüsselliste der Endpunkte
+ *  ein), deshalb zuerst mit dem weiten Regelsatz des Kits (mehr als vor dem Senden: Die Zeile wird nur gelesen); dann die ganze Zeile mit der Schlüsselliste der Endpunkte
  *  (`redactKeysInValue`, wie `persist()`). Wirft fail-closed (kein JSON-Abbild): der Aufrufer macht daraus `RedactionFailed`. */
 export function redactCallEntry(entry: CallLogEntry, keys: readonly (string | undefined)[]): CallLogEntry {
 	const masked: CallLogEntry = {
 		...entry,
-		content: redactText(entry.content).text,
-		reasoning: redactText(entry.reasoning).text,
+		content: redactText(entry.content, WIDE_REDACT_RULES).text,
+		reasoning: redactText(entry.reasoning, WIDE_REDACT_RULES).text,
 	};
 	return redactKeysInValue(masked, keys);
 }

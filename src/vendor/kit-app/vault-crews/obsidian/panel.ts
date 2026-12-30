@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/panel.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Run-Panel (Spec §6.2 + UI-STANDARD §4): ein einziger View mit interner
 // Tab-Navigation (Titel → Hub-Tab-Leiste mit Panels → optionale Statuszeile). Die Tab-Leiste
 // ist der Kit-Hub (`buildHubInto`); die View hält runState (aus Orchestrator-Events), den
@@ -10,6 +10,8 @@
 // DOM ausschließlich über createEl/createDiv/createSpan — nie HTML-String-Zuweisung.
 import { ItemView, setIcon, type WorkspaceLeaf } from "obsidian";
 import { buildStatus, paintStatus } from "../../../kit-obsidian/status-indicator";
+import { renderRedline } from "../../../kit-obsidian/redline";
+import { diffWords, wordDiffSegments } from "../../../kit/word-diff";
 import { t } from "../../../kit/i18n";
 import { buildHubInto, type HubController, type HubPanel } from "../../../kit-obsidian/hub";
 import { buildStreamArea, type StreamArea } from "../../../kit-obsidian/stream-area";
@@ -50,6 +52,8 @@ export interface PanelHost {
   abortCurrentRun(): void;
   undoLastRun(): void;
   openLog(): void;
+  openResultNote(path: string, ev: MouseEvent): void;
+  editCrew(teamId: string): void;
   installExamples(): void;
   getLastRunSummary(): RunSummary | null;
   openCrewLog(teamId: string): void;
@@ -336,9 +340,14 @@ export class RunPanelView extends ItemView {
           }
           nameEl.createSpan({ text: team.name });
           row.createDiv({ cls: "vault-crews-team-desc", text: team.description });
+          // Als Text, nicht nur im Tooltip: am Telefon gibt es kein Überfahren.
+          if (team.problem !== null) row.createDiv({ cls: "vault-crews-team-problem-text", text: team.problem });
           row.createDiv({ cls: "vault-crews-team-status", text: team.statusText });
-          const runBtn = row.createEl("button", { cls: "vault-crews-run", text: team.runLabel });
+          const buttons = row.createDiv({ cls: "vault-crews-team-buttons" });
+          const runBtn = buttons.createEl("button", { cls: "vault-crews-run", text: team.runLabel });
           runBtn.addEventListener("click", () => { this.host.runCrew(team.id); });
+          const editBtn = buttons.createEl("button", { cls: "vault-crews-edit", text: team.editLabel });
+          editBtn.addEventListener("click", () => { this.host.editCrew(team.id); });
           // Nur lesend: welches Modell und welche Denkstufe jeder Agent bekommt. Kein Dropdown, kein Schalter (Modell und Denkstufe
           // stehen je Agent in der Persona; ein Schalter änderte nur den Rückfall und stimmte für jede Persona mit eigenem `model:` nicht).
           if (team.models !== null) {
@@ -415,9 +424,13 @@ export class RunPanelView extends ItemView {
     card.createDiv({ cls: "vault-crews-summary-files", text: s.filesText });
     if (s.files.length > 0) {
       const files = card.createDiv({ cls: "vault-crews-files" });
-      for (const path of s.files) {
-        // `.internal-link` + `href` = Vault-Pfad: Obsidian löst Klicks global auf.
-        files.createEl("a", { cls: "internal-link", text: path, attr: { href: path } });
+      for (const file of s.files) {
+        const row = files.createDiv({ cls: "vault-crews-file" });
+        // In der Seitenleiste fängt Obsidian den Klick auf einen `.internal-link` nicht selbst: hier wird geöffnet.
+        const link = row.createEl("a", { cls: "internal-link", text: file.path, attr: { href: file.path } });
+        link.addEventListener("click", (ev) => { ev.preventDefault(); this.host.openResultNote(file.path, ev); });
+        if (file.note !== null) row.createSpan({ cls: "vault-crews-file-note", text: file.note });
+        if (file.change !== null) this.renderChange(row, file.change);
       }
     }
     card.createDiv({ cls: "vault-crews-summary-duration", text: s.durationText });
@@ -435,6 +448,19 @@ export class RunPanelView extends ItemView {
     const nextRow = card.createDiv({ cls: "vault-crews-next-action" });
     nextRow.createSpan({ cls: "vault-crews-next-action-label", text: s.nextActionLabel });
     nextRow.createSpan({ cls: "vault-crews-next-action-text", text: s.nextActionText });
+  }
+
+  /** Die Änderung einer Datei zum Aufklappen; der Vergleich wird erst dann gerechnet. */
+  private renderChange(row: HTMLElement, change: { before: string; after: string; label: string }): void {
+    const details = row.createEl("details", { cls: "vault-crews-file-change" });
+    details.createEl("summary", { text: change.label });
+    let drawn = false;
+    details.addEventListener("toggle", () => {
+      if (drawn || !details.open) return;
+      drawn = true;
+      const { changes } = diffWords(change.before, change.after);
+      renderRedline(details, wordDiffSegments(change.before, change.after, changes), { labels: { del: t("panel.file.removed"), ins: t("panel.file.added") } });
+    });
   }
 
   /** Persistente Statuszeile am Panel-Boden, außerhalb des Hub-Roots (nur während eines Laufs): trägt den

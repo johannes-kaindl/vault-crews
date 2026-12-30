@@ -1,15 +1,16 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Port-Interfaces (Dependency-Inversion): der pure-Layer kennt nur diese Verträge;
  *  Obsidian-/Node-Implementierungen leben in src/obsidian/. Quelle: Interface-Skelett (bindend). */
 import type { ActionOutcome, FmValue, RunResult } from './types';
 import type { EndpointConfig } from '../../../kit/endpoint_config';
-import type { BackendId, Deviation, FamilyId, ResponseFacts, ThinkingLevel } from '../../../kit/sampling-profiles';
+import type { BackendId, Deviation, FamilyId, ResponseFacts, ThinkingLevel, ModelProfile } from '../../../kit/sampling-profiles';
 
 export interface VaultPort {
 	read(path: string): Promise<string>;
-	create(path: string, content: string): Promise<void>;
+	/** Legt die Datei an und liefert den geschriebenen Text: In einer Notiz bleibt Text aus dem Modell Text (Kit `foreign-note`), und der Lauf merkt sich, was in der Datei steht. */
+	create(path: string, content: string): Promise<string>;
 	modify(path: string, content: string): Promise<void>;
-	/** Lesen-Ändern-Schreiben in einem Zug (`vault.process`): `fn` bekommt den Stand im Augenblick des Schreibens, ist rein (kann wiederholt laufen) und liefert den neuen Inhalt;
+	/** Lesen-Ändern-Schreiben in einem Zug (bei einer Notiz Kit `editNote`, sonst `vault.process`): `fn` bekommt den Stand im Augenblick des Schreibens, ist rein (kann wiederholt laufen) und liefert den neuen Inhalt;
 	 *  liefert es den Stand unverändert, wird nichts geschrieben. Zurück kommt, was danach in der Datei steht. */
 	process(path: string, fn: (content: string) => string): Promise<string>;
 	append(path: string, content: string): Promise<void>;
@@ -40,9 +41,21 @@ export interface VaultPort {
 	remove(path: string): Promise<void>;
 }
 
+/** Die Änderung steht schon im offenen Editor, Obsidian konnte sie aber nicht sichern: Sie kommt mit einem späteren Sichern auf die Platte. Der Schritt ist gescheitert, die Notiz gilt trotzdem als
+ *  berührt, sonst ließe das Rückgängig sie stehen. `text`: der Stand, den der Zug dort ließ; `null`, wenn er nicht bekannt ist. */
+export class WriteUnsavedError extends Error {
+	constructor(message: string, readonly text: string | null) {
+		super(message);
+		this.name = 'WriteUnsavedError';
+	}
+}
+
 export interface MetadataPort {
 	listMarkdownFiles(folder: string): Promise<string[]>;
+	/** Aus Obsidians Metadaten-Cache, der einem Schreiben hinterherhinkt. Wer daneben den Text liest und beides vergleicht oder weitergibt, nimmt `frontmatterIn`. */
 	getFrontmatter(path: string): Promise<Record<string, unknown> | null>;
+	/** Die Eigenschaften im gelesenen Text, mit denselben Typen wie im Cache; `null` ohne Kopf und bei einem, der sich nicht als Eigenschaften lesen lässt. */
+	frontmatterIn(text: string): Record<string, unknown> | null;
 	/** Text nach dem Frontmatter, wie ein Programm ihn liest: offene Änderungsmarken in abgelehnter Form (`pure/machine-read`). Nie zurückschreiben. */
 	getBody(path: string): Promise<string>;
 	/** Alle Tags des Vaults (ohne `#`) mit der Zahl der Notizen, die sie tragen; Reihenfolge unbestimmt. */
@@ -87,7 +100,7 @@ export interface LlmStreamResult {
  *  implementiert es (main.ts); der Orchestrator wählt den Endpunkt per Failover selbst,
  *  deshalb kann die Antwort erst nach `checkEndpointAndModel` eingeholt werden. */
 export interface RequestPort {
-	describe(model: string): { family: FamilyId | null; sentModel: string };
+	describe(model: string): { family: FamilyId | null; sentModel: string; profile?: ModelProfile };
 	/** Wirft nie; `unknown`, wenn nichts erkannt wird. */
 	backendOf(endpoint: EndpointConfig): Promise<BackendId>;
 	recordRequest(params: Record<string, number | string>): void;

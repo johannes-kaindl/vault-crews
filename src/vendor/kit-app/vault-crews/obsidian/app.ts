@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/app.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Vault Crews — die Verdrahtung der App: Ports, Einstellungen, Texte, Befehle, Lauf-Panel, Crash-Recovery und die Ein-Lauf-Ausführung. Sie entscheidet nichts über den Lauf-Ablauf (das lebt im puren
 // Orchestrator, `../core/orchestrator`), sondern baut die Ports genau einmal, hält die Lauf-Schlange und leitet die Ereignisse an Panel, Statusleiste und Notices weiter. Aus vault-crews@0.34.0 `src/main.ts` gehoben (Welle 42).
 //
@@ -63,10 +63,12 @@ import { revealCrewFolder } from "./reveal-crew-folder";
 import { crewsCliActions, crewsCliState, type CrewsCliHost } from "./cli";
 import { registerCliActions } from "../../../kit-obsidian/cli-actions";
 import { confirmAction } from "../../../kit-obsidian/confirm";
+import { startedOver } from "../../../kit-obsidian/external-settings";
 import { safeFileName } from "../../../kit-obsidian/safe-file-name";
 import { installExampleCrews, planExampleCrews } from "../core/install-examples";
 import { findEndpointManager } from "../../../kit-obsidian/endpoint-source";
-import { resolveEndpointSource, type EndpointSourceResult } from "../../../kit/endpoint-source";
+import { LLM_ENDPOINT_MANAGER_PLUGIN_ID, resolveEndpointSource, type EndpointSourceResult } from "../../../kit/endpoint-source";
+import { pluginWaits } from "../../../kit-obsidian/plugin-api";
 import { sanitizeRequestSettings, type FamilyId } from "../../../kit/sampling-profiles";
 import { adoptUnknownOverrides } from "../../../kit/unknown-overrides";
 import { createRequestSession, type RequestSession } from "../../../kit-obsidian/request-session";
@@ -74,6 +76,7 @@ import type { RequestSectionState } from "../../../kit-obsidian/request-section"
 import { cachedProbe, fetchEndpointContext } from "../../../kit-obsidian/backend-probe";
 import { hydrateLocalEndpoints, prepareLocalEndpoints } from "../../../kit-obsidian/endpoint-secrets";
 import { createRequestPort } from "./request-port";
+import { managerProfile } from "../../../kit/endpoint-source";
 import { installFolderHide, type FolderHideHandle } from "../../../kit-obsidian/folder-hide";
 import { createStatusBarItem, statusBarEnabled, type StatusBarItemHandle } from "../../../kit-obsidian/status-bar-item";
 import { NOTICE_WITH_LINK_MS, showNoticeWithLink } from "./run-notice";
@@ -108,7 +111,6 @@ import { realClock, type ClockPort } from "../../../kit/clock";
 import type { AgentDef, ErrorKind, LlmTaskDef, RunLimits, RunResult, RunStatus, TaskModel } from "../core/types";
 import type { CrewInfo, CrewRunStatus } from "../../../kit/vault-crews-source";
 import { isLoopbackHost } from "../../../kit/loopback";
-import { settingsUnread } from "../../../kit-obsidian/external-settings";
 
 /** Feste V1-Grenzen, die die Settings-UI (bewusst) nicht exponiert. */
 const MAX_NOTE_BYTES = 65_536;
@@ -148,6 +150,10 @@ const CREW_REFRESH_DELAY_MS = 400;
  *  Lauf-Status wird erst in getTeams() aus `lastRuns` dazugemischt. */
 interface TeamListEntry {
   id: string;
+  /** Die Crew-Datei, für „Bearbeiten“. */
+  path: string;
+  /** Ordner, aus denen die Collector-Tasks lesen; fehlt einer, sagt die Karte es vor dem Start. */
+  folders: string[];
   name: string;
   description: string;
   /** Erste Meldung, falls parseTeamDef scheitert — die Zeile bleibt startbar, deutet den
@@ -198,6 +204,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     probe: (url, model) => cachedProbe(url, model),
     session: this.requestSession,
     familyResolved: (family) => { this.adoptOverrides(family); },
+    profile: (model, sentModel) => (this.managerSource?.kind === "manager" ? managerProfile(findEndpointManager(this.app), model, sentModel) : undefined),
   });
   private clock!: ClockPort;
 
@@ -274,8 +281,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   /** Versteckt den Crew-Ordner im Explorer oder gibt ihn frei. Kosmetisch: scheitert es,
-   *  bleibt der Ordner sichtbar — nie ein Grund, das Laden abzubrechen. Das Fenster mit dem
-   *  Datei-Explorer ist `rootSplit.doc`, bewusst NICHT `activeDocument` (Kit `folder-hide`). */
+   *  bleibt der Ordner sichtbar — nie ein Grund, das Laden abzubrechen. Welche
+   *  Dokumente das Blatt braucht, weiß das Kit (`folder-hide`). */
   applyFolderHide(): void {
     // Ein spät endender Lauf speichert noch (`onRunFinished`): nach dem Entladen wird nichts mehr eingehängt.
     if (this.queue.unloaded) return;
@@ -285,7 +292,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       return;
     }
     this.folderHide = installFolderHide(
-      this.app.workspace.rootSplit.doc,
+      this.app,
       crewRoot,
       hideCrewFolder,
       (err) => console.error("vault-crews: applyFolderHide failed — crew folder stays visible (cosmetic)", err),
@@ -296,6 +303,10 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
 
   async loadSettings(): Promise<void> {
     this.readSettings((await this.plugin.loadData()) as Record<string, unknown> | null);
+    if (startedOver(this.plugin)) {
+      this.settings.runSchedules = false;
+      await this.saveSettings();
+    }
   }
 
   /** data.json kam von außen (Sync): derselbe Prüfweg wie beim Start, ohne zu speichern. */
@@ -351,6 +362,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     this.settings.showStatusBar = statusBarEnabled(raw?.showStatusBar);
     // Mitschnitt: nur ein echtes `true` schaltet ihn ein (Standard aus; er dupliziert Notiztext in den Lauf-Ordner).
     this.settings.recordCalls = raw?.recordCalls === true;
+    this.settings.runSchedules = raw?.runSchedules !== false;
     // Die gespeicherten Anfrage-Einstellungen sind handeditierbar: was die Prüfung nicht besteht,
     // fällt auf das Profil zurück — und wird gemeldet, statt still zu verschwinden.
     const { settings: request, dropped } = sanitizeRequestSettings(raw?.request);
@@ -660,6 +672,8 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
   }
 
   heartbeatTick(now: number): void {
+    // Ausgeschaltet zählt keine Frist weiter, sonst liefe beim Einschalten sofort alles, was inzwischen fällig war.
+    if (!this.settings.runSchedules) { this.heartbeatLastStart.clear(); return; }
     const teams = this.teamCache.flatMap((tm) =>
       tm.intervalMinutes !== null && tm.problem === null ? [{ id: tm.id, intervalMinutes: tm.intervalMinutes }] : []);
     for (const id of dueByInterval(teams, this.heartbeatLastStart, now)) {
@@ -960,12 +974,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       ...(result.inputOutsideScope !== undefined ? { inputOutsideScope: result.inputOutsideScope } : {}),
       ...(result.models !== undefined ? { models: result.models.map((m) => ({ ...m })) } : {}),
     };
-    this.saveRuns();
-  }
-
-  /** Ein Lauf endet auch nach Zeitplan. War data.json beim Start nicht lesbar, bleibt der Zeiger nur im Speicher: gespeichert ersetzte er Endpunkte, Sperren und die übrigen Läufe. */
-  private saveRuns(): void {
-    if (!settingsUnread(this.plugin)) void this.saveSettings();
+    void this.saveSettings();
   }
 
   /** Notice nach dem Lauf, mit Klick-Weg zum Protokoll (run.md) dieses Laufs — ohne den
@@ -981,7 +990,9 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
     if (reason === "denied") return t("settings.connection.deniedEndpoints.blocked");
     // Der Kit-Text zu `unreachable` („antwortet nicht“) schickte zum Schlüsselbund; hier ist der Manager gar nicht da.
     if (reason === "unreachable" && findEndpointManager(this.app) === null) return t("run.choiceNoManager");
-    return reason ? managerErrorText(resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" }), reason) : null;
+    const strings = resolveLlmConnectionStrings({ lang: getLang() === "de" ? "de" : "en" });
+    if (reason === "unreachable" && pluginWaits(this.app, LLM_ENDPOINT_MANAGER_PLUGIN_ID)) return strings.endpointSource.managerWaits ?? null;
+    return reason ? managerErrorText(strings, reason) : null;
   }
 
   // ── PanelHost ──────────────────────────────────────────────────────────────
@@ -994,10 +1005,22 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
         name: tm.name,
         description: tm.description,
         lastRun: info ? { status: info.status, when: info.when, errorKind: info.errorKind ?? null, emptyCollector: info.writes === 0 ? info.emptyCollector ?? null : null, ...(info.models !== undefined ? { models: info.models } : {}) } : null,
-        problem: tm.problem,
+        problem: tm.problem ?? this.missingFolder(tm.folders),
         models: describeCrewModels(tm.agents, this.panelFallbackModel(), null),
       };
     });
+  }
+
+  /** Bei jedem Zeichnen geprüft, nicht beim Lesen der Crew: der Ordner kann seither angelegt worden sein. */
+  private missingFolder(folders: readonly string[] = []): string | null {
+    const missing = folders.find((f) => f !== "/" && this.app.vault.getFolderByPath(f) === null);
+    return missing === undefined ? null : t("crew.folderMissing", missing);
+  }
+
+  editCrew(teamId: string): void {
+    const path = this.teamCache.find((tm) => tm.id === teamId)?.path;
+    if (path === undefined) return;
+    void openNote(this.app, path).then((opened) => { if (!opened.ok) new Notice(t("notice.file.gone", path)); });
   }
 
   /** Das Modell der Endpunkt-Zeile, wie die Modellanzeige es nennt. Das Panel pingt nie: welcher Endpunkt beim Start aktiv ist, steht erst dort fest.
@@ -1046,6 +1069,14 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
 
   /** Öffnet die run.md des letzten Laufs EINER Crew (Klick auf eine Verlauf-Zeile) —
    *  Verallgemeinerung von openLastRunLog, das implizit den global jüngsten nimmt. */
+  /** Zeile der Ergebnis-Karte. Die Ansicht selbst bleibt stehen; Strg oder Cmd öffnet in einem neuen Tab. */
+  openResultNote(path: string, ev: MouseEvent): void {
+    // Genau diese Datei oder keine: ein Linkname fände sonst eine gleichnamige in einem anderen Ordner.
+    const file = this.app.vault.getFileByPath(path);
+    if (file === null) { new Notice(t("notice.file.gone", path)); return; }
+    void openNote(this.app, file, { event: ev }).then((opened) => { if (!opened.ok) new Notice(t("notice.file.gone", path)); });
+  }
+
   openCrewLog(teamId: string): void {
     void this.openCrewLogFor(teamId);
   }
@@ -1167,8 +1198,9 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       if (parsed.ok && folder === null) {
         const team = parsed.value;
         const agents = await this.readTeamAgents(team.tasks.filter((t): t is LlmTaskDef => t.kind === "llm"));
+        const folders = team.tasks.flatMap((task) => (task.kind === "collector" && typeof task.params.folder === "string" && task.params.folder.trim() !== "" ? [normalizePath(task.params.folder)] : []));
         return {
-          id, name: team.name, description: team.description, problem: null, intervalMinutes: team.intervalMinutes ?? null, agents,
+          id, path, folders, name: team.name, description: team.description, problem: null, intervalMinutes: team.intervalMinutes ?? null, agents,
           valid: true, acceptsNotes: acceptsNotes(team), writeScope: [...team.writeScope], review: team.review,
         };
       }
@@ -1178,13 +1210,13 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       if (fm !== null) {
         const name = typeof fm.name === "string" && fm.name.trim() !== "" ? fm.name.trim() : id;
         const description = typeof fm.description === "string" ? fm.description : "";
-        return { id, name, description, problem, intervalMinutes: null, agents: [], ...unparsed() };
+        return { id, path, folders: [], name, description, problem, intervalMinutes: null, agents: [], ...unparsed() };
       }
-      return { id, name: id, description: "", problem, intervalMinutes: null, agents: [], ...unparsed() };
+      return { id, path, folders: [], name: id, description: "", problem, intervalMinutes: null, agents: [], ...unparsed() };
     } catch {
       // rohes Lesen fehlgeschlagen → Slug-Fallback
     }
-    return { id, name: id, description: "", problem: null, intervalMinutes: null, agents: [], ...unparsed() };
+    return { id, path, folders: [], name: id, description: "", problem: null, intervalMinutes: null, agents: [], ...unparsed() };
   }
 
   /** Die Agenten der `llm`-Tasks (eine Zeile je Task), mit derselben `parseAgentDef` wie der Lauf. Ein Agent, der nicht lesbar ist oder nicht parst, fehlt
@@ -1226,7 +1258,7 @@ export class VaultCrewsApp implements SettingsHost, PanelHost {
       status: result.status, when, runId: result.runId, undoable: result.undoable, writes: result.writes,
       durationS: result.durationS, errorKind: result.errorKind, emptyCollector: null,
     };
-    this.saveRuns();
+    void this.saveSettings();
   }
 
   // ── Command-Implementierungen ──────────────────────────────────────────────

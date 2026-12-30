@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/index.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/index.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Vault Crews als App im Kit (Welle 42): lokale LLM-Agenten-Teams als deterministische Pipelines auf dem Vault (collector → llm → actions) mit git-freiem Rückgängig, Lauf-Panel, Einstellungs-Tab,
  *  Befehle, Lauf-Schlange, Obsidian-CLI und die Plugin-API v1 (Kit-Verträge `vault-crews-source` und `tool-provider`). Das Plugin trägt nur noch Manifest, `main.ts` (`extends Plugin`, ruft `mountVaultCrews`),
  *  `styles.css` (Kopie von `VAULT_CREWS_CSS` aus `./css`, nicht aus diesem Index), Doku, den GUI-Smoke und den Messrahmen; vendort wird `src/apps/vault-crews/` über `tools/kit-sync` nach `src/vendor/kit-app/vault-crews/`.
@@ -9,6 +9,7 @@ import type { Plugin } from "obsidian";
 import { VaultCrewsApp } from "./obsidian/app";
 import { exposeSeam } from "../../kit-obsidian/expose-seam";
 import { watchExternalSettings } from "../../kit-obsidian/external-settings";
+import { START_OVER } from "./strings";
 
 export { VAULT_CREWS_STRINGS, VAULT_CREWS_STRINGS_EN, VAULT_CREWS_STRINGS_DE } from "./strings";
 export { VaultCrewsApp } from "./obsidian/app";
@@ -36,8 +37,7 @@ export function attachVaultCrews(plugin: Plugin): VaultCrewsApp {
 export async function mountVaultCrews(plugin: Plugin): Promise<VaultCrewsApp> {
   const app = attachVaultCrews(plugin);
   // Vor dem ersten loadData: Sync vom anderen Gerät neu einlesen (Kit `external-settings`).
-  const external = watchExternalSettings(plugin, () => app.settings, (data) => { app.reloadSettings(data); });
-  await app.load();
-  external.ready();
+  const external = watchExternalSettings(plugin, () => app.settings, (data) => { app.reloadSettings(data); }, { startOver: START_OVER });
+  await external.start(() => app.load());
   return app;
 }

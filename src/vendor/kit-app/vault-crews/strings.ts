@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // UI-Strings des Plugins (EN kanonisch, DE Übersetzung) — registriert die vendorte
 // i18n-Engine (src/vendor/kit/i18n.ts). main.ts (Task 16b) ruft registerI18n() +
 // setLang(pickLang(getLanguage())) einmalig im onload auf, VOR addCommand/
@@ -86,6 +86,8 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "settings.area.safetyDesc": "What a run may write and how long it may take",
   "settings.area.request": "Request",
   "settings.area.requestDesc": "What a run sends to the model",
+  "settings.safety.runSchedules.name": "Run crews on their schedule",
+  "settings.safety.runSchedules.desc": "Crews with an interval in their team file start by themselves while Obsidian is open. Off: they only run when you start them.",
   "settings.safety.maxWrites.name": "Max writes per run",
   "settings.safety.maxWrites.desc":
     "Plugin-wide maximum number of files a single run may write. Teams may set a lower limit in their own file, but never a higher one. 0 stops all crews from writing.",
@@ -229,6 +231,8 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "panel.nextAction.emptyCollector": "The collector found 0 matching notes in {0} — check the folder/filter; the log names the source.",
   "panel.nextAction.partial": "Some steps were skipped — check the log for details.",
   "panel.idle.run": "Run",
+  "panel.idle.edit": "Edit",
+  "crew.folderMissing": "The folder {0} does not exist.",
   "panel.idle.never": "Never run",
   // Modelle je Crew (nur lesend): welches Modell und welche Denkstufe jeder Agent bekommt.
   "panel.models.heading": "Models",
@@ -245,6 +249,14 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "panel.models.managed": "{0}: the model the Endpoint Manager picks at the start · thinking {1}",
   "panel.models.lastUsed": "Last run: {0}: {1}",
   "panel.done.filesWritten": "{0} file(s) written",
+  "panel.file.new": "new",
+  "panel.file.changed": "changed",
+  "panel.file.unchanged": "unchanged",
+  "panel.file.moved": "moved",
+  "panel.file.showChange": "Show change",
+  "panel.file.removed": "Removed: {0}",
+  "panel.file.added": "Added: {0}",
+  "notice.file.gone": "{0} no longer exists.",
   "panel.done.duration": "{0}s",
   "panel.relative.justNow": "Just now",
   "panel.relative.minutesAgo": "{0}m ago",
@@ -425,6 +437,7 @@ export const VAULT_CREWS_STRINGS_EN: Record<string, string> = {
   "port.notFound": "file not found: {0}",
   "port.exists": "file already exists: {0}",
   "port.appendFailed": "appending failed: {0}",
+  "port.unsaved": "The change is already in the open note “{0}”, but it has not been saved yet. Look there before you try again, or it may end up there twice.",
   "port.notAList": "field '{0}' is neither a list nor text nor a number, nothing added",
   "prompt.jsonOnly": "Answer only with one JSON object in a ```json block, no explanations before or after.",
   "prompt.triageExample": "{\"items\": [{\"path\": \"Tasks/example.md\", \"set\": {\"priority\": \"medium\", \"tags\": [\"work\", \"note\"]}}]}",
@@ -606,7 +619,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   // --- Settings — Endpunkt-Status & Eingabe-Warnungen (kind/rule → lokalisiert) -----
 
   // --- Settings — Crews ---------------------------------------------------
-  "settings.crews.crewRoot.name": "Crew-Wurzelordner",
+  "settings.crews.crewRoot.name": "Crew-Ordner",
   "settings.crews.crewRoot.desc": "Vault-relativer Ordner mit Agenten, Teams und Lauf-Protokollen.",
   "settings.crews.installExamples.name": "Beispiel-Crews installieren",
   "settings.crews.installExamples.desc":
@@ -618,6 +631,8 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "settings.area.safetyDesc": "Wie viel ein Lauf schreiben darf und wie lange er dauern darf",
   "settings.area.request": "Anfrage",
   "settings.area.requestDesc": "Was ein Lauf an das Modell sendet",
+  "settings.safety.runSchedules.name": "Crews nach Zeitplan starten",
+  "settings.safety.runSchedules.desc": "Crews mit einem Intervall in ihrer Team-Datei starten von selbst, solange Obsidian offen ist. Aus: Sie laufen nur, wenn du sie startest.",
   "settings.safety.maxWrites.name": "Max. Schreibvorgänge pro Lauf",
   "settings.safety.maxWrites.desc":
     "Plugin-weites Höchstlimit für Dateien, die ein einzelner Lauf schreiben darf. Teams dürfen in ihrer eigenen Datei ein niedrigeres Limit setzen, aber nie ein höheres. 0 stoppt das Schreiben aller Crews.",
@@ -669,7 +684,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "notice.run.noActiveRun": "Derzeit läuft kein Lauf.",
   "notice.run.noTeams": "Keine Crews gefunden — zuerst die Beispiel-Crews installieren.",
   "notice.run.noLastRun": "Noch kein vorheriger Lauf — zuerst eine Crew ausführen.",
-  "notice.settingsUnavailable": "Die Einstellungen ließen sich hier nicht öffnen. Bitte über Einstellungen → Community-Plugins → Vault Crews öffnen.",
+  "notice.settingsUnavailable": "Die Einstellungen ließen sich hier nicht öffnen. Bitte über Einstellungen → Externe Erweiterungen → Vault Crews öffnen.",
 
   // --- Notices — Fehlerklassen-Text (1:1 zu core-ErrorKind, Spec §7) ------
   "notice.errorKind.endpoint_unreachable": "LM Studio starten oder den Endpunkt in den Einstellungen prüfen, dann erneut ausführen.",
@@ -758,6 +773,8 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "panel.nextAction.emptyCollector": "Der Collector fand 0 passende Notizen in {0} — Ordner/Filter prüfen; das Protokoll nennt die Quelle.",
   "panel.nextAction.partial": "Einige Schritte wurden übersprungen — Details im Log.",
   "panel.idle.run": "Ausführen",
+  "panel.idle.edit": "Bearbeiten",
+  "crew.folderMissing": "Den Ordner {0} gibt es nicht.",
   "panel.idle.never": "Noch nie gelaufen",
   "panel.models.heading": "Modelle",
   "panel.models.settings": "Rückfall-Modell in den Einstellungen ändern",
@@ -773,6 +790,14 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "panel.models.managed": "{0}: das Modell, das der Endpoint Manager beim Start wählt · Denken {1}",
   "panel.models.lastUsed": "Zuletzt benutzt: {0}: {1}",
   "panel.done.filesWritten": "{0} Datei(en) geschrieben",
+  "panel.file.new": "neu",
+  "panel.file.changed": "geändert",
+  "panel.file.unchanged": "unverändert",
+  "panel.file.moved": "verschoben",
+  "panel.file.showChange": "Änderung zeigen",
+  "panel.file.removed": "Entfernt: {0}",
+  "panel.file.added": "Eingefügt: {0}",
+  "notice.file.gone": "{0} gibt es nicht mehr.",
   "panel.done.duration": "{0}s",
   "panel.relative.justNow": "Gerade eben",
   "panel.relative.minutesAgo": "vor {0} Min.",
@@ -953,6 +978,7 @@ export const VAULT_CREWS_STRINGS_DE: Record<string, string> = {
   "port.notFound": "Datei nicht gefunden: {0}",
   "port.exists": "Datei existiert bereits: {0}",
   "port.appendFailed": "Anhängen fehlgeschlagen: {0}",
+  "port.unsaved": "Die Änderung steht schon in der geöffneten Notiz „{0}“, ist aber noch nicht gesichert. Sieh dort nach, bevor du es noch einmal versuchst, sonst steht sie vielleicht doppelt da.",
   "port.notAList": "Feld '{0}' ist weder Liste noch Text noch Zahl, nichts hinzugefügt",
   "prompt.jsonOnly": "Antworte ausschließlich mit einem JSON-Objekt in einem ```json-Block, keine Erklärungen davor oder danach.",
   "prompt.triageExample": "{\"items\": [{\"path\": \"Aufgaben/beispiel.md\", \"set\": {\"priority\": \"mittel\", \"tags\": [\"arbeit\", \"notiz\"]}}]}",
@@ -1078,3 +1104,9 @@ export const VAULT_CREWS_STRINGS = { en: VAULT_CREWS_STRINGS_EN, de: VAULT_CREWS
 export function registerI18n(): void {
   defineStrings(VAULT_CREWS_STRINGS);
 }
+
+/** Was ein Neubeginn mit Standardwerten kostet (Kit `external-settings`, `startOver`). */
+export const START_OVER = {
+  en: "Crews with a schedule then rest until you switch them on again in the settings under “Safety”. Choose your endpoint and add your denied endpoints again before you start any crew.",
+  de: "Crews mit Zeitplan ruhen danach, bis du sie in den Einstellungen unter „Sicherheit“ wieder einschaltest. Wähl deinen Endpunkt und trag deine gesperrten Endpunkte neu ein, bevor du eine Crew startest.",
+};

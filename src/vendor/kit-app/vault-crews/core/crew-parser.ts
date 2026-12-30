@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/crew-parser.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/crew-parser.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Parser + Preflight-Validierung für Agent-/Team-Definitionen aus dem Vault.
  *  Grundsatz (Spec §2.1/§3.1): ALLE Fehler sammeln, zeilenverständlich melden
  *  (`<datei>: <feld>: <problem>`), und zwar BEVOR irgendein LLM-Call passiert. */
@@ -373,7 +373,8 @@ export function parseAgentDef(path: string, fm: Record<string, unknown> | null, 
 		return undefined;
 	};
 	const temperature = numberField('temperature');
-	const maxTokens = numberField('max_tokens') ?? 2048;
+	const ownMaxTokens = numberField('max_tokens');
+	const maxTokens = ownMaxTokens ?? 2048;
 	// Zufallsstartwert: eine ganze Zahl ab 0 (die Spanne des Kits, `RANGES.seed`). Fehlt das Feld, gibt es keinen; alles andere ist ein Fehler, kein stilles Weglassen.
 	const agentSeed = fm.seed;
 	if (agentSeed !== undefined && !(typeof agentSeed === 'number' && Number.isSafeInteger(agentSeed) && agentSeed >= 0)) {
@@ -389,7 +390,7 @@ export function parseAgentDef(path: string, fm: Record<string, unknown> | null, 
 		value: {
 			id: noteName(path), name: name ?? '', model, ...(temperature !== undefined ? { temperature } : {}),
 			...(typeof agentSeed === 'number' ? { seed: agentSeed } : {}),
-			maxTokens, thinking, systemPrompt,
+			maxTokens, thinking, systemPrompt, ...(ownMaxTokens !== undefined ? { maxTokensSet: true as const } : {}),
 		},
 	};
 }

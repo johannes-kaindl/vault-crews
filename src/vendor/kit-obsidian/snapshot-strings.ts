@@ -1,11 +1,11 @@
-// vendored from obsidian-kit@0.169.0, src/obsidian/snapshot-strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/obsidian/snapshot-strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Texte (EN/DE) für das Zurückholen von Ständen: der Dialog je Lauf (`run-restore-modal`) und „Stände dieser Datei“ (`snapshot-browser`). Muster wie `redline-strings`:
  *  `strings: { lang: "de", title: "…" }` ist ein Teil-Merge über dem Default der Sprache; `state` wird je Eintrag zusammengeführt.
  *  Die Texte des Dialogs je Lauf stammen aus settings-assistant (`restore.*`), „seit dem Anwenden“ heißt hier „seit dem Lauf“. */
 import type { RunRestoreDecision } from "../kit/run-manifest";
 
 /** Zustand einer Zeile im Dialog: die Entscheidung des Rückhol-Plans ohne `done`, dazu `blocked` (der Pfad darf nicht beschrieben werden), `not-text` (die Datei ist kein UTF-8-Text und bleibt, wie sie ist) und `linked` (eine verlinkende Notiz ist kein UTF-8, deshalb wird nicht zurückgeschoben). */
-export type RunRestoreRowState = Exclude<RunRestoreDecision, "done"> | "blocked" | "not-text" | "linked";
+export type RunRestoreRowState = Exclude<RunRestoreDecision, "done"> | "blocked" | "unreadable" | "not-text" | "linked";
 
 export interface RunRestoreStrings {
   title: string;
@@ -26,6 +26,8 @@ export interface RunRestoreStrings {
   /** Versiegelter Lauf, der gerade nicht zu lesen ist (`RunUnavailableError`). */
   sealedUnavailable: string;
   restored: (files: number, left: number) => string;
+  /** Angehakt, aber zwischen Dialog und Schreiben geändert: höchstens drei Namen, `more` weitere. */
+  changedMeanwhile: (names: readonly string[], more: number) => string;
   failed: (message: string) => string;
 }
 
@@ -102,6 +104,7 @@ export const RUN_RESTORE_STRINGS_EN: RunRestoreStrings = {
     taken: "the old location is occupied — cannot be restored",
     missing: "no saved version — cannot be restored",
     blocked: "outside the notes of this vault — not restored",
+    unreadable: "cannot be read right now — left as it is. Try again in a moment.",
     "not-text": "not a text file, so it cannot be saved first — left as it is",
     linked: "cannot be moved back — a note linking to it is not UTF-8 text and would be damaged",
   },
@@ -113,6 +116,7 @@ export const RUN_RESTORE_STRINGS_EN: RunRestoreStrings = {
   sealedDiscard: "Discard run",
   sealedUnavailable: "This sealed run cannot be read right now: try again later, or unlock the plugin first. Nothing was discarded.",
   restored: (n, left) => (left === 0 ? `Restored ${n} file(s).` : `Restored ${n} file(s), ${left} left as they are.`),
+  changedMeanwhile: (names, more) => `Changed in the meantime, so nothing was overwritten there: ${names.map((n) => `“${n}”`).join(", ")}${more > 0 ? ` and ${more} more` : ""}. Restore again if you still want the earlier version.`,
   failed: (message) => `Restoring failed: ${message}`,
 };
 
@@ -129,6 +133,7 @@ export const RUN_RESTORE_STRINGS_DE: RunRestoreStrings = {
     taken: "der alte Ort ist belegt — nicht zurückholbar",
     missing: "kein gesicherter Stand — nicht zurückholbar",
     blocked: "außerhalb der Notizen dieses Vaults — wird nicht zurückgeholt",
+    unreadable: "lässt sich gerade nicht lesen — bleibt, wie sie ist. Versuch es gleich noch einmal.",
     "not-text": "keine Textdatei, lässt sich nicht vorher sichern — bleibt, wie sie ist",
     linked: "lässt sich nicht zurückschieben — eine verlinkende Notiz ist kein UTF-8-Text und nähme Schaden",
   },
@@ -140,6 +145,7 @@ export const RUN_RESTORE_STRINGS_DE: RunRestoreStrings = {
   sealedDiscard: "Lauf verwerfen",
   sealedUnavailable: "Dieser versiegelte Lauf ist gerade nicht lesbar: später erneut versuchen oder erst das Plugin entsperren. Es wurde nichts verworfen.",
   restored: (n, left) => (left === 0 ? `${n} Datei(en) zurückgeholt.` : `${n} Datei(en) zurückgeholt, ${left} bleiben, wie sie sind.`),
+  changedMeanwhile: (names, more) => `Inzwischen geändert, dort wurde nichts überschrieben: ${names.map((n) => `„${n}“`).join(", ")}${more > 0 ? ` und ${more} weitere` : ""}. Hol noch einmal zurück, wenn du den früheren Stand trotzdem willst.`,
   failed: (message) => `Zurückholen fehlgeschlagen: ${message}`,
 };
 

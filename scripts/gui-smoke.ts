@@ -3663,6 +3663,7 @@ async function w50Ergebnis(cdp: Cdp, stub: LlmStub): Promise<void> {
     const text = (s) => [...(d?.querySelectorAll(s) ?? [])].map((e) => e.textContent).join("|");
     return { offen: Boolean(d?.open), weg: text(".okit-redline-del"), dazu: text(".okit-redline-ins") };`);
   const vergleichOk = vergleich.offen && vergleich.weg.includes("old") && vergleich.dazu.includes("letter");
+  await vsBild(cdp, "w50-ergebnis-karte");
   // Klick auf den Namen: vorher ist die Notiz nirgends offen, der Fokus liegt im Panel.
   await cdp.evaluate(`app.workspace.detachLeavesOfType("markdown"); const l = app.workspace.getLeavesOfType("vault-crews-panel")[0]; if (l) app.workspace.setActiveLeaf(l, { focus: true }); return true;`);
   await cdp.evaluate(`[...(${PANEL})?.querySelectorAll(".vault-crews-file a") ?? []].find((a) => a.textContent === ${JSON.stringify(AENDERN)})?.click(); return true;`);
@@ -3691,6 +3692,8 @@ async function w50Crewkarte(cdp: Cdp, stub: LlmStub): Promise<void> {
     return { fehlt: ${w50Zeile("ZZ W50 Ordner")}.querySelector(".vault-crews-team-problem-text")?.textContent ?? null,
       gut: ${w50Zeile("ZZ W50 Karte")}.querySelector(".vault-crews-team-problem-text")?.textContent ?? null };`);
   const meldungOk = meldung.fehlt === `The folder ${FEHLT} does not exist.` && meldung.gut === null;
+  await cdp.evaluate(`${w50Zeile("ZZ W50 Ordner")}.scrollIntoView({ block: "center" }); return true;`);
+  await vsBild(cdp, "w50-crew-karte");
   const datei = `${root}/teams/zz-w50-karte.md`;
   const anfragenVorher = stub.anfragen().filter((a) => a.route === "chat").length;
   await cdp.evaluate(`app.workspace.detachLeavesOfType("markdown"); delete ${PLUGIN}.lastRuns["zz-w50-karte"]; return true;`);

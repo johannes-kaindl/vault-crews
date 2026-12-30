@@ -1,9 +1,10 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/orchestrator.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Orchestrator: die deterministische Run-Zustandsmaschine (Spec §3.1).
  *  IDLE → PREFLIGHT → RUNNING(1..n, sequenziell) → COMMITTING → DONE, mit
  *  REFUSED (Preflight) und FAILED/ABORTED (Partial-Commit, §5.3). Das LLM entscheidet
  *  nur Inhalte innerhalb enger Verträge; hier lebt Ablauf, Pfade, Schreibgrenzen.
  *  Pure: ausschließlich über injizierte Ports (ports.ts) — kein obsidian-Import. */
+import { contextWindowFor } from '../../../kit/model-profiles';
 import { t } from '../../../kit/i18n';
 import { noteName } from '../../../kit/rel-path';
 import { AGENT_LIBRARY_DEFAULT_FOLDER, isAgentLibraryProtected } from '../../../kit/agent-library';
@@ -424,10 +425,12 @@ class RunFsm {
 		if (agent === undefined) return this.failLlm(task, rec, 'crew_invalid', t('run.agentMissing', task.agent));
 		rec.model = resolveTaskModel(agent.model, this.activeEndpoint ?? { url: '' }, this.availableModels);
 
-		const ctxLen = this.modelCtx.get(rec.model) ?? CONTEXT_FALLBACK;
-		const { family, sentModel } = this.deps.request.describe(rec.model);
+		const { family, sentModel, profile } = this.deps.request.describe(rec.model);
+		// Profil des Modells, gedeckelt am geladenen Fenster; ohne beides der Rückfall.
+		const measured = this.modelCtx.get(rec.model);
+		const ctxLen = contextWindowFor(profile, measured ?? CONTEXT_FALLBACK, measured).tokens;
 		const { params: wire, thinkingLevel, requestedSeed } = buildCrewParams({
-			family, backend: this.backend, agent, settings: this.deps.settings.request, model: sentModel,
+			family, backend: this.backend, agent, settings: this.deps.settings.request, model: sentModel, ...(profile ? { profile } : {}),
 		});
 		const check = { family, thinking: thinkingLevel, backend: this.backend };
 		// Seed fürs Protokoll: der Wert, der gelten sollte (Persona vor Plugin-Überschreibung), und ob das Kit ihn auf den Draht gelegt hat.
@@ -771,6 +774,7 @@ class RunFsm {
 		await this.packCallLog();                  // vor dem letzten persist(): die Zeile in run.md steht nur nach gelungenem Packen
 		this.state.status = this.finalStatus();
 		this.state.endedAt = this.deps.clock.now();
+		this.state.unchanged = this.session.unchanged(this.state.writeRegister);
 		await this.persist();                      // run.md/state.json mit finalem Status (undoable steht drin)
 
 		try {
@@ -873,7 +877,7 @@ class RunFsm {
 	}
 
 	private result(): RunResult {
-		return runResultOf(this.state, this.team?.writeScope);
+		return runResultOf(this.state, this.team?.writeScope, this.session?.changes(this.state.writeRegister));
 	}
 
 	// ── Helfer ───────────────────────────────────────────────────────────────

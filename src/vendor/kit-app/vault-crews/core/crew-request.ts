@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/crew-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/crew-request.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Request-Bau-Funktion DES PLUGINS: nur sie kennt den festen Modus (`structured`) und die
  *  drei Ebenen, die hier zusammenkommen. Goldene Requests laufen dagegen, nicht gegen
  *  `resolveRequestParams` direkt — sonst prüfte der Test das Kit statt das Plugin.
@@ -12,7 +12,7 @@
  *  Ablauf steht vorher fest, das Modell füllt nur schema-validierte Verträge. */
 import {
 	resolveRequestParams, resolveThinkingLevel, thinkingFor,
-	type BackendId, type FamilyId, type FieldId, type RequestSettings, type ThinkingLevel,
+	type BackendId, type FamilyId, type FieldId, type ModelProfile, type RequestSettings, type ThinkingContext, type ThinkingLevel,
 } from '../../../kit/sampling-profiles';
 import { adoptUnknownOverrides } from '../../../kit/unknown-overrides';
 import type { AgentDef } from './types';
@@ -24,10 +24,10 @@ export const MODE = 'structured';
  *  damit eine andere Zusage als die, die der Nutzer in die Persona geschrieben hat. */
 const PERSONA_ON_LEVEL: ThinkingLevel = 'medium';
 
-export function thinkingLevelFor(agent: Pick<AgentDef, 'thinking'>, settings: RequestSettings): ThinkingLevel {
+export function thinkingLevelFor(agent: Pick<AgentDef, 'thinking'>, settings: RequestSettings, context: ThinkingContext = {}): ThinkingLevel {
 	if (agent.thinking === 'on') return PERSONA_ON_LEVEL;
 	if (agent.thinking === 'off') return 'off';
-	return thinkingFor(settings, MODE); // auto: die Wahl des Plugins, sonst die Modusvorgabe (off)
+	return thinkingFor(settings, MODE, context); // auto: Wahl für dieses Modell, sonst sein Profil, sonst die Wahl des Plugins, sonst die Modusvorgabe (off)
 }
 
 /** `model` ist das Modell, das auf den Draht geht (`sentModel`). Es zählt nur bei Claude: dort hängt die Liste der Stufen am Modell
@@ -40,11 +40,19 @@ export function thinkingLevelFor(agent: Pick<AgentDef, 'thinking'>, settings: Re
 export function buildCrewParams(input: {
 	family: FamilyId | null;
 	backend: BackendId;
-	agent: Pick<AgentDef, 'temperature' | 'maxTokens' | 'thinking' | 'seed'>;
+	agent: Pick<AgentDef, 'temperature' | 'maxTokens' | 'maxTokensSet' | 'thinking' | 'seed'>;
 	settings: RequestSettings;
 	model?: string;
+	/** Das Profil des Modells beim Manager: unter Persona und Plugin-Überschreibung, über Familie und Aufgabe. */
+	profile?: ModelProfile;
 }): { params: Record<string, number | string>; thinkingLevel: ThinkingLevel; requestedSeed?: number } {
-	const wanted = thinkingLevelFor(input.agent, input.settings);
+	const wanted = thinkingLevelFor(input.agent, input.settings, { ...(input.model ? { model: input.model } : {}), ...(input.profile ? { profile: input.profile } : {}) });
+	// Eine eigene Antwortlänge der Persona schlägt die des Profils; die Vorgabe des Plugins (2048) nicht.
+	let profile = input.profile;
+	if (profile && input.agent.maxTokensSet) {
+		const { maxTokens: _own, ...rest } = profile;
+		profile = rest;
+	}
 	const modelPart = input.family === 'claude' && input.model !== undefined && input.model !== '' ? { model: input.model } : {};
 	const thinkingLevel = 'model' in modelPart ? resolveThinkingLevel(wanted, input.family, input.backend, modelPart.model) : wanted;
 	// Ein Wert unter `unknown` (aus der Zeit, als die Familie noch niemand nannte) gilt für die jetzt bekannte Familie, wenn dort nichts steht.
@@ -58,7 +66,7 @@ export function buildCrewParams(input: {
 	};
 	const { params } = resolveRequestParams({
 		family: input.family, mode: MODE, backend: input.backend, thinking: thinkingLevel,
-		maxTokens: input.agent.maxTokens, overrides, ...modelPart,
+		maxTokens: input.agent.maxTokens, overrides, ...modelPart, ...(profile ? { profile } : {}),
 	});
 	// Der angeforderte Seed (Persona vor Überschreibung), auch wo das Kit ihn nicht auf den Draht legt: das Lauf-Protokoll vermerkt ihn dann als „nicht gesendet“.
 	const requestedSeed = typeof overrides.seed === 'number' ? overrides.seed : undefined;

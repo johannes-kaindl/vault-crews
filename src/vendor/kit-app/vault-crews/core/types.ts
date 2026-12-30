@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/types.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Geteilte Datentypen des pure-Layers — Quelle: Interface-Skelett
  *  Cockpit _SDD/2026-07-02-vault-crews-v1-interfaces.md (bindend). */
 
@@ -17,6 +17,8 @@ export interface AgentDef {
 	seed?: number;
 	/** Token-Budget des Agenten (Default 2048); das Profil kann es für Denkstufen anheben. */
 	maxTokens: number;
+	/** `true`, wenn die Persona `max_tokens` selbst setzt: dann geht ihr Wert dem Profil des Modells vor, sonst gilt die Vorgabe nur, wo das Profil nichts sagt. */
+	maxTokensSet?: true;
 	thinking: 'auto' | 'on' | 'off';
 	systemPrompt: string;
 }
@@ -206,6 +208,8 @@ export interface RunState {
 	contextLength: number | null;
 	alwaysOnThinker: boolean;
 	writeRegister: string[];
+	/** Pfade des Registers, die am Ende so dastehen wie vor dem Lauf; sie zählen nicht als geschrieben, rückholbar bleibt der Lauf am Register. */
+	unchanged?: string[];
 	llmCalls: number;
 	tasks: TaskRecord[];
 	errorTask: string | null;
@@ -215,11 +219,22 @@ export interface RunState {
 	/** Mitschnitt (nur wenn eingeschaltet und mindestens ein Aufruf): die gepackte Datei und die Zahl der Zeilen, oder warum das Packen scheiterte. */
 	callLog?: { file: string; calls: number } | { failed: string };
 }
+/** Was ein Lauf an einer Datei getan hat. `before`/`after`: der Text davor und der, den der Lauf hinterlassen hat; `null`, wenn es ihn nicht gab oder er nicht bekannt ist. Nur im Speicher (Ergebnis-Karte). */
+export interface FileChange {
+	path: string;
+	kind: 'new' | 'changed' | 'unchanged' | 'moved';
+	before: string | null;
+	after: string | null;
+}
+
 export interface RunResult {
 	runId: string;
 	status: RunStatus;
 	undoable: boolean;
+	/** Geschriebene Dateien; eine, die danach gleich ist wie davor, zählt nicht. */
 	writes: number;
+	/** Je berührter Datei, was sich getan hat (auch die unveränderten). Fehlt bei einem nach einem Absturz abgeschlossenen Lauf. */
+	changes?: FileChange[];
 	/** Nur `pending`: Zahl der Aktionen, die auf die Freigabe warten. */
 	planned?: number;
 	durationS: number;

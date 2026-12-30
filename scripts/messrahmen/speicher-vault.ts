@@ -11,12 +11,18 @@
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { locateFrontmatter } from '../../src/vendor/kit/frontmatter';
 import { pathsInFolder } from '../../src/vendor/kit/folder-scope';
+import { quietNote } from '../../src/vendor/kit/quiet-note';
 import type { MetadataPort, VaultPort } from '../../src/vendor/kit-app/vault-crews/core/ports';
 import type { FmValue } from '../../src/vendor/kit-app/vault-crews/core/types';
 
 function parentOf(path: string): string {
 	const i = path.lastIndexOf('/');
 	return i < 0 ? '' : path.slice(0, i);
+}
+
+/** Wie Kit `foreign-note` im Adapter: In einer Notiz bleibt fremder Text Text. */
+function noteText(path: string, content: string): string {
+	return /\.md$/i.test(path) ? quietNote(content, '', parseYaml) : content;
 }
 
 export class SpeicherVault implements VaultPort, MetadataPort {
@@ -55,16 +61,18 @@ export class SpeicherVault implements VaultPort, MetadataPort {
 	// ── VaultPort ────────────────────────────────────────────────────────────────
 	async read(path: string): Promise<string> { return this.need(path); }
 
-	async create(path: string, content: string): Promise<void> {
+	async create(path: string, content: string): Promise<string> {
 		if (await this.exists(path)) throw new Error(`vault-crews: Datei existiert bereits: ${path}`);
 		this.requireParent(path);
-		this.files.set(path, content);
+		const text = noteText(path, content);
+		this.files.set(path, text);
 		this.touch(path);
+		return text;
 	}
 
 	async modify(path: string, content: string): Promise<void> {
 		this.need(path);
-		this.files.set(path, content);
+		this.files.set(path, noteText(path, content));
 		this.touch(path);
 	}
 
@@ -154,10 +162,14 @@ export class SpeicherVault implements VaultPort, MetadataPort {
 
 	async getFrontmatter(path: string): Promise<Record<string, unknown> | null> {
 		const raw = this.files.get(path);
-		if (raw === undefined) return null;
+		return raw === undefined ? null : this.frontmatterIn(raw);
+	}
+
+	frontmatterIn(raw: string): Record<string, unknown> | null {
 		const span = locateFrontmatter(raw);
 		if (span === null || span.empty) return null;
-		const parsed: unknown = parseYaml(span.raw);
+		let parsed: unknown;
+		try { parsed = parseYaml(span.raw); } catch { return null; }
 		return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
 	}
 

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/pure/crew-files.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/pure/crew-files.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Wo Crew-Dateien liegen: `<crewRoot>/teams/<id>.md` und `<crewRoot>/agents/<id>.md`. vault-crews baut für einen Lauf genau diese Pfade; eine Datei in einem Unterordner steht zwar in der
  *  Dateiliste des Ordners, ausführen lässt sie sich nicht. Pure, ohne `obsidian`-Import. */
 import { noteName } from "./rel-path";

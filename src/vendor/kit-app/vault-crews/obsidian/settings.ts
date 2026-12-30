@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/settings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { PluginSettingTab, Setting, type Plugin, type SettingDefinitionItem, type SettingDefinitionRender } from "obsidian";
 import { getLang, t } from "../../../kit/i18n";
 import { clampInt } from "../../../kit/num";
@@ -50,6 +50,8 @@ export interface PluginSettings {
   settingsLayout: string;
   /** Mitschnitt je Modellaufruf (`calls.jsonl.gz` im Lauf-Ordner). Standard aus: Lauf-Ordner werden nie aufgeräumt, und der Mitschnitt enthält den vollen Text der gesendeten Notizen. */
   recordCalls: boolean;
+  /** Crews mit `trigger: interval` starten von selbst. Nach einem Neubeginn mit Standardwerten aus: Mit den Vorgaben ist auch die Liste der gesperrten Endpunkte weg. */
+  runSchedules: boolean;
   maxWrites: number;
   wallClockMinutes: number;
   callTimeoutS: number;
@@ -66,6 +68,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   hideCrewFolder: false,
   showStatusBar: true, // = STATUS_BAR_DEFAULT des Kit-Bausteins (Test hält beide gleich)
   recordCalls: false,
+  runSchedules: true,
   settingsLayout: "jump",
   maxWrites: 10,
   wallClockMinutes: 10,
@@ -156,6 +159,11 @@ export function endpointStrings(): EndpointListStrings {
     insecureHttp: kit.insecureHttp,
     insecureHttpDesc: kit.insecureHttpDesc,
     insecureHttpBlocked: kit.insecureHttpBlocked,
+    secretHeld: kit.secretHeld,
+    secretHeldDesc: kit.secretHeldDesc,
+    secretAllowHere: kit.secretAllowHere,
+    secretMissing: kit.secretMissing,
+    secretMissingDesc: kit.secretMissingDesc,
     emptyModel: kit.emptyModel,
     contextText: (ctx) => kit.contextText?.(ctx) ?? "",
     modelHint: (key) =>
@@ -256,6 +264,7 @@ export class SettingsTab extends PluginSettingTab {
     const s = this.host.settings;
     return [
       { kind: "fach", name: t("settings.area.safety"), desc: t("settings.area.safetyDesc"), items: [
+        { name: t("settings.safety.runSchedules.name"), desc: t("settings.safety.runSchedules.desc"), control: { type: "toggle", key: "runSchedules" } },
         { name: t("settings.safety.maxWrites.name"), desc: t("settings.safety.maxWrites.desc"), control: numberControl("maxWrites") },
         { name: t("settings.safety.wallClockMinutes.name"), desc: t("settings.safety.wallClockMinutes.desc"), control: numberControl("wallClockMinutes") },
         { name: t("settings.safety.undoHistoryDepth.name"), desc: t("settings.safety.undoHistoryDepth.desc"), control: numberControl("undoHistoryDepth") },
@@ -345,6 +354,8 @@ export class SettingsTab extends PluginSettingTab {
         return s.showStatusBar;
       case "recordCalls":
         return s.recordCalls;
+      case "runSchedules":
+        return s.runSchedules;
       case "maxWrites":
         return s.maxWrites;
       case "wallClockMinutes":
@@ -377,6 +388,9 @@ export class SettingsTab extends PluginSettingTab {
         break;
       case "recordCalls":
         s.recordCalls = Boolean(value);
+        break;
+      case "runSchedules":
+        s.runSchedules = Boolean(value);
         break;
       case "maxWrites":
         s.maxWrites = asInt("maxWrites");
@@ -447,7 +461,7 @@ export class SettingsTab extends PluginSettingTab {
   private renderEndpoints(setting: Setting): void {
     const host = settingBodyHost(setting);
     const kit = getLang() === "de" ? LLM_CONNECTION_STRINGS_DE : LLM_CONNECTION_STRINGS_EN;
-    const { choiceGone, choiceNoManager, discardChoice } = kit.endpointSource;
+    const { choiceGone, choiceNoManager, discardChoice, managerWaits } = kit.endpointSource;
     buildEndpointSourceSection({
       app: this.app,
       containerEl: host,
@@ -471,6 +485,7 @@ export class SettingsTab extends PluginSettingTab {
         choiceGone,
         choiceNoManager,
         discardChoice,
+        managerWaits,
         model: t("settings.connection.source.model"),
         importLocal: t("settings.connection.source.importLocal"),
         imported: (r) => t("settings.connection.source.imported", String(r.added.length), String(r.merged.length)),

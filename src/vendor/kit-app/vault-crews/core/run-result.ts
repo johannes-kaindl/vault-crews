@@ -1,8 +1,8 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/run-result.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/run-result.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Was sich aus einem Lauf-Zustand ableitet: Ergebnis, Status, Fehlerklasse eines Aktions-Schritts. Geteilt von Lauf und Anwenden. Pure. */
 import { globMatch } from '../../../kit/glob-match';
 import { normalizeVaultPath } from './paths';
-import type { ActionOutcome, ErrorKind, RunResult, RunState, RunStatus, TaskRecord } from './types';
+import type { ActionOutcome, ErrorKind, FileChange, RunResult, RunState, RunStatus, TaskRecord } from './types';
 
 /** Rechenzeit ohne Wartezeit: Start bis Planung fertig, plus Klick bis Ende. */
 export function activeMs(state: RunState): number {
@@ -24,16 +24,23 @@ function inputOutsideScope(state: RunState, scope: readonly string[] | undefined
 	return state.tasks.some((r) => r.outcomes.some((o) => o.result === 'rejected' && same(o.action.path))) ? only : null;
 }
 
-export function runResultOf(state: RunState, writeScope?: readonly string[]): RunResult {
+/** Wie viele Dateien der Lauf geschrieben hat, die jetzt anders sind: dieselbe Zahl für Karte, Meldung, CLI und run.md. */
+export function writtenCount(state: Pick<RunState, 'writeRegister' | 'unchanged'>): number {
+	const same = new Set(state.unchanged ?? []);
+	return new Set(state.writeRegister.filter((p) => !same.has(p))).size;
+}
+
+export function runResultOf(state: RunState, writeScope?: readonly string[], changes?: FileChange[]): RunResult {
 	const status = state.status === 'running' || state.status === 'applying' ? 'failed' : state.status;
 	const outside = inputOutsideScope(state, writeScope);
-	const writes = new Set(state.writeRegister).size;
+	const writes = writtenCount(state);
 	return {
 		...(outside !== null ? { inputOutsideScope: outside } : {}),
 		runId: state.runId,
 		status,
-		undoable: writes > 0,
+		undoable: state.writeRegister.length > 0,
 		writes,
+		...(changes !== undefined && changes.length > 0 ? { changes } : {}),
 		durationS: Math.round(activeMs(state) / 1000),
 		...(status === 'pending' ? { planned: state.tasks.flatMap((r) => r.outcomes).filter((o) => o.result === 'planned').length } : {}),
 		errorTask: state.errorTask,

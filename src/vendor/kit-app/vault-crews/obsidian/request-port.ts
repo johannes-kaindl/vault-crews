@@ -1,5 +1,6 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/obsidian/request-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/request-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import type { RequestPort } from "../core/ports";
+import type { ModelProfile } from "../../../kit/sampling-profiles";
 import type { EndpointConfig } from "../../../kit/endpoint_config";
 import { describeModel, type EndpointSourceResult } from "../../../kit/endpoint-source";
 import type { RequestSession } from "../../../kit-obsidian/request-session";
@@ -15,6 +16,8 @@ export interface RequestPortDeps {
   session: RequestSession;
   /** Eine Auflösung hat die Familie genannt: der Wirt zieht Überschreibungen unter `unknown` auf sie um. */
   familyResolved(family: FamilyId): void;
+  /** Das Profil des Modells beim Manager (`managerProfile`); fehlt die Funktion, gibt es keines. */
+  profile?(model: string, sentModel: string): ModelProfile | undefined;
 }
 
 /** Die Obsidian-Seite des `RequestPort`: beantwortet dem puren Orchestrator, welche Familie und
@@ -37,12 +40,15 @@ export function createRequestPort(deps: RequestPortDeps): { port: RequestPort; s
       const d = ms !== null && ms.model === model
         ? { family: ms.family, familySource: ms.familySource, sentModel: ms.sentModel }
         : describeModel(model, undefined);
+      const profile = deps.profile?.(model, d.sentModel);
       merge({
         family: d.family, familySource: d.familySource, model, sentModel: d.sentModel,
         ...(ms?.defaultModel !== undefined ? { defaultModel: ms.defaultModel } : {}),
       });
+      // Ein Modell ohne Profil darf das des vorigen nicht behalten.
+      if (held) { if (profile) held.profile = profile; else delete held.profile; }
       if (d.family !== null) deps.familyResolved(d.family);
-      return { family: d.family, sentModel: d.sentModel };
+      return { family: d.family, sentModel: d.sentModel, ...(profile ? { profile } : {}) };
     },
     async backendOf(endpoint: EndpointConfig) {
       const ms = deps.managerSource();
@@ -68,6 +74,7 @@ export function createRequestPort(deps: RequestPortDeps): { port: RequestPort; s
         model: src.model, sentModel: src.sentModel,
         ...(src.defaultModel !== undefined ? { defaultModel: src.defaultModel } : {}),
       });
+      if (held) { if (src.profile) held.profile = src.profile; else delete held.profile; }
     },
   };
 }

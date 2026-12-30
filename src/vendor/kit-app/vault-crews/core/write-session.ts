@@ -1,15 +1,18 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/write-session.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/write-session.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Die Schreibsitzung eines Laufs: Sichern vor jedem Schreiben, Mitführen des Stands, den der Lauf hinterlässt, Nachführen des
  *  Schreibregisters und Abschluss des Snapshots. Geteilt von Lauf und Anwenden. Pure. */
 import { isLinkRetarget } from '../../../kit/link-retarget';
+import { plainNoteText, sameNoteText } from '../../../kit/note-edit';
 import { frontmatterEnd } from '../../../kit/critic-review';
 import { fnv1a } from './collectors';
 import type { ExecutorContext } from './action-executor';
 import type { SnapshotStore, VaultPort } from './ports';
+import type { FileChange } from './types';
 
 export type WriteHooks = Required<Pick<ExecutorContext, 'preWrite' | 'postWrite' | 'preMove' | 'postMove' | 'sawBase' | 'ownHashes'>>;
 
-const bodyOf = (text: string): string => text.slice(frontmatterEnd(text));
+/** Der Text unter dem Frontmatter, Zeilenenden als `\n`: Schreibt der Zug über den offenen Editor, wird aus `\r\n` in der Datei `\n`. */
+const bodyOf = (text: string): string => { const plain = plainNoteText(text); return plain.slice(frontmatterEnd(plain)); };
 /** Ohne die Ordneranteile der Verweisziele: eine verschobene Notiz schreibt ihre eigenen relativen Verweise um, der Name bleibt. */
 const bareTargets = (text: string): string => text.replace(/(\[\[|\]\(<?)[^[\]()<>|#\n]*\//g, '$1');
 
@@ -23,6 +26,10 @@ export class WriteSession {
 	private readonly foreign = new Set<string>();
 	/** Stand unmittelbar vor dem Sichern; `null`: die Datei fehlte. */
 	private readonly bases = new Map<string, string | null>();
+	/** Je Pfad der Stand vor dem ERSTEN Schreiben des Laufs (`null`: die Datei fehlte), für den Vergleich in der Ergebnis-Karte. */
+	private readonly firstBases = new Map<string, string | null>();
+	/** Neuer Pfad einer verschobenen Notiz → der Pfad, unter dem sie am Anfang lag. */
+	private readonly movedFrom = new Map<string, string>();
 	/** Der Lauf-Stand ist abgeschlossen; ein zweiter Ausgang (Absturz, dann Schwärzungsfehler) schließt ihn nicht noch einmal. */
 	private sealed = false;
 	readonly hooks: WriteHooks;
@@ -57,7 +64,12 @@ export class WriteSession {
 			},
 			postMove: (from, to) => this.keepAfterMove(from, to),
 			// Zwischen Sichern und Schreiben fremd geändert: dieser Pfad zählt nicht als Laufstand, das Rückgängig meldet ihn als geändert.
-			sawBase: (path, current) => { if (this.bases.has(path) && current !== this.bases.get(path)) this.foreign.add(path); },
+			sawBase: (path, current) => {
+				const base = this.bases.get(path);
+				if (base === undefined) return;
+				// Der offene Editor führt andere Zeilenenden als die Datei; das allein ist keine fremde Änderung.
+				if (base === null || !sameNoteText(current, base)) this.foreign.add(path);
+			},
 		};
 	}
 
@@ -70,6 +82,24 @@ export class WriteSession {
 			if (at !== -1) register[at] = m.to;
 			if (!register.includes(m.to)) register.push(m.to);
 		}
+	}
+
+	/** Die Pfade des Registers, die so dastehen wie vor dem Lauf. */
+	unchanged(register: readonly string[]): string[] {
+		return this.changes(register).filter((c) => c.kind === 'unchanged').map((c) => c.path);
+	}
+
+	/** Was der Lauf je Datei des Registers getan hat. Ohne bekannten Stand davor oder danach gilt „geändert“, auch wenn jemand anderes dazwischen in die Datei geschrieben hat
+	 *  (`runTexts` bleibt dann beim Stand davor und sagte sonst „unverändert“ über eine Datei, in die der Lauf geschrieben hat). */
+	changes(register: readonly string[]): FileChange[] {
+		return [...new Set(register)].map((path) => {
+			const from = this.movedFrom.get(path);
+			const before = this.firstBases.get(path);
+			const after = this.foreign.has(path) ? null : this.runTexts.get(path) ?? null;
+			const moved = from !== undefined && from !== path;
+			const kind = before === null ? 'new' : moved ? 'moved' : typeof before === 'string' && after !== null && sameNoteText(before, after) ? 'unchanged' : 'changed';
+			return { path, kind, before: before ?? null, after };
+		});
 	}
 
 	/** Schließt den Snapshot einmal ab; ohne geschriebene Pfade geschieht nichts. Ein Pfad ohne festgehaltenen Stand bleibt ungenannt (gilt als
@@ -94,6 +124,8 @@ export class WriteSession {
 		} catch {
 			if (!(await this.deps.vault.exists(path))) this.bases.set(path, null);
 		}
+		const base = this.bases.get(path);
+		if (base !== undefined && !this.firstBases.has(path)) this.firstBases.set(path, base);
 	}
 
 	/** Liegt unter `path` nicht mehr, was der Lauf dort hinterlassen hat (oder ist es nicht lesbar), war jemand anderes dran. */
@@ -132,6 +164,12 @@ export class WriteSession {
 	}
 
 	private async keepAfterMove(from: string, to: string): Promise<void> {
+		this.movedFrom.set(to, this.movedFrom.get(from) ?? from);
+		this.movedFrom.delete(from);
+		// Der Stand vom Anfang wandert mit: eine neue Notiz unter dem alten Pfad hat ihren eigenen.
+		const first = this.firstBases.get(from);
+		this.firstBases.delete(from);
+		if (first !== undefined) this.firstBases.set(to, first);
 		// Dieselbe Lücke wie beim Patch: am Ziel dürfen gegenüber dem Stand vor dem Zug nur Verweisziele abweichen.
 		await this.noticeBeyond(from, to, (base, now) => bareTargets(base) === bareTargets(now) || isLinkRetarget(base, now, from, to));
 		if (this.foreign.delete(to)) this.foreign.add(from);

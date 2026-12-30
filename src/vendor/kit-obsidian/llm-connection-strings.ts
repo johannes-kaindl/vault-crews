@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/obsidian/llm-connection-strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/obsidian/llm-connection-strings.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Default-Texte (EN/DE) für `LlmConnection.renderSettings` — nach dem Muster von
  *  `HELP_SETTING_TEXTS_EN/DE`. Ohne sie formulierte jeder Konsument rund 60 Texte selbst, obwohl
  *  „Reset“ oder „Open manager settings“ je Plugin nichts anderes heißen soll.
@@ -71,7 +71,7 @@ const fmt = (tpl: string, ...args: string[]): string => tpl.replace(/\{(\d+)\}/g
 interface Texts {
   listLabel: string; listDesc: string; listPlaceholder: string;
   // Endpunkt-Quelle (Manager da)
-  managed: string; managedDesc: string; openManager: string; pickEndpoint: string; automatic: string; choiceGone: string; choiceNoManager: string; discardChoice: string; model: string;
+  managed: string; managedDesc: string; openManager: string; pickEndpoint: string; automatic: string; choiceGone: string; choiceNoManager: string; discardChoice: string; managerWaits: string; model: string;
   importLocal: string; imported: string; importFailed: string;
   // gemeinsam (Quelle und Liste)
   hintUnreachable: string; hintNoList: string; saved: string; refreshModels: string; saveFailed: string;
@@ -85,6 +85,7 @@ interface Texts {
   roleActive: string; roleStandby: string; roleUnreachable: string; roleSearchOnly: string; roleSkippedModel: string;
   preset: string; checkConnection: string;
   secretSaved: string; secretChange: string; secretClear: string; secretUnavailable: string;
+  secretHeld: string; secretHeldDesc: string; secretAllowHere: string; secretMissing: string; secretMissingDesc: string;
   // Anfrage-Abschnitt
   requestTitle: string; requestFamily: string; requestFamilyNone: string; requestBackend: string; requestBackendNone: string; familyManager: string; familyName: string; familyNone: string;
   backendManager: string; backendProbe: string; backendNone: string; unknownFamily: string; unrecognisedBackend: string; unrecognisedFamily: string; jitWarning: string; jitRuntimeWarning: string; sentAs: string;
@@ -95,6 +96,8 @@ interface Texts {
   states: Record<"sent-effective" | "sent-unproven" | "not-sent-ignored" | "not-sent-unsupported" | "not-sent-unknown-family" | "not-sent-no-value", string>;
   notes: Record<"raised-to-reserve" | "raised-to-thinking-floor" | "below-thinking-floor" | "off-not-possible" | "override-below-backend-min", string>;
   topPHint: string;
+  /** Herkunft eines Werts aus dem Profil des Modells; {0} = Name des Profils. */
+  fromProfile: string;
   reset: string; thinkingLevel: string; levels: Record<ThinkingLevel, string>;
   levelPicker: string; levelPickerDesc: string; requestSaveFailed: string; dormant: string; deleteDormant: string;
   lastRequest: string; lastRequestNone: string; copy: string; copied: string; deviationsOk: string; deviationsWarn: string;
@@ -142,7 +145,7 @@ function build(x: Texts, lang: "en" | "de"): LlmConnectionStrings {
     managedDescStrict: x.managedDescStrict,
     endpointSource: {
       managed: x.managed, managedDesc: x.managedDesc, openManager: x.openManager, pickEndpoint: x.pickEndpoint,
-      automatic: x.automatic, choiceGone: x.choiceGone, choiceNoManager: x.choiceNoManager, discardChoice: x.discardChoice, model: x.model, importLocal: x.importLocal,
+      automatic: x.automatic, choiceGone: x.choiceGone, choiceNoManager: x.choiceNoManager, discardChoice: x.discardChoice, managerWaits: x.managerWaits, model: x.model, importLocal: x.importLocal,
       imported: (r) => fmt(x.imported, String(r.added.length), String(r.merged.length)), importFailed: x.importFailed,
       modelHint: hint, savedSuffix: x.saved, refreshModels: x.refreshModels, saveFailed: x.saveFailed,
     },
@@ -167,6 +170,8 @@ function build(x: Texts, lang: "en" | "de"): LlmConnectionStrings {
       presetTooltip: (p) => fmt(x.preset, p.label), presetLabel: (p) => p.label,
       checkConnection: x.checkConnection, saveFailed: x.saveFailed,
       secretSaved: x.secretSaved, secretChange: x.secretChange, secretClear: x.secretClear, secretUnavailable: x.secretUnavailable,
+      secretHeld: x.secretHeld, secretHeldDesc: (server) => fmt(x.secretHeldDesc, server), secretAllowHere: x.secretAllowHere,
+      secretMissing: x.secretMissing, secretMissingDesc: x.secretMissingDesc,
     },
     request: {
       title: x.requestTitle,
@@ -188,11 +193,13 @@ function build(x: Texts, lang: "en" | "de"): LlmConnectionStrings {
       fieldName: (f, backend) => (f === "reasoning_effort" && backend === "anthropic" ? x.effortAnthropic : x.fields[f]),
       fieldDesc: (e) => {
         let s = x.states[e.state];
+        if (e.origin === "profile") s += ` ${fmt(x.fromProfile, e.source ?? "")}`;
         if (e.note) s += ` ${x.notes[e.note]}`;
         if (e.field === "top_p") s += x.topPHint;
         return s;
       },
       reset: x.reset, thinkingLevel: x.thinkingLevel, level: (l) => x.levels[l],
+      levelFromProfile: (name) => fmt(x.fromProfile, name),
       levelPicker: x.levelPicker, levelPickerDesc: x.levelPickerDesc, saveFailed: x.requestSaveFailed,
       dormant: (fam) => fmt(x.dormant, fam === "unknown" ? x.familyNone : (FAMILIES[fam]?.label ?? fam)),
       deleteDormant: x.deleteDormant, lastRequest: x.lastRequest, lastRequestNone: x.lastRequestNone,
@@ -211,6 +218,7 @@ const EN: Texts = {
   managed: "Endpoints come from the LLM Endpoint Manager",
   managedDesc: "This plugin uses the endpoints configured in the LLM Endpoint Manager plugin. Your local list stays as a fallback.",
   openManager: "Open manager settings", pickEndpoint: "Endpoint", automatic: "automatic (first reachable)", choiceGone: "chosen endpoint no longer exists", model: "Model",
+  managerWaits: "The LLM Endpoint Manager is turned on, but its settings file cannot be read. No request goes to a model until it can. Your choice stays saved.",
   choiceNoManager: "The chosen endpoint belongs to the LLM Endpoint Manager, which is not active. No request goes to a model until you enable the manager or remove the choice.", discardChoice: "Remove choice",
   importLocal: "Copy local endpoints into the manager", imported: "Copied: {0} new, {1} merged.", importFailed: "Copying failed.",
   hintUnreachable: "endpoint unreachable — no model list", hintNoList: "endpoint returns no model list — type the name",
@@ -231,6 +239,11 @@ const EN: Texts = {
   preset: "Insert the {0} address", checkConnection: "Test connection",
   secretSaved: "saved", secretChange: "Change key", secretClear: "Remove key",
   secretUnavailable: "Secret storage is not available in this Obsidian version.",
+  secretHeld: "Key belongs to another server",
+  secretHeldDesc: "The saved key was entered on this device for {0}. It is not sent to this address until you enter it again or allow it here.",
+  secretAllowHere: "Use it here too",
+  secretMissing: "Key missing on this device",
+  secretMissingDesc: "This endpoint uses an API key, but this device has none stored for it, or its keychain is locked. Until you enter it in this row, requests go out without a key. Other devices keep theirs.",
   requestTitle: "Request", requestFamily: "Family: {0} ({1})", requestFamilyNone: "Family: not detected yet",
   requestBackend: "Backend: {0} ({1})", requestBackendNone: "Backend: not detected yet",
   familyManager: "from the LLM Endpoint Manager", familyName: "estimated from the name", familyNone: "unknown",
@@ -268,6 +281,7 @@ const EN: Texts = {
     "override-below-backend-min": "Your value is below the minimum this backend takes, so it is not sent (the family value applies, if there is one).",
   },
   topPHint: " For near-deterministic answers use temperature 0 or top_k 1 instead of a very small top_p.",
+  fromProfile: "From profile “{0}”.",
   reset: "Reset", thinkingLevel: "Thinking level", levels: { off: "off", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "very high", max: "max" },
   levelPicker: "Level picker in chat",
   levelPickerDesc: "Shows a dropdown with the levels of the chosen model in the panel instead of the two-state button.",
@@ -290,7 +304,7 @@ const EN: Texts = {
   noEndpoint: "No endpoint reachable. Check the endpoint list in the settings — the test button says which one answers.",
   transportMissing: "The endpoint needs a connection type this plugin does not support ({0}).",
   managedDescManagerOnly: "This plugin uses the endpoints configured in the LLM Endpoint Manager plugin.",
-  managedDescStrict: "This plugin uses the endpoints configured in the LLM Endpoint Manager plugin. With an endpoint chosen here, nothing is sent anywhere else; your local list is used only with “automatic” while the manager is off.",
+  managedDescStrict: "This plugin uses the endpoints configured in the LLM Endpoint Manager plugin. With an endpoint chosen here, your requests go nowhere else; from the other endpoints only the list of models is read. Your local list is used only with “automatic” while the manager is off.",
   managerErrors: {
     "no-endpoint": "The LLM Endpoint Manager has no usable endpoint. Add or switch on one there, and check its API key and that its server is running.",
     "not-found": "The endpoint chosen in this plugin no longer exists in the LLM Endpoint Manager. Pick another one in this plugin's settings.",
@@ -307,6 +321,7 @@ const DE: Texts = {
   managed: "Endpunkte kommen vom LLM Endpoint Manager",
   managedDesc: "Dieses Plugin nutzt die Endpunkte aus dem Plugin LLM Endpoint Manager. Die lokale Liste bleibt als Rückfall erhalten.",
   openManager: "Manager-Einstellungen öffnen", pickEndpoint: "Endpunkt", automatic: "automatisch (erster erreichbarer)", choiceGone: "gewählter Endpunkt existiert nicht mehr", model: "Modell",
+  managerWaits: "Der LLM Endpoint Manager ist eingeschaltet, seine Einstellungsdatei ist aber nicht lesbar. Solange geht keine Anfrage an ein Modell. Deine Wahl bleibt gespeichert.",
   choiceNoManager: "Der gewählte Endpunkt gehört zum LLM Endpoint Manager, der nicht aktiv ist. Bis du den Manager aktivierst oder die Wahl verwirfst, geht keine Anfrage an ein Modell.", discardChoice: "Wahl verwerfen",
   importLocal: "Lokale Endpunkte in den Manager übernehmen", imported: "Übernommen: {0} neu, {1} zusammengeführt.",
   importFailed: "Übernahme fehlgeschlagen.",
@@ -328,6 +343,11 @@ const DE: Texts = {
   preset: "Adresse von {0} eintragen", checkConnection: "Verbindung prüfen",
   secretSaved: "gespeichert", secretChange: "Schlüssel ändern", secretClear: "Schlüssel entfernen",
   secretUnavailable: "Der Schlüsselbund ist in dieser Obsidian-Version nicht verfügbar.",
+  secretHeld: "Schlüssel gehört zu einem anderen Server",
+  secretHeldDesc: "Der gespeicherte Schlüssel wurde auf diesem Gerät für {0} eingegeben. An diese Adresse wird er nicht gesendet, bis du ihn neu eingibst oder hier freigibst.",
+  secretAllowHere: "Hier auch verwenden",
+  secretMissing: "Schlüssel fehlt auf diesem Gerät",
+  secretMissingDesc: "Dieser Endpunkt benutzt einen API-Schlüssel, auf diesem Gerät ist aber keiner dafür gespeichert, oder der Schlüsselbund ist gesperrt. Bis du ihn in dieser Zeile eingibst, gehen Anfragen ohne Schlüssel hinaus. Andere Geräte behalten ihren.",
   requestTitle: "Anfrage", requestFamily: "Familie: {0} ({1})", requestFamilyNone: "Familie: noch nicht erkannt",
   requestBackend: "Backend: {0} ({1})", requestBackendNone: "Backend: noch nicht erkannt",
   familyManager: "vom LLM Endpoint Manager", familyName: "geschätzt aus dem Namen", familyNone: "unbekannt",
@@ -365,6 +385,7 @@ const DE: Texts = {
     "override-below-backend-min": "Dein Wert liegt unter dem Minimum, das dieses Backend annimmt, und wird deshalb nicht gesendet (es gilt der Wert der Familie, wenn es einen gibt).",
   },
   topPHint: " Für fast feste Antworten Temperatur 0 oder top_k 1 statt sehr kleinem top_p verwenden.",
+  fromProfile: "Aus Profil „{0}“.",
   reset: "Zurücksetzen", thinkingLevel: "Denkstufe", levels: { off: "aus", minimal: "minimal", low: "niedrig", medium: "mittel", high: "hoch", xhigh: "sehr hoch", max: "maximal" },
   levelPicker: "Stufenwahl im Chat",
   levelPickerDesc: "Zeigt im Panel ein Dropdown mit den Stufen des gewählten Modells statt des Zwei-Zustands-Knopfs.",
@@ -387,7 +408,7 @@ const DE: Texts = {
   noEndpoint: "Kein Endpunkt erreichbar. Prüf die Endpunkt-Liste in den Einstellungen — der Testknopf sagt, welcher antwortet.",
   transportMissing: "Der Endpunkt braucht eine Verbindungsart, die dieses Plugin nicht unterstützt ({0}).",
   managedDescManagerOnly: "Dieses Plugin nutzt die Endpunkte aus dem Plugin LLM Endpoint Manager.",
-  managedDescStrict: "Dieses Plugin nutzt die Endpunkte aus dem Plugin LLM Endpoint Manager. Ist hier ein Endpunkt gewählt, wird nirgendwo anders hin gesendet; die lokale Liste gilt nur bei „automatisch“ ohne Manager.",
+  managedDescStrict: "Dieses Plugin nutzt die Endpunkte aus dem Plugin LLM Endpoint Manager. Ist hier ein Endpunkt gewählt, gehen deine Anfragen nirgendwo anders hin; von den übrigen Endpunkten wird nur die Modell-Liste gelesen. Die lokale Liste gilt nur bei „automatisch“ ohne Manager.",
   managerErrors: {
     "no-endpoint": "Der LLM Endpoint Manager hat keinen nutzbaren Endpunkt. Leg dort einen an oder schalte einen ein, und prüf seinen API-Schlüssel und ob sein Server läuft.",
     "not-found": "Der in diesem Plugin gewählte Endpunkt existiert im LLM Endpoint Manager nicht mehr. Wähl in den Einstellungen dieses Plugins einen anderen.",

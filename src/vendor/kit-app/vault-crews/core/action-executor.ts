@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -8,7 +8,7 @@ import { vaultDirname } from '../../../kit/vault-path';
 import type {
 	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, NoteAppendAction, PlannedAction, ResolvedAction, RunLimits, SectionReplaceAction, SlugTableData, TeamDef,
 } from './types';
-import type { VaultPort } from './ports';
+import { WriteUnsavedError, type VaultPort } from './ports';
 import { normalizeVaultPath } from './paths';
 import { globMatch } from '../../../kit/glob-match';
 import { isDenied } from '../../../kit/path-guard';
@@ -350,7 +350,9 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 			let current: string;
 			try {
 				current = await vault.read(v.path);
-			} catch {
+			} catch (e) {
+				// Sie ist da, lässt sich aber gerade nicht lesen: den Grund nennt `checkedAction`.
+				if (await vault.exists(v.path)) throw e;
 				// Die Datei verschwand zwischen der Existenzprüfung (oder ihrem Auslassen bei create_if_missing) und dem Lesen.
 				v.outcome = outcomeOf(action, 'failed', t('why.gone', v.path));
 				return v;
@@ -458,8 +460,7 @@ async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: Vaul
 	} else if (action.type === 'note.create') {
 		const folder = vaultDirname(v.path);
 		if (folder) await vault.mkdir(folder); // wie bei section.replace: mkdir ist idempotent + rekursiv (VaultPort); Wurzelziele legen keinen Ordner an
-		await vault.create(v.path, action.content);
-		return action.content;
+		return vault.create(v.path, action.content);
 	} else if (action.type === 'note.append') {
 		return vault.process(v.path, (current) => renderAction(action, ctx.team.id, seen(current)));
 	} else {
@@ -467,8 +468,7 @@ async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: Vaul
 			const folder = vaultDirname(v.path);
 			if (folder) await vault.mkdir(folder); // mkdir ist idempotent + rekursiv (VaultPort)
 			const fresh = renderAction(action, ctx.team.id, null);
-			await vault.create(v.path, fresh);
-			return fresh;
+			return vault.create(v.path, fresh);
 		}
 		return vault.process(v.path, (current) => renderAction(action, ctx.team.id, seen(current)));
 	}
@@ -484,6 +484,15 @@ function resolvedOf(v: ValidatedAction): ResolvedAction {
 	};
 }
 
+/** Lässt sich die Notiz gerade nicht lesen (Obsidian lädt oder sichert sie noch), scheitert diese Aktion mit dem Grund, nicht der ganze Lauf. */
+async function checkedAction(action: Action, ctx: ExecutorContext, vault: VaultPort): Promise<ValidatedAction> {
+	try {
+		return await validateAction(action, ctx, vault);
+	} catch (e) {
+		return { action, path: '', to: '', outcome: outcomeOf(action, 'failed', `io: ${errorMessage(e)}`), mappedSet: null, mappedAdd: null };
+	}
+}
+
 /** Phase 1 samt Schwelle: ALLE Aktionen validieren, bevor irgendetwas geschrieben wird. */
 async function checkActions(actions: Action[], ctx: ExecutorContext, vault: VaultPort): Promise<{ validated: ValidatedAction[]; taskFailed: boolean }> {
 	let taskFailed = false;
@@ -497,7 +506,7 @@ async function checkActions(actions: Action[], ctx: ExecutorContext, vault: Vaul
 	const plannedMoveSources = new Set<string>();
 	const alreadyWritten = new Set([...[...ctx.writtenPaths].map(foldCase), ...(ctx.planned?.written ?? [])]);
 	for (const action of actions) {
-		const v = await validateAction(action, ctx, vault);
+		const v = await checkedAction(action, ctx, vault);
 		if (v.outcome === null) {
 			const key = foldCase(v.path);
 			const targetKey = action.type === 'note.move' ? foldCase(v.to) : key;
@@ -606,6 +615,10 @@ export async function executeActions(
 			outcomes.push({ action: v.action, result: 'applied', reason: null });
 		} catch (e) {
 			taskFailed = true;
+			if (e instanceof WriteUnsavedError) {
+				await ctx.postWrite?.(v.path, e.text);
+				if (!writes.includes(v.path)) writes.push(v.path);
+			}
 			outcomes.push(outcomeOf(v.action, 'failed', `io: ${errorMessage(e)}`));
 		}
 	}

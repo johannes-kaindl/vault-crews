@@ -1,11 +1,10 @@
-// vendored from obsidian-kit@0.169.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/collectors.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Deterministische Kontext-Beschaffung (Spec §3.2/§4.2): Collectors laufen im Plugin,
  *  nie im LLM. Sie normalisieren YAML-Pathologien ([null]-Listen, fehlende Keys) und
  *  slugifizieren Enum-Werte, damit das Modell nie Emoji-Vokabular sieht. */
 import { t } from '../../../kit/i18n';
 import { fnv1a32Hex } from '../../../kit/fnv1a';
 import { summarizeList } from '../../../kit/list-summary';
-import { parseFrontmatter } from '../../../kit/frontmatter';
 import { machineReadText } from '../../../kit/machine-read';
 import { normalizeVaultPath } from './paths';
 import { isDenied } from '../../../kit/path-guard';
@@ -116,24 +115,18 @@ async function vaultList(def: CollectorTaskDef, deps: CollectorDeps): Promise<Ar
 }
 
 function vaultRead(def: CollectorTaskDef, deps: CollectorDeps): Promise<Artifact> {
-	return readNotes(def.id, readPaths(def), deps, (path) => deps.meta.getFrontmatter(path));
+	return readNotes(def.id, readPaths(def), deps);
 }
 
-/** Die übergebenen Notizen eines Laufs: Pfade, Sperrliste und Kappung wie `vault.read`, aber nur Markdown. Das Frontmatter kommt aus dem
- *  gelesenen Inhalt (Kit `frontmatter`), nicht aus dem Metadaten-Cache: die Notiz ist im Hauptfall Sekundenbruchteile alt, und ein leerer
- *  Cache zeigte dem Modell kein Frontmatter. Das Kit liest flache Felder und Listen; Zahlen und Wahrheitswerte kommen als Text. */
+/** Die übergebenen Notizen eines Laufs: Pfade, Sperrliste und Kappung wie `vault.read`, aber nur Markdown. */
 function inputNotes(def: CollectorTaskDef, deps: CollectorDeps): Promise<Artifact> {
 	const markdown = (deps.input ?? []).filter((p) => p.toLowerCase().endsWith('.md'));
-	return readNotes(def.id, markdown, deps, (_path, full) => {
-		const parsed = parseFrontmatter(full);
-		return Promise.resolve(parsed.order.length === 0 ? null : parsed.data);
-	});
+	return readNotes(def.id, markdown, deps);
 }
 
-async function readNotes(
-	taskId: string, wanted: readonly string[], deps: CollectorDeps,
-	frontmatterOf: (path: string, full: string) => Promise<Record<string, unknown> | null>,
-): Promise<Artifact> {
+/** Die Eigenschaften kommen aus dem gelesenen Text, nicht aus dem Metadaten-Cache: Der hinkt einem Schreiben hinterher, und mit `contentHash` aus dem Text daneben hielte der Lauf den alten Wert für den
+ *  aktuellen und überschriebe den neuen, statt ihn als veraltet zu melden. */
+async function readNotes(taskId: string, wanted: readonly string[], deps: CollectorDeps): Promise<Artifact> {
 	const files: CollectedFile[] = [];
 	const truncated: Record<string, { shown: number; total: number }> = {};
 	let total = 0;
@@ -148,7 +141,7 @@ async function readNotes(
 		files.push({
 			path,
 			contentHash: fnv1a(full),
-			frontmatter: await frontmatterOf(path, full),
+			frontmatter: deps.meta.frontmatterIn(full),
 			content: capped.content,
 		});
 		// Nach erreichter Gesamtkappung bleiben die übrigen Notizen als Dateien ohne Inhalt (`shown: 0`) im Artefakt, statt still zu fehlen.
@@ -173,8 +166,8 @@ async function tasknotesQuery(def: CollectorTaskDef, deps: CollectorDeps): Promi
 	// 1. Alle Frontmatter laden + normalisieren (Basis für SlugTables UND Filter).
 	const entries: { path: string; fm: Record<string, unknown>; raw: string }[] = [];
 	for (const path of paths) {
-		const fm = normalizeFm(await deps.meta.getFrontmatter(path));
-		entries.push({ path, fm, raw: await deps.vault.read(path) });
+		const raw = await deps.vault.read(path); // Eigenschaften und Vergleichsstand aus demselben Text, siehe `readNotes`
+		entries.push({ path, fm: normalizeFm(deps.meta.frontmatterIn(raw)), raw });
 	}
 
 	// 2. SlugTables je String-wertigem Key über die Ist-Werte des Ordners (Spec §2.5.2).

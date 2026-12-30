@@ -8,10 +8,34 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Each crew has an “Edit” button that opens its file. The card says when a folder the crew reads from does not exist or the crew file has a problem.
 - Every file on the result card opens on click and says whether it is new, changed, moved or unchanged, with the change to unfold.
+- With an LLM Endpoint Manager that has model profiles, the values you set there for a model also apply to crew runs: sampling values, temperature, thinking level, answer length and context window (never more than the server has loaded). Values in an agent note or in your own request settings come first.
+- New setting “Run crews on their schedule” (Settings → Safety), on by default. Turn it off and crews with an interval only run when you start them.
+- Command “Check settings file”.
 
 ### Changed
 
 - A file that reads the same after a run no longer counts as written. The run can still be undone.
+- If `data.json` is there but cannot be read (half written, empty or damaged), the plugin no longer starts and leaves the file as it is. A notice offers “Start over with default settings”, which keeps the damaged file under another name; crews with a schedule then stay off until you switch them on again. As soon as a readable file arrives, the plugin starts by itself.
+- The plugin checks that a changed setting really reached the file and tells you if it could not be saved. Settings arriving from another device replace fewer of your changes, and a notice says so when they do.
+- An API key in the endpoint list belongs to the server it was entered for. If an address changes to another server, also through sync, the row says so and offers “Use it here too”; until then the key is not sent. Keys already set up keep working after the update. The row also says when its key is not stored on this device.
+- Text that a model or another source brings into a note stays text: a template tag or a query in it is not run. In rare places an invisible character (U+2060) is added.
+- Qwen 3.6 models are sent the sampling values of their model card.
+
+### Fixed
+
+- A crew that writes into an open note now changes it in its editor, so a note saved by Obsidian at the same moment no longer puts the old text back. The note is saved before a crew reads it, so the version kept for undo contains your latest typing.
+- A note that Obsidian is still loading or saving makes only its own action fail, with the reason, instead of the whole run. If an open note cannot be saved, the reason says that the text is in the editor, and “Undo” takes it back.
+- A crew reads the properties of a note from the text it has just read, not from Obsidian's index, so a value changed in the meantime is reported as out of date instead of being overwritten. Numbers and yes/no values in notes handed over to a crew keep their type.
+- A note with Windows line endings no longer counts as changed by someone else after a run has written to it.
+- A note that is not saved as UTF-8 (for example Latin-1) is no longer changed, so its special characters are not destroyed.
+- Writing into an open note no longer renumbers numbered lines there and keeps the table cell you are typing in open.
+- Rewriting an open run note keeps the new text.
+- While Koda cannot read its settings, the folder set for it stays protected from crews.
+
+### Security
+
+- The call record of a run stores the server address without user name, password and query, and masks more kinds of passwords and keys.
+- Error messages no longer repeat a server address with a user name or password as you typed it. A request with a key goes only to `http` and `https` addresses.
 
 ## [0.39.0] — 2026-12-25
 
