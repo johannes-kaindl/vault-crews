@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Each crew has an “Edit” button that opens its file. The card says when a folder the crew reads from does not exist or the crew file has a problem.
+- Every file on the result card opens on click and says whether it is new, changed, moved or unchanged, with the change to unfold.
+
+### Changed
+
+- A file that reads the same after a run no longer counts as written. The run can still be undone.
+
 ## [0.39.0] — 2026-12-25
 
 ### Added
