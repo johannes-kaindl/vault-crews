@@ -29,6 +29,7 @@
  * kein Lauf schickt eine Anfrage an LM Studio/Ollama). `--keep` lässt `data.json.smoke-rettung` liegen — vor dem nächsten Lauf löschen,
  * sonst meldet „Keine liegen gebliebene Rettungskopie“ rot.
  * `--nur-api` fährt nur den Abschnitt „Plugin-API“ (`app.plugins.plugins["vault-crews"].api` aus dem Renderer, gegen den zentralen LLM-Stub, kein Modell); die Soll-Liste ist dann nur dieser Abschnitt.
+ * `--nur-w50` fährt nur die zwei Punkte zu Ergebnis-Karte und Crew-Karte (gegen den zentralen LLM-Stub, kein Modell).
  * `--nur-schreiben` fährt nur den Abschnitt „Schreiben“ (Verschieben mit Linknachzug, Rückgängig, `notes.create`, `text.append`, `per_note` mit Tags, Statusleiste, Beispiel-Crew
  * mit lokalem Modell; Wegwerf-Klon mit `scripts/clone-vault.sh`, `--modell` Standard `google/gemma-4-e4b`, vorher in LM Studio laden, danach entladen); `--nur-messung --messung <n>`
  * fährt nur die Messreihe der Beispiel-Crew (`--messung 0` lässt sie im Gesamtlauf aus), `SMOKE_MESS_DIR=<Ordner>` legt Protokolle und `messung-eingang.json` dort ab.
@@ -65,6 +66,8 @@ const NUR_SCHREIBEN = args.has("nur-schreiben");
 /** Nur den Abschnitt „Plugin-API“ fahren (Stub, kein Modell); die Soll-Liste ist dann nur dieser Abschnitt. */
 const NUR_API = args.has("nur-api");
 const NUR_VORSCHAU = args.has("nur-vorschau");
+/** Nur die Punkte zu Ergebnis-Karte und Crew-Karte (Welle 50), gegen den zentralen Stub. */
+const NUR_W50 = args.has("nur-w50");
 const SHOT_VS = process.env.SMOKE_SHOT_DIR;
 /** Nur die Messung (Beispiel-Crew, `--messung <n>` Läufe) — langer Lauf ohne Einstellungen und ohne Stub-Punkte, eigene Soll-Liste. */
 const NUR_MESSUNG = args.has("nur-messung");
@@ -166,6 +169,11 @@ const P_VS_KNOPF = "Ergebniskarte — nach dem Zurücknehmen bietet sie „Undo�
 const VS_PUNKTE = [P_VS_KNOPF, P_VS_WARTET, P_VS_NEUSTART, P_VS_TEIL, P_VS_VERALTET, P_CLI_BEISPIELE, P_CLI_RUN, P_VS_ENDE] as const;
 
 
+// Ergebnis-Karte und Crew-Karte (Welle 50): `--nur-w50` führt sie als eigene Soll-Liste.
+const P_W50_ERGEBNIS = "Welle 50 — Ergebnis-Karte: je Datei neu/geändert/unverändert, die unveränderte zählt nicht als geschrieben, „Show change“ klappt den Vergleich auf, der Name öffnet die Notiz im Hauptbereich";
+const P_W50_CREWKARTE = "Welle 50 — Crew-Karte: „Edit“ öffnet die Crew-Datei ohne Lauf, ein fehlender Collector-Ordner steht als Text auf der Karte";
+const W50_PUNKTE = [P_W50_ERGEBNIS, P_W50_CREWKARTE] as const;
+
 const PUNKTE = [
   "Alte Endpunkt-Liste wird zu genau einem Eintrag",
   "Das alte globale Modell landet in der Zeile und geht nicht verloren",
@@ -264,9 +272,10 @@ const PUNKTE = [
   ...SCHREIB_PUNKTE,
   ...API_PUNKTE,
   ...VS_PUNKTE,
+  ...W50_PUNKTE,
 ] as const;
 type Punktname = (typeof PUNKTE)[number];
-const bilanz = createBilanz({ punkte: (NUR_VORSCHAU ? VS_PUNKTE : NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
+const bilanz = createBilanz({ punkte: (NUR_W50 ? W50_PUNKTE : NUR_VORSCHAU ? VS_PUNKTE : NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
 const record = (name: Punktname, passed: boolean, detail: string): void => bilanz.record(name, passed, detail);
 /** Der Punkt ist nicht anwendbar (z. B. ein echter Manager ist geladen) — mit Grund, aber nichts gemessen. */
 const skipped = (name: Punktname, reason: string): void => bilanz.skipped(name, reason);
@@ -3590,6 +3599,137 @@ async function abschnittSchreiben(cdp: Cdp): Promise<void> {
   }
 }
 
+// --- Abschnitt: Ergebnis-Karte und Crew-Karte (Welle 50) --------------------------------------------------------------------
+// Beide Punkte fahren die Karten im Panel gegen den zentralen Stub. Die Texte stehen in der Sprache des Treibers (en, `strings.ts`).
+// Fehlt das Feature, werden sie rot; „nichts gemessen“ heißt nur: Crew ungültig, Lauf ohne Ergebnis oder Panel zu.
+
+/** Die Zeile der Crew-Liste mit genau diesem Namen (Ausdruck im Renderer). */
+const w50Zeile = (name: string): string =>
+  `[...(${PANEL})?.querySelectorAll(".vault-crews-team-row") ?? []].find((r) => r.querySelector(".vault-crews-team-name")?.textContent.trim() === ${JSON.stringify(name)})`;
+
+/** Ein frisch geöffnetes Panel (ein altes zeigt noch das Ergebnis eines früheren Laufs). */
+async function w50Panel(cdp: Cdp): Promise<boolean> {
+  await cdp.evaluate(`app.workspace.detachLeavesOfType("vault-crews-panel"); await ${PLUGIN}.activatePanel(); return true;`);
+  return wartetAuf(cdp, `(${PANEL})?.querySelector(".vault-crews-team-list, .vault-crews-empty")`);
+}
+
+/** Liegt `pfad` in einem Markdown-Blatt des Hauptbereichs? */
+const w50ImHauptbereich = (pfad: string): string =>
+  `app.workspace.getLeavesOfType("markdown").some((l) => l.view.file?.path === ${JSON.stringify(pfad)} && l.getRoot() === app.workspace.rootSplit)`;
+
+async function w50Ergebnis(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-w50-ergebnis";
+  const AENDERN = "zz-w50/aendern.md";
+  const GLEICH = "zz-w50/gleich.md";
+  await swSchreibe(cdp, { [AENDERN]: "---\ntype: old\n---\nText A\n", [GLEICH]: "---\ntype: letter\n---\nText B\n" });
+  await swOrdner(cdp, ["zz-w50/neu"]);
+  await swCacheBereit(cdp, [AENDERN, GLEICH]);
+  const problem = await swCrew(cdp, id, swTeam({ name: "ZZ W50 Ergebnis", scope: ["zz-w50/**/*.md"], maxWrites: 5,
+    tasks: ["  - id: collect", "    kind: collector", "    collector: vault.read", "    params:", `      paths: [${AENDERN}, ${GLEICH}]`,
+      "  - id: neu", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: ZZW50NEU Lege eine Notiz an.",
+      "    output:", "      family: notes.create", "      folder: zz-w50/neu", "      max_items: 1", "    on_error: abort",
+      "  - id: anlegen", "    kind: actions", "    inputs: [neu]", "    allowed_actions: [note.create]",
+      "  - id: set", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: ZZW50SET Setze den Typ.",
+      "    output:", "      family: frontmatter.set", "      allowed_keys: [type]", "    on_error: abort",
+      "  - id: apply", "    kind: actions", "    inputs: [set]", "    allowed_actions: [frontmatter.patch]", "    allowed_keys: [type]"] }));
+  if (problem) { unmeasured(P_W50_ERGEBNIS, `Crew ungültig: ${problem}`); return; }
+  stub.setzeAntwort((a) => "```json\n" + JSON.stringify({ items: a.body.includes("ZZW50NEU")
+    ? [{ title: "zz-w50-neu", body: "Neue Notiz." }]
+    : [{ path: AENDERN, set: { type: "letter" } }, { path: GLEICH, set: { type: "letter" } }] }) + "\n```");
+  if (!(await w50Panel(cdp))) { unmeasured(P_W50_ERGEBNIS, `Panel zeigt keine Crew-Liste · ${await panelBefund(cdp)}`); return; }
+  const lauf = await swLauf(cdp, id, 60_000);
+  if (!lauf.info || !(await wartetAuf(cdp, `(${PANEL})?.querySelector(".vault-crews-summary-files")`, 8000))) {
+    unmeasured(P_W50_ERGEBNIS, `kein Ergebnis oder keine Ergebnis-Karte (Status ${lauf.info?.status ?? "keiner"}) · ${swKurz(lauf.notice, 120)}`);
+    return;
+  }
+  const karte = await cdp.evaluate<{ dateien: string; zeilen: { pfad: string; zusatz: string | null; knopf: string | null }[] }>(`
+    const p = ${PANEL};
+    return { dateien: p.querySelector(".vault-crews-summary-files")?.textContent ?? "",
+      zeilen: [...p.querySelectorAll(".vault-crews-file")].map((z) => ({ pfad: z.querySelector("a")?.textContent ?? "",
+        zusatz: z.querySelector(".vault-crews-file-note")?.textContent ?? null, knopf: z.querySelector(".vault-crews-file-change > summary")?.textContent ?? null })) };`);
+  const zeile = (teil: string): { pfad: string; zusatz: string | null; knopf: string | null } | undefined => karte.zeilen.find((z) => z.pfad.includes(teil));
+  const neu = zeile("zz-w50/neu/");
+  const geaendert = zeile(AENDERN);
+  const gleich = zeile(GLEICH);
+  const zeilenOk = karte.zeilen.length === 3 && neu?.zusatz === "new" && geaendert?.zusatz === "changed" && gleich?.zusatz === "unchanged"
+    && geaendert.knopf === "Show change" && neu.knopf === null && gleich.knopf === null;
+  const zaehlerOk = karte.dateien === "2 file(s) written";
+  // „Show change“: erst nach dem Aufklappen steht der Vergleich da.
+  const AUFKLAPPEN = `[...(${PANEL})?.querySelectorAll(".vault-crews-file") ?? []].find((z) => z.querySelector("a")?.textContent === ${JSON.stringify(AENDERN)})?.querySelector(".vault-crews-file-change")`;
+  await cdp.evaluate(`(${AUFKLAPPEN})?.querySelector("summary")?.click(); return true;`);
+  await wartetAuf(cdp, `(${AUFKLAPPEN})?.querySelector(".okit-redline")`, 4000);
+  const vergleich = await cdp.evaluate<{ offen: boolean; weg: string; dazu: string }>(`
+    const d = ${AUFKLAPPEN};
+    const text = (s) => [...(d?.querySelectorAll(s) ?? [])].map((e) => e.textContent).join("|");
+    return { offen: Boolean(d?.open), weg: text(".okit-redline-del"), dazu: text(".okit-redline-ins") };`);
+  const vergleichOk = vergleich.offen && vergleich.weg.includes("old") && vergleich.dazu.includes("letter");
+  // Klick auf den Namen: vorher ist die Notiz nirgends offen, der Fokus liegt im Panel.
+  await cdp.evaluate(`app.workspace.detachLeavesOfType("markdown"); const l = app.workspace.getLeavesOfType("vault-crews-panel")[0]; if (l) app.workspace.setActiveLeaf(l, { focus: true }); return true;`);
+  await cdp.evaluate(`[...(${PANEL})?.querySelectorAll(".vault-crews-file a") ?? []].find((a) => a.textContent === ${JSON.stringify(AENDERN)})?.click(); return true;`);
+  const geoeffnet = await wartetAuf(cdp, w50ImHauptbereich(AENDERN), 5000);
+  record(P_W50_ERGEBNIS, zeilenOk && zaehlerOk && vergleichOk && geoeffnet,
+    `Zeilen ${JSON.stringify(karte.zeilen)} · Zähler „${karte.dateien}“ · Vergleich offen ${String(vergleich.offen)}, entfernt „${swKurz(vergleich.weg, 40)}“, eingefügt „${swKurz(vergleich.dazu, 40)}“ · Notiz im Hauptbereich offen: ${String(geoeffnet)}`);
+}
+
+async function w50Crewkarte(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const root = await swRoot(cdp);
+  const FEHLT = "zz-w50-gibt-es-nicht";
+  const team = (name: string, collector: string[]): string => swTeam({ name, scope: ["zz-w50/**/*.md"],
+    tasks: ["  - id: collect", "    kind: collector", ...collector,
+      "  - id: set", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Setze den Typ.",
+      "    output:", "      family: frontmatter.set", "      allowed_keys: [type]", "    on_error: abort",
+      "  - id: apply", "    kind: actions", "    inputs: [set]", "    allowed_actions: [frontmatter.patch]", "    allowed_keys: [type]"] });
+  await swSchreibe(cdp, { "zz-w50/quelle.md": "Quelle\n" });
+  const gutProblem = await swCrew(cdp, "zz-w50-karte", team("ZZ W50 Karte", ["    collector: vault.read", "    params:", "      paths: [zz-w50/quelle.md]"]));
+  const fehltProblem = await swCrew(cdp, "zz-w50-ordner", team("ZZ W50 Ordner", ["    collector: tasknotes.query", "    params:", `      folder: ${FEHLT}`]));
+  if (gutProblem || fehltProblem) { unmeasured(P_W50_CREWKARTE, `Crew ungültig: ${gutProblem ?? fehltProblem}`); return; }
+  if (!(await w50Panel(cdp)) || !(await wartetAuf(cdp, `${w50Zeile("ZZ W50 Karte")} && ${w50Zeile("ZZ W50 Ordner")}`))) {
+    unmeasured(P_W50_CREWKARTE, `die beiden Crews stehen nicht in der Liste · ${await panelBefund(cdp)}`);
+    return;
+  }
+  const meldung = await cdp.evaluate<{ fehlt: string | null; gut: string | null }>(`
+    return { fehlt: ${w50Zeile("ZZ W50 Ordner")}.querySelector(".vault-crews-team-problem-text")?.textContent ?? null,
+      gut: ${w50Zeile("ZZ W50 Karte")}.querySelector(".vault-crews-team-problem-text")?.textContent ?? null };`);
+  const meldungOk = meldung.fehlt === `The folder ${FEHLT} does not exist.` && meldung.gut === null;
+  const datei = `${root}/teams/zz-w50-karte.md`;
+  const anfragenVorher = stub.anfragen().filter((a) => a.route === "chat").length;
+  await cdp.evaluate(`app.workspace.detachLeavesOfType("markdown"); delete ${PLUGIN}.lastRuns["zz-w50-karte"]; return true;`);
+  const geklickt = await cdp.evaluate<boolean>(`const b = ${w50Zeile("ZZ W50 Karte")}.querySelector("button.vault-crews-edit"); if (!b || b.textContent.trim() !== "Edit") return false; b.click(); return true;`);
+  const geoeffnet = geklickt && await wartetAuf(cdp, w50ImHauptbereich(datei), 5000);
+  // Ein Lauf, den der Klick doch anstieße, wäre nach dieser Frist in der Schlange oder am Stub.
+  await new Promise((r) => setTimeout(r, 1500));
+  const lief = await cdp.evaluate<boolean>(`return ${PLUGIN}.queue.isBusy() === true || Boolean(${PLUGIN}.lastRuns["zz-w50-karte"]);`);
+  const anfragen = stub.anfragen().filter((a) => a.route === "chat").length - anfragenVorher;
+  record(P_W50_CREWKARTE, meldungOk && geoeffnet && !lief && anfragen === 0,
+    `Meldung auf der Karte mit fehlendem Ordner: ${JSON.stringify(meldung.fehlt)} (Gegenprobe ohne Fehler: ${JSON.stringify(meldung.gut)}) · Knopf „Edit“ da: ${String(geklickt)} · Crew-Datei offen: ${String(geoeffnet)} · Lauf gestartet: ${String(lief)}, Modellanfragen ${anfragen}`);
+}
+
+async function abschnittW50(cdp: Cdp): Promise<void> {
+  const gesichert = await cdp.evaluate<unknown>(`return JSON.parse(JSON.stringify(${PLUGIN}.settings.endpoints));`);
+  const stub = await startLlmStub({ models: ["fake-modell"] });
+  const dateienVorher = await cdp.evaluate<string[]>(`return app.vault.getAllLoadedFiles().map((f) => f.path);`);
+  try {
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = [{ url: "http://127.0.0.1:${stub.port}/v1", model: "fake-modell" }]; return true;`);
+    for (const [name, punkt] of [[P_W50_ERGEBNIS, w50Ergebnis], [P_W50_CREWKARTE, w50Crewkarte]] as const) {
+      try { await punkt(cdp, stub); } catch (e) {
+        if (e instanceof AbbruchAusnahme || istAbgebrochen()) throw e;
+        unmeasured(name, `Treiberfehler: ${swKurz(e instanceof Error ? e.message : String(e), 200)}`);
+      }
+    }
+  } finally {
+    await stub.stop();
+    await swSchliesseDialoge(cdp);
+    await cdp.evaluate(`
+      app.workspace.detachLeavesOfType("markdown"); app.workspace.detachLeavesOfType("vault-crews-panel");
+      ${PLUGIN}.settings.endpoints = ${JSON.stringify(gesichert)}; await ${PLUGIN}.saveSettings();
+      const vorher = new Set(${JSON.stringify(dateienVorher)});
+      const neu = app.vault.getAllLoadedFiles().filter((f) => f.path !== "/" && !vorher.has(f.path)).map((f) => f.path).sort((a, b) => b.length - a.length);
+      for (const p of neu) { const f = app.vault.getAbstractFileByPath(p); if (f) await app.vault.delete(f, true); }
+      await ${PLUGIN}.refreshTeams();
+      return true;`).catch(() => undefined);
+  }
+}
+
 // --- Abschnitt: Plugin-API ---------------------------------------------------------------------------------------------------
 // Die API wird so gerufen wie von einem Nachbar-Plugin: aus dem Renderer über `app.plugins.plugins["vault-crews"].api`. Das Modell ist der
 // zentrale Stub; „hängend“ heißt: Kopfzeilen, dann kein Byte, der Lauf endet erst durch den Abbruch.
@@ -4162,7 +4302,7 @@ async function main(): Promise<void> {
   const aktuellVorRestore = existsSync(dataPfad) ? readFileSync(dataPfad) : null;
   const rettungWeichtAb = rettungVorher !== null
     && (aktuellVorRestore === null || !rettungVorher.equals(aktuellVorRestore));
-  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API && !NUR_VORSCHAU) record(
+  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API && !NUR_VORSCHAU && !NUR_W50) record(
     "Keine liegen gebliebene Rettungskopie aus einem abgebrochenen Vorlauf",
     !rettungWeichtAb,
     rettungWeichtAb
@@ -4224,7 +4364,9 @@ async function main(): Promise<void> {
   const zustand = beimAbbruch(zustandZurueck, "Wirt-Zustand zurücksetzen (data.json, Plugin neu laden, neue Vault-Dateien, Fake-Manager)");
 
   try {
-    if (NUR_VORSCHAU) {
+    if (NUR_W50) {
+      await abschnittW50(cdp);
+    } else if (NUR_VORSCHAU) {
       await abschnittVorschau(cdp);
     } else if (NUR_MESSUNG) {
       await abschnittMessung(cdp);
@@ -4265,6 +4407,7 @@ async function main(): Promise<void> {
       await abschnittSchreiben(cdp);
       await abschnittApi(cdp);
       await abschnittVorschau(cdp);
+      await abschnittW50(cdp);
     }
   } finally {
     // Zurueckschreiben und das Ergebnis MESSEN statt darauf vertrauen; nach einem Abbruch räumt das Modul auf.
