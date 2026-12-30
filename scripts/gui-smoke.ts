@@ -38,7 +38,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cwd } from "node:process";
 import { AbbruchAusnahme, attachTo, beimAbbruch, bereiteInstanzVor, Cdp, entferneFakeManager, installFakeManager, clearNotices, istAbgebrochen, ladePluginNeu, notices, pollUntil, requireVisible, schliesseEinstellungen } from "../../../tools/obsidian-cdp/cdp.js";
@@ -68,6 +68,8 @@ const NUR_API = args.has("nur-api");
 const NUR_VORSCHAU = args.has("nur-vorschau");
 /** Nur die Punkte zu Ergebnis-Karte und Crew-Karte (Welle 50), gegen den zentralen Stub. */
 const NUR_W50 = args.has("nur-w50");
+/** Nur den Abschnitt „Offene Notiz“ fahren (Stub, kein Modell): was ein Lauf mit ungesichert Getipptem macht; die Soll-Liste ist dann nur dieser Abschnitt. */
+const NUR_OFFEN = args.has("nur-offen");
 const SHOT_VS = process.env.SMOKE_SHOT_DIR;
 /** Nur die Messung (Beispiel-Crew, `--messung <n>` Läufe) — langer Lauf ohne Einstellungen und ohne Stub-Punkte, eigene Soll-Liste. */
 const NUR_MESSUNG = args.has("nur-messung");
@@ -139,6 +141,19 @@ const P_SW_MESSUNG = "Schreiben — Messung: dieselbe Crew mehrfach auf acht Not
 const P_SW_KODA = "Schreiben — Kodas Skills und die Rollen im gemeinsamen Ordner sind gesperrt: abgelehnt mit Grund, keine Notiz entsteht; daneben im selben Schreibbereich darf die Crew schreiben";
 const P_SW_ENDE = "Schreiben — Abschnitt lief bis zum Ende";
 const SCHREIB_PUNKTE = [P_SW_LINKS_STUB, P_SW_LINKS, P_SW_LINKS_AUS, P_SW_LINKS_NIE, P_SW_UNDO_ORDNER, P_SW_TITEL_PUNKT, P_SW_TITEL_EMOJI, P_SW_APPEND_HEADING, P_SW_MARKE, P_SW_FREMD, P_SW_NACHZUG, P_SW_PERNOTE_TAGS, P_SW_STATUS_AN, P_SW_STATUS_AUS, P_SW_EINGANG, P_SW_MESSUNG, P_SW_KODA, P_SW_ENDE] as const;
+
+// Offene Notiz (Welle 50): die Punkte stehen in `OFFEN_PUNKTE`, damit `--nur-offen` sie als eigene Soll-Liste führen kann.
+const P_ON_APPEND = "Offene Notiz — Anhängen: eben Getipptes und die angehängte Zeile stehen beide auf der Platte";
+const P_ON_FELD = "Offene Notiz — Eigenschaft setzen: eben Getipptes und die Eigenschaft stehen beide auf der Platte";
+const P_ON_WECHSEL = "Offene Notiz — Notizwechsel genau beim Anhängen: Getipptes und Angehängtes bleiben";
+const P_ON_WECHSEL_FELD = "Offene Notiz — Notizwechsel genau beim Setzen der Eigenschaft: Getipptes und Eigenschaft bleiben";
+const P_ON_WERT = "Offene Notiz — eine eben getippte Eigenschaft zählt sofort: der Lauf meldet nichts als geschrieben, was nicht dasteht";
+const P_ON_LISTE = "Eigenschaft ändert sich, während der Lauf einsammelt: der neue Wert wird nicht überschrieben";
+const P_ON_UNDO = "Offene Notiz — Rückgängig stellt den Text samt eben Getipptem her";
+const P_ON_LATIN1 = "Notiz in Latin-1: der Lauf schreibt nicht hinein, die Bytes bleiben gleich";
+const P_ON_GESPERRT = "Offene Notiz lässt sich nicht sichern: der Grund sagt, dass der Text schon in der offenen Notiz steht, Rückgängig nimmt ihn heraus";
+const P_ON_ENDE = "Offene Notiz — Abschnitt lief bis zum Ende";
+const OFFEN_PUNKTE = [P_ON_APPEND, P_ON_FELD, P_ON_WECHSEL, P_ON_WECHSEL_FELD, P_ON_WERT, P_ON_LISTE, P_ON_UNDO, P_ON_LATIN1, P_ON_GESPERRT, P_ON_ENDE] as const;
 
 // Plugin-API v1 (Welle 40): die Punkte stehen in `API_PUNKTE`, damit `--nur-api` sie als eigene Soll-Liste führen kann.
 const P_API_FLAECHE = "API — Fläche: genau die dreizehn Schlüssel, apiVersion 1 und version 1, beide Kit-Verträge erfüllt";
@@ -271,11 +286,12 @@ const PUNKTE = [
   P_V_ENDE, P_V_A, P_V_B, P_V_C, P_V_D, P_V_E, P_V_F, P_V_G, P_V_H,
   ...SCHREIB_PUNKTE,
   ...API_PUNKTE,
+  ...OFFEN_PUNKTE,
   ...VS_PUNKTE,
   ...W50_PUNKTE,
 ] as const;
 type Punktname = (typeof PUNKTE)[number];
-const bilanz = createBilanz({ punkte: (NUR_W50 ? W50_PUNKTE : NUR_VORSCHAU ? VS_PUNKTE : NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
+const bilanz = createBilanz({ punkte: (NUR_W50 ? W50_PUNKTE : NUR_VORSCHAU ? VS_PUNKTE : NUR_OFFEN ? OFFEN_PUNKTE : NUR_MESSUNG ? [P_SW_MESSUNG] : NUR_SCHREIBEN ? SCHREIB_PUNKTE : NUR_API ? API_PUNKTE : PUNKTE) as unknown as typeof PUNKTE });
 const record = (name: Punktname, passed: boolean, detail: string): void => bilanz.record(name, passed, detail);
 /** Der Punkt ist nicht anwendbar (z. B. ein echter Manager ist geladen) — mit Grund, aber nichts gemessen. */
 const skipped = (name: Punktname, reason: string): void => bilanz.skipped(name, reason);
@@ -3733,6 +3749,264 @@ async function abschnittW50(cdp: Cdp): Promise<void> {
   }
 }
 
+// --- Abschnitt: Offene Notiz (Welle 50) --------------------------------------------------------------------------------------
+// Obsidian sichert eine offene Notiz erst zwei Sekunden nach dem letzten Tastendruck. In dieser Zeit steht auf der Platte der alte Text, und genau dann startet hier der Lauf (Stub, Antwort
+// sofort). Getipptes und eine fremde Änderung führt Obsidian meist selbst zusammen (die Punkte „Anhängen“ und „Eigenschaft setzen“ sind auch an 0.39.0 grün). Verloren geht etwas, wenn es die Notiz im
+// selben Moment sichert, in dem die Crew schreibt, vor allem beim Wechsel zu einer anderen Notiz; das stellen die Punkte „Notizwechsel“ her. Jeder Punkt prüft seine Voraussetzung selbst: War das Getippte beim Start schon gesichert, gilt der Punkt als nicht gemessen (CORE-TEST-22). Gegenprobe: 0.39.0.
+
+const ON_TIPP = "EBEN GETIPPT";
+
+/** Öffnet die Notiz in einem eigenen Tab im Quelltext-Editor und wartet, bis sie dort steht. */
+async function onOeffne(cdp: Cdp, pfad: string): Promise<boolean> {
+  await cdp.evaluate(`
+    const f = app.vault.getAbstractFileByPath(${JSON.stringify(pfad)});
+    const leaf = app.workspace.getLeaf("tab");
+    await leaf.openFile(f, { state: { mode: "source", source: true }, active: true });
+    window.__zzOffen = leaf;
+    return true;`);
+  return wartetAuf(cdp, `window.__zzOffen?.view?.file?.path === ${JSON.stringify(pfad)} && window.__zzOffen.view.editor`, 6000);
+}
+
+async function onSchliesse(cdp: Cdp): Promise<void> {
+  await cdp.evaluate(`window.__zzOffen?.detach(); delete window.__zzOffen; return true;`).catch(() => undefined);
+}
+
+/** Tippt in den offenen Editor (ersetzt `alt` durch `neu`) und startet im selben Zug den Lauf. Liefert, ob die Platte da noch den alten Stand hatte. */
+async function onTippeUndStarte(cdp: Cdp, crew: string, pfad: string, alt: string, neu: string): Promise<boolean> {
+  return cdp.evaluate<boolean>(`
+    const ed = window.__zzOffen.view.editor;
+    const text = ed.getValue(); const i = text.indexOf(${JSON.stringify(alt)});
+    if (i < 0) throw new Error("Stelle zum Tippen fehlt");
+    ed.replaceRange(${JSON.stringify(neu)}, ed.offsetToPos(i), ed.offsetToPos(i + ${alt.length}));
+    const platte = await app.vault.adapter.read(${JSON.stringify(pfad)});
+    delete ${PLUGIN}.lastRuns[${JSON.stringify(crew)}]; ${PLUGIN}.runCrew(${JSON.stringify(crew)});
+    return !platte.includes(${JSON.stringify(neu)}) && ed.getValue().includes(${JSON.stringify(neu)});`);
+}
+
+/** Wartet auf das Ende des Laufs und danach länger als Obsidians Sicherungsfrist: erst dann zeigt die Platte, wer gewonnen hat. */
+async function onErgebnis(cdp: Cdp, crew: string): Promise<{ status: string; aktionen: string[]; runId: string }> {
+  const info = await pollUntil<{ runId: string; status: string }>(cdp, `return ${PLUGIN}.lastRuns[${JSON.stringify(crew)}] ?? null;`, 40_000, 200);
+  await new Promise((r) => setTimeout(r, 3500));
+  if (!info) return { status: "kein Ergebnis", aktionen: [], runId: "" };
+  const root = await swRoot(cdp);
+  const state = await cdp.evaluate<string | null>(`const p = ${JSON.stringify(`${root}/runs/${info.runId}/state.json`)}; return (await app.vault.adapter.exists(p)) ? await app.vault.adapter.read(p) : null;`);
+  const tasks = state ? (JSON.parse(state) as NonNullable<SwLauf["state"]>).tasks : [];
+  return { status: info.status, runId: info.runId, aktionen: tasks.flatMap((t) => t.outcomes ?? []).map((o) => `${o.result}${o.reason ? ` (${swKurz(o.reason, 160)})` : ""}`) };
+}
+
+const onPlatte = (cdp: Cdp, pfad: string): Promise<string> => cdp.evaluate<string>(`return app.vault.adapter.read(${JSON.stringify(pfad)});`);
+
+function onCrewAnhaengen(name: string, pfad: string): string {
+  return swTeam({ name, scope: ["Offen/**/*.md"], maxWrites: 2,
+    tasks: ["  - id: collect", "    kind: collector", "    collector: vault.read", "    params:", `      paths: [${pfad}]`,
+      "  - id: txt", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Schreibe eine Zeile.", "    output:", "      family: text.append", "    on_error: abort",
+      "  - id: apply", "    kind: actions", "    inputs: [txt]", "    allowed_actions: [note.append]", `    target: ${pfad}`] });
+}
+
+/** Setzt `status` auf den Notizen eines Ordners, die laut Eigenschaft noch offen sind. */
+function onCrewFeld(name: string, ordner: string, wo: string[] = []): string {
+  return swTeam({ name, scope: ["Offen/**/*.md"], maxWrites: 2,
+    tasks: ["  - id: collect", "    kind: collector", "    collector: tasknotes.query", "    params:", `      folder: ${ordner}`, "      limit: 5", "      fields: [status]", ...wo, "      include_content: true",
+      "  - id: setze", "    kind: llm", `    agent: ${SW_AGENT_ID}`, "    inputs: [collect]", "    instruction: Setze den Status.", "    output:", "      family: frontmatter.set", "      allowed_keys: [status]",
+      "      values:", "        status: { from: list, list: [offen, laeuft, fertig] }", "    on_error: abort",
+      "  - id: apply", "    kind: actions", "    inputs: [setze]", "    allowed_actions: [frontmatter.patch]", "    allowed_keys: [status]"] });
+}
+
+const onAntwortFeld = (pfad: string) => () => "```json\n" + JSON.stringify({ items: [{ path: pfad, set: { status: "laeuft" } }] }) + "\n```";
+
+/** Legt Notiz und Crew an, öffnet die Notiz. `null` heißt bereit, sonst der Grund, warum nicht gemessen wird. */
+async function onBereit(cdp: Cdp, crew: string, team: string, pfad: string, text: string): Promise<string | null> {
+  await swSchreibe(cdp, { [pfad]: text });
+  await swCacheBereit(cdp, [pfad]);
+  const problem = await swCrew(cdp, crew, team);
+  if (problem) return `Crew ungültig: ${problem}`;
+  return (await onOeffne(cdp, pfad)) ? null : "Notiz ließ sich nicht öffnen";
+}
+
+async function onAnhaengen(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-on-append", pfad = "Offen/append.md", original = "# Offen\n\nerste Zeile\n";
+  stub.setzeAntwort(() => "- vom Lauf angehängt");
+  const grund = await onBereit(cdp, id, onCrewAnhaengen("ZZ ON Append", pfad), pfad, original);
+  if (grund) { unmeasured(P_ON_APPEND, grund); return; }
+  const ungesichert = await onTippeUndStarte(cdp, id, pfad, "erste Zeile", `erste Zeile ${ON_TIPP}`);
+  const r = await onErgebnis(cdp, id); const text = await onPlatte(cdp, pfad);
+  if (!ungesichert) { unmeasured(P_ON_APPEND, "das Getippte war beim Start schon gesichert"); return; }
+  record(P_ON_APPEND, text.includes(ON_TIPP) && text.includes("vom Lauf angehängt"), `Status ${r.status}, ${r.aktionen.join(" ; ")} · Getipptes ${String(text.includes(ON_TIPP))}, Angehängtes ${String(text.includes("vom Lauf angehängt"))} · Platte „${swKurz(text, 120)}“`);
+  // Rückgängig: Getippt wurde VOR dem Lauf, also gehört es zum Stand, der zurückkommt.
+  if (r.status !== "ok") { unmeasured(P_ON_UNDO, `Lauf ${r.status}`); return; }
+  const u = await swRueckgaengig(cdp, id); await new Promise((f) => setTimeout(f, 2500));
+  const danach = await onPlatte(cdp, pfad);
+  record(P_ON_UNDO, danach === original.replace("erste Zeile", `erste Zeile ${ON_TIPP}`), `geklickt ${String(u.geklickt)}, Zeilen ${u.zeilen.map((z) => `${z.name} Haken ${String(z.haken)}`).join("; ")} · Platte danach „${swKurz(danach, 120)}“`);
+}
+
+async function onFeld(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-on-feld", pfad = "Offen/feld/a.md";
+  stub.setzeAntwort(onAntwortFeld(pfad));
+  const grund = await onBereit(cdp, id, onCrewFeld("ZZ ON Feld", "Offen/feld"), pfad, "---\nstatus: offen\n---\nText der Notiz\n");
+  if (grund) { unmeasured(P_ON_FELD, grund); return; }
+  const ungesichert = await onTippeUndStarte(cdp, id, pfad, "Text der Notiz", `Text der Notiz ${ON_TIPP}`);
+  const r = await onErgebnis(cdp, id); const text = await onPlatte(cdp, pfad);
+  if (!ungesichert) { unmeasured(P_ON_FELD, "das Getippte war beim Start schon gesichert"); return; }
+  record(P_ON_FELD, text.includes(ON_TIPP) && /^status: laeuft$/m.test(text), `Status ${r.status}, ${r.aktionen.join(" ; ")} · Platte „${swKurz(text, 120)}“`);
+}
+
+/** Der Lauf nimmt nur offene Notizen. Wer eben „fertig“ eingetragen hat, darf nicht auf „laeuft“ zurückgesetzt werden. */
+async function onWert(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-on-wert", pfad = "Offen/wert/a.md";
+  stub.setzeAntwort(onAntwortFeld(pfad));
+  const grund = await onBereit(cdp, id, onCrewFeld("ZZ ON Wert", "Offen/wert", ["      where: { status: [offen] }"]), pfad, "---\nstatus: offen\n---\nText\n");
+  if (grund) { unmeasured(P_ON_WERT, grund); return; }
+  const ungesichert = await onTippeUndStarte(cdp, id, pfad, "status: offen", "status: fertig");
+  const r = await onErgebnis(cdp, id); const text = await onPlatte(cdp, pfad);
+  if (!ungesichert) { unmeasured(P_ON_WERT, "die Änderung war beim Start schon gesichert"); return; }
+  record(P_ON_WERT, /^status: fertig$/m.test(text) && !r.aktionen.some((a) => a.startsWith("applied")), `Status ${r.status}, ${r.aktionen.join(" ; ") || "keine Aktion"} · Platte „${swKurz(text, 80)}“`);
+}
+
+/** Hängt sich in Obsidians Dateizugriff: bremst jedes Schreiben dieser Notiz (wie ein Vault auf einer langsameren Platte) und ruft `dann`, sobald ein Schreiben beginnt, dessen Pfad und Text passen. */
+async function onHaken(cdp: Cdp, o: { pfad: string; bremse: number; ende: string; marke: string; versatz: number; dann: string }): Promise<void> {
+  await cdp.evaluate(`
+    const a = app.vault.adapter, echt = a.fsPromises, voll = a.getFullPath(${JSON.stringify(o.pfad)});
+    window.__zzHaken = { weg: () => { a.fsPromises = echt; }, ausgeloest: false };
+    a.fsPromises = new Proxy(echt, { get: (z, k) => k !== "writeFile" ? Reflect.get(z, k) : async (p, inhalt, ...rest) => {
+      if (!window.__zzHaken.ausgeloest && String(p).endsWith(${JSON.stringify(o.ende)}) && String(inhalt).includes(${JSON.stringify(o.marke)})) {
+        window.__zzHaken.ausgeloest = true;
+        window.setTimeout(() => { ${o.dann} }, ${o.versatz});
+      }
+      if (p === voll) await new Promise((r) => window.setTimeout(r, ${o.bremse}));
+      return z.writeFile(p, inhalt, ...rest);
+    } });
+    return true;`);
+}
+
+async function onHakenWeg(cdp: Cdp): Promise<boolean> {
+  return cdp.evaluate<boolean>(`const h = window.__zzHaken; h?.weg(); delete window.__zzHaken; return h?.ausgeloest === true;`);
+}
+
+const ON_VERSATZ = [0, 4, 8, 12] as const;
+
+/** Tippen, Lauf starten, und in dem Moment, in dem die Crew schreibt, im selben Tab eine andere Notiz öffnen: Obsidian sichert dabei die alte Notiz mit dem Stand, den ihr Editor kennt. */
+async function onWechsel(cdp: Cdp, stub: LlmStub, punkt: Punktname, art: "append" | "feld"): Promise<void> {
+  const id = `zz-on-wechsel-${art}`, pfad = `Offen/wechsel-${art}/a.md`, marke = art === "append" ? "vom Lauf angehängt" : "status: laeuft";
+  const original = "---\nstatus: offen\n---\nText der Notiz\n";
+  stub.setzeAntwort(art === "append" ? () => "- vom Lauf angehängt" : onAntwortFeld(pfad));
+  await swSchreibe(cdp, { "Offen/andere.md": "# Andere\n" });
+  const bericht: string[] = []; let verloren = 0, gemessen = 0;
+  for (const versatz of ON_VERSATZ) {
+    const grund = await onBereit(cdp, id, art === "append" ? onCrewAnhaengen("ZZ ON Wechsel", pfad) : onCrewFeld("ZZ ON Wechsel", `Offen/wechsel-${art}`), pfad, original);
+    if (grund) { unmeasured(punkt, grund); return; }
+    await onHaken(cdp, { pfad, bremse: 15, ende: pfad, marke, versatz, dann: `window.__zzOffen.openFile(app.vault.getAbstractFileByPath("Offen/andere.md"));` });
+    let r: Awaited<ReturnType<typeof onErgebnis>>; let ausgeloest = false; let ungesichert = false;
+    try {
+      ungesichert = await onTippeUndStarte(cdp, id, pfad, "Text der Notiz", `Text der Notiz ${ON_TIPP}`);
+      r = await onErgebnis(cdp, id);
+    } finally { ausgeloest = await onHakenWeg(cdp); }
+    const text = await onPlatte(cdp, pfad);
+    await onSchliesse(cdp);
+    if (!ausgeloest || !ungesichert) { bericht.push(`${versatz} ms: nicht gültig (gewechselt ${String(ausgeloest)}, ungesichert ${String(ungesichert)})`); continue; }
+    gemessen++;
+    const da = text.includes(marke), getippt = text.includes(ON_TIPP);
+    if (!da || !getippt) verloren++;
+    bericht.push(`${versatz} ms: ${r.status}${da ? "" : `, Änderung der Crew FEHLT (${r.aktionen.join(" ; ")})`}${getippt ? "" : ", Getipptes FEHLT"}`);
+  }
+  if (gemessen === 0) { unmeasured(punkt, bericht.join(" · ")); return; }
+  record(punkt, verloren === 0, `${verloren} von ${gemessen} Läufen mit Verlust · ${bericht.join(" · ")}`);
+}
+
+/** Ein anderer Schreiber (Abgleich, anderes Plugin) setzt „fertig“, während der Lauf seine Notizen einsammelt: Obsidians Index kennt dann noch „offen“, der Text schon „fertig“. */
+async function onIndex(cdp: Cdp, stub: LlmStub): Promise<void> {
+  const id = "zz-on-index", pfad = "Offen/index/a.md";
+  stub.setzeAntwort(onAntwortFeld(pfad));
+  const bericht: string[] = []; let ueberschrieben = 0, gemessen = 0;
+  for (const versatz of [0, 2, 5, 10]) {
+    await swSchreibe(cdp, { [pfad]: "---\nstatus: offen\n---\nText\n" });
+    await wartetAuf(cdp, `app.metadataCache.getFileCache(app.vault.getAbstractFileByPath(${JSON.stringify(pfad)}))?.frontmatter?.status === "offen"`, 8000);
+    const problem = await swCrew(cdp, id, onCrewFeld("ZZ ON Index", "Offen/index", ["      where: { status: [offen] }"]));
+    if (problem) { unmeasured(P_ON_LISTE, `Crew ungültig: ${problem}`); return; }
+    await onHaken(cdp, { pfad, bremse: 0, ende: "/state.json", marke: "", versatz, dann: `app.vault.modify(app.vault.getAbstractFileByPath(${JSON.stringify(pfad)}), "---\\nstatus: fertig\\n---\\nText\\n");` });
+    let r: Awaited<ReturnType<typeof onErgebnis>>; let ausgeloest = false;
+    try {
+      await cdp.evaluate(`delete ${PLUGIN}.lastRuns[${JSON.stringify(id)}]; ${PLUGIN}.runCrew(${JSON.stringify(id)}); return true;`);
+      r = await onErgebnis(cdp, id);
+    } finally { ausgeloest = await onHakenWeg(cdp); }
+    const text = await onPlatte(cdp, pfad);
+    if (!ausgeloest) { bericht.push(`${versatz} ms: nicht gültig`); continue; }
+    gemessen++;
+    const bleibt = /^status: fertig$/m.test(text);
+    if (!bleibt) ueberschrieben++;
+    bericht.push(`${versatz} ms: ${r.status}, ${r.aktionen.map((a) => a.slice(0, 60)).join(" ; ") || "keine Aktion"}${bleibt ? "" : ", neuer Wert ÜBERSCHRIEBEN"}`);
+  }
+  if (gemessen === 0) { unmeasured(P_ON_LISTE, bericht.join(" · ")); return; }
+  record(P_ON_LISTE, ueberschrieben === 0, `${ueberschrieben} von ${gemessen} Läufen überschreiben · ${bericht.join(" · ")}`);
+}
+
+async function onLatin1(cdp: Cdp, stub: LlmStub, basis: string): Promise<void> {
+  const id = "zz-on-latin1", pfad = "Offen/latin1.md";
+  stub.setzeAntwort(() => "- vom Lauf angehängt");
+  await swSchreibe(cdp, { [pfad]: "Platzhalter\n" });
+  const bytes = Buffer.from("# Größe\n\nÜbermäßig schön\n", "latin1");
+  writeFileSync(join(basis, pfad), bytes);
+  await wartetAuf(cdp, `(await app.vault.adapter.stat(${JSON.stringify(pfad)}))?.size === ${bytes.length} && app.vault.getAbstractFileByPath(${JSON.stringify(pfad)}).stat.size === ${bytes.length}`, 8000);
+  const problem = await swCrew(cdp, id, onCrewAnhaengen("ZZ ON Latin1", pfad));
+  if (problem) { unmeasured(P_ON_LATIN1, `Crew ungültig: ${problem}`); return; }
+  await cdp.evaluate(`delete ${PLUGIN}.lastRuns[${JSON.stringify(id)}]; ${PLUGIN}.runCrew(${JSON.stringify(id)}); return true;`);
+  const r = await onErgebnis(cdp, id);
+  const danach = readFileSync(join(basis, pfad));
+  record(P_ON_LATIN1, danach.equals(bytes), `Status ${r.status}, ${r.aktionen.join(" ; ")} · ${bytes.length} Bytes vorher, ${danach.length} nachher, gleich ${String(danach.equals(bytes))}`);
+}
+
+/** Die Datei ist während des Laufs schreibgeschützt, das Sichern scheitert also wirklich. Danach wird sie wieder frei, und Rückgängig muss die Zeile auch aus dem Editor nehmen. */
+async function onGesperrt(cdp: Cdp, stub: LlmStub, basis: string): Promise<void> {
+  const id = "zz-on-gesperrt", pfad = "Offen/gesperrt.md", original = "# Gesperrt\n\nText\n";
+  stub.setzeAntwort(() => "- vom Lauf angehängt");
+  const grund = await onBereit(cdp, id, onCrewAnhaengen("ZZ ON Gesperrt", pfad), pfad, original);
+  if (grund) { unmeasured(P_ON_GESPERRT, grund); return; }
+  const datei = join(basis, pfad);
+  chmodSync(datei, 0o444);
+  let r: Awaited<ReturnType<typeof onErgebnis>>; let imEditor = "";
+  try {
+    await cdp.evaluate(`delete ${PLUGIN}.lastRuns[${JSON.stringify(id)}]; ${PLUGIN}.runCrew(${JSON.stringify(id)}); return true;`);
+    r = await onErgebnis(cdp, id);
+    imEditor = await cdp.evaluate<string>(`return window.__zzOffen.view.editor.getValue();`);
+  } finally { chmodSync(datei, 0o644); }
+  const stehtDa = imEditor.includes("vom Lauf angehängt");
+  const u = await swRueckgaengig(cdp, id); await new Promise((f) => setTimeout(f, 2500));
+  const danach = await cdp.evaluate<string>(`return window.__zzOffen.view.editor.getValue();`); const platte = await onPlatte(cdp, pfad);
+  // Entweder steht der Text im Editor und der Grund sagt es, oder er steht nirgends. Schlecht ist nur: er steht da, und niemand sagt es.
+  const gesagt = /open note/i.test(r.aktionen.join(" "));
+  record(P_ON_GESPERRT, r.status !== "ok" && stehtDa === gesagt && danach === original && platte === original,
+    `Status ${r.status}, ${r.aktionen.join(" ; ")} · im Editor ${String(stehtDa)}, Grund nennt die offene Notiz ${String(gesagt)} · Rückgängig geklickt ${String(u.geklickt)} · danach Editor wie vorher ${String(danach === original)}, Platte ${String(platte === original)}`);
+}
+
+async function abschnittOffen(cdp: Cdp, basis: string): Promise<void> {
+  const gesichert = await cdp.evaluate<unknown>(`return JSON.parse(JSON.stringify(${PLUGIN}.settings.endpoints));`);
+  const stub = await startLlmStub({ models: ["fake-modell"] });
+  try {
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = [{ url: "http://127.0.0.1:${stub.port}/v1", model: "fake-modell" }]; return true;`);
+    const einProbe = async (namen: readonly Punktname[], fn: () => Promise<void>): Promise<void> => {
+      let grund = "Punkt wurde nicht erreicht";
+      try { await fn(); } catch (e) { grund = `Treiberfehler: ${swKurz(e instanceof Error ? e.message : String(e), 200)}`; await swSchliesseDialoge(cdp); }
+      for (const n of namen) if (!bilanz.eintraege().some((p) => p.name === n)) unmeasured(n, grund);
+      stub.setzeAntwort(undefined);
+      await onHakenWeg(cdp).catch(() => undefined);
+      await onSchliesse(cdp);
+    };
+    await einProbe([P_ON_APPEND, P_ON_UNDO], () => onAnhaengen(cdp, stub));
+    await einProbe([P_ON_FELD], () => onFeld(cdp, stub));
+    await einProbe([P_ON_WECHSEL], () => onWechsel(cdp, stub, P_ON_WECHSEL, "append"));
+    await einProbe([P_ON_WECHSEL_FELD], () => onWechsel(cdp, stub, P_ON_WECHSEL_FELD, "feld"));
+    await einProbe([P_ON_WERT], () => onWert(cdp, stub));
+    await einProbe([P_ON_LISTE], () => onIndex(cdp, stub));
+    await einProbe([P_ON_LATIN1], () => onLatin1(cdp, stub, basis));
+    await einProbe([P_ON_GESPERRT], () => onGesperrt(cdp, stub, basis));
+    record(P_ON_ENDE, true, "Abschnitt lief bis zum Ende");
+  } finally {
+    await stub.stop();
+    await swSchliesseDialoge(cdp);
+    await onSchliesse(cdp);
+    await cdp.evaluate(`${PLUGIN}.settings.endpoints = ${JSON.stringify(gesichert)}; await ${PLUGIN}.saveSettings(); return true;`).catch(() => undefined);
+  }
+}
+
 // --- Abschnitt: Plugin-API ---------------------------------------------------------------------------------------------------
 // Die API wird so gerufen wie von einem Nachbar-Plugin: aus dem Renderer über `app.plugins.plugins["vault-crews"].api`. Das Modell ist der
 // zentrale Stub; „hängend“ heißt: Kopfzeilen, dann kein Byte, der Lauf endet erst durch den Abbruch.
@@ -4305,7 +4579,7 @@ async function main(): Promise<void> {
   const aktuellVorRestore = existsSync(dataPfad) ? readFileSync(dataPfad) : null;
   const rettungWeichtAb = rettungVorher !== null
     && (aktuellVorRestore === null || !rettungVorher.equals(aktuellVorRestore));
-  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API && !NUR_VORSCHAU && !NUR_W50) record(
+  if (!NUR_SCHREIBEN && !NUR_MESSUNG && !NUR_API && !NUR_VORSCHAU && !NUR_W50 && !NUR_OFFEN) record(
     "Keine liegen gebliebene Rettungskopie aus einem abgebrochenen Vorlauf",
     !rettungWeichtAb,
     rettungWeichtAb
@@ -4371,6 +4645,8 @@ async function main(): Promise<void> {
       await abschnittW50(cdp);
     } else if (NUR_VORSCHAU) {
       await abschnittVorschau(cdp);
+    } else if (NUR_OFFEN) {
+      await abschnittOffen(cdp, basis);
     } else if (NUR_MESSUNG) {
       await abschnittMessung(cdp);
     } else if (NUR_API) {
@@ -4411,6 +4687,7 @@ async function main(): Promise<void> {
       await abschnittApi(cdp);
       await abschnittVorschau(cdp);
       await abschnittW50(cdp);
+      await abschnittOffen(cdp, basis);
     }
   } finally {
     // Zurueckschreiben und das Ergebnis MESSEN statt darauf vertrauen; nach einem Abbruch räumt das Modul auf.
