@@ -134,6 +134,20 @@ The setting is off by default: run folders are never cleaned up, so every run ke
 
 **Fix:** none needed; pick a different model if the delay matters.
 
+## Vault Crews does not start
+
+> Vault Crews has not started, because its settings file cannot be read (…).
+
+**Cause:** the plugin's `data.json` is damaged, only half synced or held by another program. Until it can be read, the panel, the commands, the settings and the scheduled runs are missing. The file stays as it is. If you closed the notice, **Vault Crews: Check settings file** in the command palette shows it again.
+
+**Fix:** if a sync is still running or another program is using the file, let it finish. Otherwise restore the file from a backup or from the version history of Obsidian Sync. Vault Crews then starts by itself.
+
+If there is no good version, press **Start over with default settings** in the notice. Crews with a schedule then rest until you switch them on again in the settings under “Safety”. Choose your endpoint and add your denied endpoints again before you start any crew. Your synced devices get the new settings too. The damaged file stays in the plugin folder as `data-unreadable-….json`. It can contain passwords or tokens, so delete it when you no longer need it.
+
+> Vault Crews: The damaged settings file could not be read or renamed, so nothing was changed (…).
+
+**Fix:** check whether the file is write-protected or in use by another program, then run **Vault Crews: Check settings file** and try again.
+
 ## Getting help
 
 Still stuck? [Open an issue](https://github.com/johannes-kaindl/vault-crews/issues) with your Obsidian version, the plugin version (Settings → Community plugins), the server and model you use, and the `run.md` of the failing run (remove note content you do not want to share).
