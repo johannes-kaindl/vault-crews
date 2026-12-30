@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.40.0] — 2026-12-30
+
 ### Added
 
 - Each crew has an “Edit” button that opens its file. The card says when a folder the crew reads from does not exist or the crew file has a problem.
