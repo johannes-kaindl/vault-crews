@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.40.1] — 2027-01-01
+
 ### Changed
 
 - In the “Request” section, the separate field for the reasoning effort is gone where there is a thinking level. A value you stored there keeps working and stays visible until you choose another level or reset it. Each field says what it does.
