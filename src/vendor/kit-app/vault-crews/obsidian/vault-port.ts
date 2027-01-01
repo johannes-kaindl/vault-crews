@@ -1,8 +1,9 @@
-// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from "../../../kit/i18n";
 import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
 import { editFrontmatter } from "../../../kit-obsidian/edit-frontmatter";
 import { editNote, NoteNotSavedError } from "../../../kit-obsidian/edit-note";
+import { NoteFieldRevertError } from "../../../kit/note-edit";
 import { flushNote } from "../../../kit-obsidian/note-flush";
 import { editedNoteText, newNoteText } from "../../../kit-obsidian/foreign-note";
 import { unquietValue } from "../../../kit/quiet-marks";
@@ -62,13 +63,15 @@ export class ObsidianVaultPort implements VaultPort {
     else await this.app.vault.modify(f, text);
   }
 
-  /** Führt ein Schreiben aus. Scheitert nur das Sichern, trägt der offene Editor die Änderung schon: Dann wirft es `WriteUnsavedError` statt des Fehlers von `editNote`. */
+  /** Führt ein Schreiben aus. Scheitert nur das Sichern, trägt der offene Editor die Änderung schon, und bei `NoteFieldRevertError` ist sie geschrieben: Dann wirft es `WriteUnsavedError` statt des Fehlers von
+   *  `editNote`, damit der Lauf die Notiz als berührt führt. */
   private async orUnsaved<T>(path: string, act: () => Promise<T>, text: () => string | null): Promise<T> {
     const inEditor = (): string | null => obsidianWritePorts(this.app).editorFor(path)?.getValue() ?? null;
     const before = inEditor();
     try {
       return await act();
     } catch (e) {
+      if (e instanceof NoteNotSavedError && e.cause instanceof NoteFieldRevertError) throw new WriteUnsavedError(e.message, text());
       const now = inEditor();
       if (!(e instanceof NoteNotSavedError) || now === null || now === before) throw e;
       throw new WriteUnsavedError(t('port.unsaved', noteName(path)), text());
@@ -148,8 +151,8 @@ export class ObsidianVaultPort implements VaultPort {
   }
 
   /** Die Notizen mit Verweis auf `path`, deren Bytes kein UTF-8 sind (Kit `non-utf8-linkers`, über `metadataCache.resolvedLinks`). */
-  async nonUtf8Linkers(path: string): Promise<string[]> {
-    return nonUtf8Linkers(this.app, normalizePath(path));
+  async nonUtf8Linkers(path: string, to?: string): Promise<string[]> {
+    return nonUtf8Linkers(this.app, normalizePath(path), to === undefined ? undefined : normalizePath(to));
   }
 
   notesRewrittenByMove(from: string, to: string, among: (path: string) => boolean): string[] {

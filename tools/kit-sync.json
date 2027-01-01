@@ -1,10 +1,10 @@
 {
   "sources": {
     "obsidian-kit": {
-      "ref": "0.172.0"
+      "ref": "0.178.0"
     },
     "code-kit": {
-      "ref": "0.152.0"
+      "ref": "0.153.0"
     }
   },
   "targets": [
@@ -151,6 +151,10 @@
         [
           "../vendor/code-kit/web/",
           "./"
+        ],
+        [
+          "../obsidian/",
+          "./"
         ]
       ]
     },
@@ -170,6 +174,10 @@
         ],
         [
           "../vendor/code-kit/web/",
+          "./"
+        ],
+        [
+          "../pure/",
           "./"
         ]
       ]

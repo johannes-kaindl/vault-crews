@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.172.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Port-Interfaces (Dependency-Inversion): der pure-Layer kennt nur diese Verträge;
  *  Obsidian-/Node-Implementierungen leben in src/obsidian/. Quelle: Interface-Skelett (bindend). */
 import type { ActionOutcome, FmValue, RunResult } from './types';
@@ -24,7 +24,7 @@ export interface VaultPort {
 	rename(from: string, to: string): Promise<void>;
 	/** Die Notizen, die auf `path` verweisen und deren Bytes kein gültiges UTF-8 sind (sortiert; eine nicht lesbare zählt dazu). `fileManager.renameFile` liest jede verlinkende Notiz als UTF-8 und schreibt sie beim Nachziehen
 	 *  neu: eine Latin-1-Notiz verlöre dabei ihre Umlaute, und kein Schnappschuss hält ihre Bytes (gemessen an 1.15.1, Pilot `zug-bytes`). Der Executor weist ein `note.move` deshalb vorab ab, wenn die Liste nicht leer ist. */
-	nonUtf8Linkers(path: string): Promise<string[]>;
+	nonUtf8Linkers(path: string, to?: string): Promise<string[]>;
 	/** Die Dateien aus `among`, deren Verweise Obsidian umschriebe, wenn `from` nach `to` verschoben wird (sortiert). Der Executor weist ein `note.move` ab, wenn eine für Crews gesperrte
 	 *  darunter ist. Ein `[[Name]]`, das Obsidian stehen lässt, zählt nicht. So aktuell wie Obsidians Cache. */
 	notesRewrittenByMove(from: string, to: string, among: (path: string) => boolean): string[];

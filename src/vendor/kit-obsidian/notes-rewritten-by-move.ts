@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.172.0, src/obsidian/notes-rewritten-by-move.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.0, src/obsidian/notes-rewritten-by-move.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: obsidian-kit (Welle 50). Träger: `apps/vault-crews/obsidian/vault-port` (`note.move`): Eine für Crews gesperrte Datei darf auch auf dem Umweg über Obsidians Nachzug nicht geändert werden.
 // Vorher entschied `metadataCache.resolvedLinks`: Es hielt Notizen wegen eines `[[a]]` fest, das Obsidian stehen lässt, und übersah ein `[[a]]`, das auf eine gleichnamige andere Datei zeigt.
 //

@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.172.0, src/pure/endpoint-source.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.0, src/pure/endpoint-source.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { normalizeEndpoint } from "./endpoint";
 import { hydrateEndpointSecrets, resolveActiveEndpointConfig, type EndpointConfig } from "./endpoint_config";
 import { mayCarryCredentials } from "./loopback";
@@ -260,9 +260,18 @@ export function modelVision(model: string, models: ApiModelInfo[] | undefined): 
 
 /** Die Tabelle eines fremden Plugins, bevor sie weitergereicht wird: ein ungültiges `vision` wird `"unknown"`, ein fehlendes bleibt fehlend. */
 function checkedModels(models: ApiModelInfo[]): ApiModelInfo[] {
-  if (!Array.isArray(models)) return models;
-  return models.map((m) => (m?.vision === undefined || asVision(m.vision) === m.vision ? m : { ...m, vision: "unknown" }));
+  return models.map((m) => (m.vision === undefined || asVision(m.vision) === m.vision ? m : { ...m, vision: "unknown" }));
 }
+
+/** Der Manager ist ein fremdes Plugin: ein Eintrag, der kein Objekt ist, entfällt. Ist `models` keine Liste, wirft die Funktion, und `resolveEndpointSource` meldet keine Verbindung (`unreachable`). */
+function listedModels(models: unknown): ApiModelInfo[] | undefined {
+  if (models === undefined || models === null) return undefined;
+  if (!Array.isArray(models)) throw new TypeError("models is not a list");
+  return (models as ApiModelInfo[]).filter((m) => typeof m === "object" && m !== null);
+}
+
+/** Trägt die Antwort des Managers eine Adresse, an die man fragen kann? */
+const usable = (config: EndpointConfig | undefined): boolean => typeof config?.url === "string" && config.url.trim() !== "";
 
 function modelOf(choice: EndpointChoice | undefined, fallback: string | undefined): string {
   return choice?.model?.trim() || fallback?.trim() || "";
@@ -279,7 +288,8 @@ async function finish(
   input: EndpointSourceInput,
   manager: { id?: unknown; backend?: BackendId; models?: ApiModelInfo[]; defaultModel?: string; transport?: EndpointTransport; shortcut?: ShortcutTransportConfig } | null,
 ): Promise<EndpointSourceResult> {
-  const d = describeModel(base.model, manager?.models);
+  const models = listedModels(manager?.models);
+  const d = describeModel(base.model, models);
   let backend: BackendId = "unknown";
   let backendSource: EndpointSourceResult["backendSource"] = "none";
   if (manager?.backend) { backend = manager.backend; backendSource = "manager"; }
@@ -293,8 +303,8 @@ async function finish(
   if (profile) out.profile = profile;
   // Das Standardmodell in DERSELBEN Schreibweise wie sentModel — sonst meldet der Abschnitt
   // „Anfrage" eine JIT-Abweichung, wo nur der Alias greift.
-  if (manager?.defaultModel) out.defaultModel = describeModel(manager.defaultModel, manager.models).sentModel;
-  if (manager?.models) out.models = checkedModels(manager.models);
+  if (manager?.defaultModel) out.defaultModel = describeModel(manager.defaultModel, models).sentModel;
+  if (models) out.models = checkedModels(models);
   if (manager?.transport) out.transport = manager.transport;
   if (manager?.shortcut) out.shortcut = manager.shortcut;
   if (base.kind === "manager" && base.config && typeof manager?.id === "string" && manager.id !== "") out.endpointId = manager.id;
@@ -327,11 +337,12 @@ export async function resolveEndpointSource(
     const wanted = input.choice?.endpointId;
     if (wanted) {
       const m = await manager.materialize(wanted, opts);
-      if (!("error" in m)) {
-        return finish({ kind: "manager", config: m.config, model: modelOf(input.choice, m.defaultModel) }, input, m);
+      if (!("error" in m) && usable(m.config)) {
+        return await finish({ kind: "manager", config: m.config, model: modelOf(input.choice, m.defaultModel) }, input, m);
       }
-      if (input.strictChoice === true) return finish({ kind: "manager", config: null, model: "", reason: m.error }, input, null);
-      reason = m.error;   // verwaiste Wahl → automatisch weiter, Grund mitteilen
+      const failed: ApiErrorCode = "error" in m ? m.error : "no-endpoint";
+      if (input.strictChoice === true) return await finish({ kind: "manager", config: null, model: "", reason: failed }, input, null);
+      reason = failed;   // verwaiste Wahl → automatisch weiter, Grund mitteilen
     }
     // Ersatz für eine Wahl: „springt nie ein“ gilt unabhängig vom Listenplatz.
     const r = await manager.resolve(input.capability, reason ? { ...autoOpts, substitute: true } : autoOpts);
@@ -341,13 +352,14 @@ export async function resolveEndpointSource(
       // der Grund, den er braucht — „kein Endpunkt“ schickte ihn an die falsche Stelle (Welle 22). `not-found` bleibt
       // überschrieben: eine verwaiste Wahl ist nur weg, daran ist nichts zu beheben.
       const fixable = reason === "disabled" || reason === "secret-missing" ? reason : undefined;
-      return finish({ kind: "manager", config: null, model: "", reason: fixable ?? r.error }, input, null);
+      return await finish({ kind: "manager", config: null, model: "", reason: fixable ?? r.error }, input, null);
     }
+    if (!usable(r.config)) return await finish({ kind: "manager", config: null, model: "", reason: "no-endpoint" }, input, null);
     // Verwaiste Wahl (`reason` gesetzt): `choice.model` gehörte zum gewählten, nicht erreichbaren Endpunkt. An den automatischen geschickt wäre es ein
     // fremder Modellname an einen fremden Endpunkt (0.87.0, Spec § 4.9); es gilt dessen Standard-Modell. Die gespeicherte Wahl bleibt unberührt:
     // wird der Endpunkt wieder eingeschaltet, gilt sie wieder. Eine Alt-Wahl `{ model }` ohne `endpointId` hat keinen `reason` und behält ihr Modell.
     const base = { kind: "manager" as const, config: r.config, model: reason ? modelOf(undefined, r.defaultModel) : modelOf(input.choice, r.defaultModel), ...(reason ? { reason } : {}) };
-    return finish(base, input, r);
+    return await finish(base, input, r);
   } catch {
     return finish({ kind: "manager", config: null, model: "", reason: "unreachable" }, input, null);
   }

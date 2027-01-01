@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.172.0, src/pure/map-texts.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.0, src/pure/map-texts.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: llm-lab `core/redact-pii.ts` (`mapTexts`, dort nur Werte); zweiter Verbraucher `redact-value.ts` (Werte und Feldnamen, Welle 50).
 import { isRecord } from "./is-record";
 
