@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- In the “Request” section, the separate field for the reasoning effort is gone where there is a thinking level. A value you stored there keeps working and stays visible until you choose another level or reset it. Each field says what it does.
+
+### Fixed
+
+- Undoing a run and moving a note are no longer blocked by a link that stays as it is.
+- A change to a property is no longer reported as done when you enter that property in *File properties* before it shows the new value; in that case the old value came back. A step that ends this way counts as having touched the note, so undoing the run covers it.
+- If LLM Endpoint Manager answers in an unexpected form, the plugin reports that there is no usable endpoint instead of failing.
+
 ## [0.40.0] — 2026-12-30
 
 ### Added
