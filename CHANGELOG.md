@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.40.2] — 2027-01-02
+
 ### Fixed
 
 - A crew step no longer overwrites a property or crew section that you changed after the step checked the note. Such an action now ends as `stale` and your text stays.
