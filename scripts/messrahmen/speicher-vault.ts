@@ -12,7 +12,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { locateFrontmatter } from '../../src/vendor/kit/frontmatter';
 import { pathsInFolder } from '../../src/vendor/kit/folder-scope';
 import { quietNote } from '../../src/vendor/kit/quiet-note';
-import type { MetadataPort, VaultPort } from '../../src/vendor/kit-app/vault-crews/core/ports';
+import { StaleNoteError, type MetadataPort, type VaultPort } from '../../src/vendor/kit-app/vault-crews/core/ports';
 import type { FmValue } from '../../src/vendor/kit-app/vault-crews/core/types';
 
 function parentOf(path: string): string {
@@ -98,11 +98,12 @@ export class SpeicherVault implements VaultPort, MetadataPort {
 
 	async mkdir(path: string): Promise<void> { this.addFolder(path); }
 
-	async patchFrontmatter(path: string, set: Record<string, FmValue>, remove: string[], add?: Record<string, (string | number)[]>): Promise<void> {
+	async patchFrontmatter(path: string, set: Record<string, FmValue>, remove: string[], add?: Record<string, (string | number)[]>, expected?: Readonly<Record<string, unknown>>): Promise<{ before: string; after: string }> {
 		const raw = this.need(path);
 		const span = locateFrontmatter(raw);
-		const parsed: unknown = span === null || span.empty ? {} : parseYaml(span.raw);
-		const fm: Record<string, unknown> = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { ...(parsed as Record<string, unknown>) } : {};
+		const fm = this.fieldsIn(raw);
+		// Wie im Adapter: Trägt ein Feld inzwischen etwas anderes (und nicht schon das Ziel), wird nichts geschrieben.
+		if (expected !== undefined) for (const key of [...Object.keys(set), ...remove]) if (JSON.stringify(fm[key]) !== JSON.stringify(expected[key]) && JSON.stringify(fm[key]) !== JSON.stringify(remove.includes(key) ? undefined : set[key])) throw new StaleNoteError(path);
 		for (const [key, value] of Object.entries(set)) fm[key] = value;
 		for (const key of remove) delete fm[key];
 		for (const [key, values] of Object.entries(add ?? {})) {
@@ -116,8 +117,16 @@ export class SpeicherVault implements VaultPort, MetadataPort {
 			fm[key] = merged;
 		}
 		const body = span === null ? raw : raw.slice(span.bodyFrom);
-		this.files.set(path, `---\n${stringifyYaml(fm).replace(/\n$/, '')}\n---\n${body}`);
+		const after = `---\n${stringifyYaml(fm).replace(/\n$/, '')}\n---\n${body}`;
+		this.files.set(path, after);
 		this.touch(path);
+		return { before: raw, after };
+	}
+
+	fieldsIn(text: string): Record<string, unknown> {
+		const span = locateFrontmatter(text);
+		const parsed: unknown = span === null || span.empty ? {} : parseYaml(span.raw);
+		return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? { ...(parsed as Record<string, unknown>) } : {};
 	}
 
 	async rename(from: string, to: string): Promise<void> {
