@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.178.0, src/obsidian/key-servers.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.1, src/obsidian/key-servers.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // obsidian-kit/src/obsidian/key-servers.ts
 //
 // Für welche Server ein Endpunkt-Schlüssel auf DIESEM Gerät gilt (Welle 50). Ein Eintrag der Endpunkt-Liste trägt Adresse und Schlüssel; die Adresse lässt sich ändern und wandert mit `data.json` zwischen den Geräten, der

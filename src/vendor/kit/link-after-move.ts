@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.178.0, src/pure/link-after-move.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.1, src/pure/link-after-move.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: obsidian-kit (Welle 50, vault-crews). Gelesen im Bundle von Obsidian 1.16.2 (`runAsyncLinkUpdate`, `ZMe`, `getLinkpathDest`, `fileToLinktext`), nicht in der laufenden App gemessen.
 //
 // ## Wofür

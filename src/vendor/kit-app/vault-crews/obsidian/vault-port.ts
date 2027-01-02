@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.178.0, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.1, src/apps/vault-crews/obsidian/vault-port.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 import { t } from "../../../kit/i18n";
 import { appendOrCreateNote } from "../../../kit-obsidian/append-or-create-note";
 import { editFrontmatter } from "../../../kit-obsidian/edit-frontmatter";
@@ -13,7 +13,7 @@ import { isRecord } from "../../../kit/is-record";
 import { noteName } from "../../../kit/rel-path";
 import { getFrontMatterInfo, normalizePath, parseYaml, TFile, TFolder, type App } from "obsidian";
 import { pathsInFolder } from "../../../kit/folder-scope";
-import { WriteUnsavedError, type MetadataPort, type VaultPort } from "../core/ports";
+import { StaleNoteError, WriteUnsavedError, type MetadataPort, type VaultPort } from "../core/ports";
 import type { FmValue } from "../core/types";
 import { linksFollowMoves } from "../../../kit-obsidian/link-update-setting";
 import { vaultAdapterPort, type VaultAdapterPort } from "../../../kit-obsidian/vault-adapter-port";
@@ -21,6 +21,18 @@ import { createExclusive } from "../../../kit-obsidian/path-reservation";
 import { nonUtf8Linkers } from "../../../kit-obsidian/non-utf8-linkers";
 import { notesRewrittenByMove } from "../../../kit-obsidian/notes-rewritten-by-move";
 import { machineReadRange, machineReadText } from "../../../kit/machine-read";
+
+/** Die Eigenschaften im Text, wie `editFrontmatter` sie liest; `null` ohne Kopf und bei einem, der sich nicht als Eigenschaften lesen lässt. */
+function fieldsOfText(text: string): Record<string, unknown> | null {
+  const info = getFrontMatterInfo(text);
+  if (!info.exists) return null;
+  try {
+    const fields: unknown = parseYaml(info.frontmatter);
+    return isRecord(fields) ? fields : null;
+  } catch {
+    return null; // kaputtes YAML: auch der Cache führt dann keine Eigenschaften
+  }
+}
 
 /**
  * Dünner VaultPort-Adapter über app.vault / app.fileManager.
@@ -121,10 +133,13 @@ export class ObsidianVaultPort implements VaultPort {
     set: Record<string, FmValue>,
     remove: string[],
     add?: Record<string, (string | number)[]>,
-  ): Promise<void> {
+    expected?: Readonly<Record<string, unknown>>,
+  ): Promise<{ before: string; after: string }> {
     // Kit `editFrontmatter`: ändert wie Obsidian nur den YAML-Block (Spec §2.5: nie ganzes Frontmatter re-serialisieren), aber über den offenen Editor, sonst legte dessen Sichern den alten Kopf darüber.
     const f = this.file(path);
-    await this.orUnsaved(f.path, () => editFrontmatter(this.app, f, (fm) => {
+    return this.orUnsaved(f.path, () => editFrontmatter(this.app, f, (fm) => {
+      // Im Schreibzug selbst: `fm` ist der Stand, auf dem geschrieben wird. Ein Wurf hier schreibt nichts.
+      if (expected !== undefined) for (const key of [...Object.keys(set), ...remove]) if (JSON.stringify(fm[key]) !== JSON.stringify(expected[key]) && JSON.stringify(fm[key]) !== JSON.stringify(remove.includes(key) ? undefined : set[key])) throw new StaleNoteError(f.path);
       for (const [key, value] of Object.entries(set)) fm[key] = value; // set: auch null-Werte
       for (const key of remove) delete fm[key];                        // remove: Key verschwindet
       // add: Vereinigung aus dem Stand, den der Schreibzug HIER übergibt (nicht aus einem vorher gelesenen), exakt und ohne Normalisierung.
@@ -139,6 +154,10 @@ export class ObsidianVaultPort implements VaultPort {
         fm[key] = merged;
       }
     }, [...Object.keys(set), ...Object.keys(add ?? {})]), () => null);
+  }
+
+  fieldsIn(text: string): Record<string, unknown> {
+    return fieldsOfText(text) ?? {};
   }
 
   /** Verschiebt über `fileManager.renameFile`, damit Obsidian die Links auf die Notiz nachzieht (`vault.rename` täte es nicht). Der Zielpfad muss frei
@@ -205,14 +224,7 @@ export class ObsidianMetadataPort implements MetadataPort {
   }
 
   frontmatterIn(text: string): Record<string, unknown> | null {
-    const info = getFrontMatterInfo(text);
-    if (!info.exists) return null;
-    try {
-      const fields: unknown = parseYaml(info.frontmatter);
-      return isRecord(fields) ? fields : null;
-    } catch {
-      return null; // kaputtes YAML: auch der Cache führt dann keine Eigenschaften
-    }
+    return fieldsOfText(text);
   }
 
   /** Tags aus `cache.tags` (im Text) und `cache.frontmatter.tags` (Liste oder Text mit Komma/Leerraum), ohne `#`, je Notiz einmal.

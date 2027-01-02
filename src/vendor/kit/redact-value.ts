@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.178.0, src/pure/redact-value.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.1, src/pure/redact-value.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 // Herkunft: vault-crews `core/run-files.ts` (Welle 50). `redactFields` aus code-kit leert zusätzlich jedes Feld, das nach einem Geheimnis heißt (`token`, `password`), und kennt keine eingetragenen Schlüssel.
 import { redactKeysInValue, redactText } from "./redact";
 import { mapTexts } from "./map-texts";

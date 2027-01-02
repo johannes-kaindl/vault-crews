@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.178.0, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.1, src/apps/vault-crews/core/action-executor.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Zweiphasiger Aktions-Executor (Spec §4.3/§4.4) — die unumgehbare Stufe 2 des
  *  constrain-then-verify: Phase 1 validiert ALLE Aktionen (Pfad-Guards, Typ-Checks,
  *  Slug-Rück-Mapping, Stale-Hash, Schreiblimit), erst danach entscheidet die
@@ -8,13 +8,14 @@ import { vaultDirname } from '../../../kit/vault-path';
 import type {
 	Action, ActionOutcome, ActionsTaskDef, CollectedFile, FmValue, NoteAppendAction, PlannedAction, ResolvedAction, RunLimits, SectionReplaceAction, SlugTableData, TeamDef,
 } from './types';
-import { WriteUnsavedError, type VaultPort } from './ports';
+import { StaleNoteError, WriteUnsavedError, type VaultPort } from './ports';
 import { normalizeVaultPath } from './paths';
 import { globMatch } from '../../../kit/glob-match';
 import { isDenied } from '../../../kit/path-guard';
 import { fnv1a } from './collectors';
 import { foldCase } from '../../../kit/fold-case';
 import { errorMessage } from '../../../kit/error-message';
+import { plainNoteText } from '../../../kit/note-edit';
 import { machineReadLines } from '../../../kit/machine-read';
 import { parseCritic } from '../../../kit/critic-markup';
 import { frontmatterEnd } from '../../../kit/critic-review';
@@ -75,6 +76,22 @@ export const CREW_MARKER = (teamId: string): { start: string; end: string } => (
 	start: `<!-- crew:${teamId} -->`,
 	end: `<!-- /crew:${teamId} -->`,
 });
+
+/** Was die Prüfung von einer Notiz gesehen hat und der Schreibschritt an den Stellen, die er überschreibt, noch vorfinden muss. Je Pfad geteilt: eigene Schreibvorgänge führen es nach. */
+interface CheckedState {
+	/** Eigenschaften (`frontmatter.patch`). */
+	fields: Record<string, unknown>;
+	/** Der Crew-Abschnitt samt Marken (`section.replace`); `null`: kein vollständiger da. */
+	block: string | null;
+}
+
+function crewBlock(text: string, teamId: string): string | null {
+	const { start, end } = CREW_MARKER(teamId);
+	const plain = plainNoteText(text); // der offene Editor führt `\n`, die Datei vielleicht `\r\n`
+	const si = plain.indexOf(start);
+	const ei = si === -1 ? -1 : plain.indexOf(end, si + start.length);
+	return ei === -1 ? null : plain.slice(si, ei + end.length);
+}
 
 interface ValidatedAction {
 	action: Action;
@@ -165,7 +182,7 @@ function shortList(paths: readonly string[]): string {
 	return paths.slice(0, 5).join(', ') + (paths.length > 5 ? t('why.andMore', paths.length - 5) : '');
 }
 
-async function validateAction(action: Action, ctx: ExecutorContext, vault: VaultPort): Promise<ValidatedAction> {
+async function validateAction(action: Action, ctx: ExecutorContext, vault: VaultPort, checked: Map<string, CheckedState>): Promise<ValidatedAction> {
 	const v: ValidatedAction = { action, path: '', to: '', outcome: null, mappedSet: null, mappedAdd: null };
 
 	// Beim Planen ist eine weggeplante Notiz nicht mehr da und ein geplantes Ziel belegt, wie im direkten Lauf nach dem früheren Schritt.
@@ -208,6 +225,8 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		v.outcome = outcomeOf(action, 'rejected', t('why.actionType', action.type));
 		return v;
 	}
+	/** Der zuletzt gelesene Stand der Notiz, für den Schreibschritt. */
+	let read: string | null = null;
 	if (action.type === 'note.move') {
 		// Quelle und Ziel laufen durch dieselben Wächter; die Quelle ist `action.path` und hat die Schritte 1 bis 3 schon passiert.
 		try {
@@ -336,6 +355,7 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 		}
 		if (await exists(v.path)) {
 			const current = await vault.read(v.path);
+			read = current;
 			const blocked = openMarkReason(() => replaceSection(current, ctx.team.id, action.content), v.path);
 			if (blocked !== null) {
 				v.outcome = outcomeOf(action, 'failed', blocked);
@@ -357,12 +377,21 @@ async function validateAction(action: Action, ctx: ExecutorContext, vault: Vault
 				v.outcome = outcomeOf(action, 'failed', t('why.gone', v.path));
 				return v;
 			}
+			read = current;
 			const hash = fnv1a(current);
 			if (hash !== src.contentHash && hash !== ctx.ownHashes?.get(v.path)) {
 				v.outcome = { action, result: 'stale', reason: t('why.stale', v.path) };
 				return v;
 			}
 		}
+	}
+	// Auch ohne Quellmaterial gilt ab hier: was nach der Prüfung von Hand gesetzt wird, überschreibt der Schritt nicht.
+	if ((action.type === 'frontmatter.patch' || action.type === 'section.replace' || action.type === 'note.move') && !checked.has(v.path)) {
+		// Eine Verschiebung nimmt den Stand mit; ist die Notiz dafür nicht lesbar, verschiebt sie trotzdem.
+		if (action.type === 'note.move') read ??= await vault.read(v.path).catch(() => null);
+		if (action.type === 'note.move' && read === null) return v;
+		const text = read ?? (action.type === 'frontmatter.patch' ? await vault.read(v.path) : null);
+		checked.set(v.path, { fields: text === null ? {} : vault.fieldsIn(text), block: text === null ? null : crewBlock(text, ctx.team.id) });
 	}
 	return v;
 }
@@ -445,32 +474,56 @@ export function renderAction(action: NoteAppendAction | SectionReplaceAction, te
 }
 
 /** Schreibt die Aktion. Liefert den geschriebenen Text, `null`, wo Obsidian ihn bildet (Frontmatter, Verschiebung). */
-async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: VaultPort): Promise<string | null> {
+async function applyAction(v: ValidatedAction, ctx: ExecutorContext, vault: VaultPort, state: CheckedState | undefined): Promise<string | null> {
 	const action = v.action;
 	// Ohne Callback-Zugriff auf den Text (Frontmatter, Verschiebung): direkt vor dem Schreiben lesen. Unlesbar heißt: nichts zu vergleichen, die Aktion selbst meldet es.
 	if (action.type === 'frontmatter.patch' || action.type === 'note.move') {
 		try { ctx.sawBase?.(v.path, await vault.read(v.path)); } catch { /* s. o. */ }
 	}
 	const seen = (current: string): string => { ctx.sawBase?.(v.path, current); return current; };
+	/** `note.append`/`section.replace` im Schreibzug. `section.replace` ersetzt nur den Crew-Abschnitt: Trägt er inzwischen etwas anderes, wird nichts geschrieben; außerhalb Geändertes bleibt stehen. */
+	const rewrite = async (write: NoteAppendAction | SectionReplaceAction): Promise<string> => {
+		let base = '';
+		const written = await vault.process(v.path, (current) => {
+			base = seen(current);
+			if (write.type === 'section.replace' && state !== undefined && crewBlock(current, ctx.team.id) !== state.block) throw new StaleNoteError(v.path);
+			return renderAction(write, ctx.team.id, current);
+		});
+		// Den eigenen Stand nachführen, aber nur, wenn davor nichts Fremdes im Abschnitt stand.
+		if (state !== undefined && crewBlock(base, ctx.team.id) === state.block) state.block = crewBlock(written, ctx.team.id);
+		return written;
+	};
+	const created = async (content: string): Promise<string> => {
+		const written = await vault.create(v.path, content);
+		if (state !== undefined) state.block = crewBlock(written, ctx.team.id);
+		return written;
+	};
 	if (action.type === 'frontmatter.patch') {
-		if (v.mappedAdd !== null) await vault.patchFrontmatter(v.path, v.mappedSet ?? {}, action.remove, v.mappedAdd);
-		else await vault.patchFrontmatter(v.path, v.mappedSet ?? {}, action.remove);
+		const set = v.mappedSet ?? {};
+		const { before, after } = await vault.patchFrontmatter(v.path, set, action.remove, v.mappedAdd ?? undefined, state?.fields);
+		// Als gesehen gilt, was dieser Schreibzug geschrieben hat (kein zweites Lesen), und nur, wo davor nichts Fremdes stand.
+		if (state !== undefined) {
+			const had = vault.fieldsIn(before), now = vault.fieldsIn(after);
+			for (const key of [...Object.keys(set), ...action.remove, ...Object.keys(v.mappedAdd ?? {})]) {
+				if (JSON.stringify(had[key]) === JSON.stringify(state.fields[key])) state.fields = { ...state.fields, [key]: now[key] };
+			}
+		}
 	} else if (action.type === 'note.move') {
 		await vault.rename(v.path, v.to);
 	} else if (action.type === 'note.create') {
 		const folder = vaultDirname(v.path);
 		if (folder) await vault.mkdir(folder); // wie bei section.replace: mkdir ist idempotent + rekursiv (VaultPort); Wurzelziele legen keinen Ordner an
-		return vault.create(v.path, action.content);
+		return created(action.content);
 	} else if (action.type === 'note.append') {
-		return vault.process(v.path, (current) => renderAction(action, ctx.team.id, seen(current)));
+		return rewrite(action);
 	} else {
 		if (!(await vault.exists(v.path))) {
 			const folder = vaultDirname(v.path);
 			if (folder) await vault.mkdir(folder); // mkdir ist idempotent + rekursiv (VaultPort)
 			const fresh = renderAction(action, ctx.team.id, null);
-			return vault.create(v.path, fresh);
+			return created(fresh);
 		}
-		return vault.process(v.path, (current) => renderAction(action, ctx.team.id, seen(current)));
+		return rewrite(action);
 	}
 	return null;
 }
@@ -485,16 +538,23 @@ function resolvedOf(v: ValidatedAction): ResolvedAction {
 }
 
 /** Lässt sich die Notiz gerade nicht lesen (Obsidian lädt oder sichert sie noch), scheitert diese Aktion mit dem Grund, nicht der ganze Lauf. */
-async function checkedAction(action: Action, ctx: ExecutorContext, vault: VaultPort): Promise<ValidatedAction> {
+async function checkedAction(action: Action, ctx: ExecutorContext, vault: VaultPort, checked: Map<string, CheckedState>): Promise<ValidatedAction> {
 	try {
-		return await validateAction(action, ctx, vault);
+		return await validateAction(action, ctx, vault, checked);
 	} catch (e) {
 		return { action, path: '', to: '', outcome: outcomeOf(action, 'failed', `io: ${errorMessage(e)}`), mappedSet: null, mappedAdd: null };
 	}
 }
 
+/** Mehr als die Hälfte `rejected`/`stale`; Ergebnisse mit `code` zählen nicht, `null` ist eine noch gültige Aktion. */
+function mostlyInvalid(outcomes: readonly (ActionOutcome | null)[]): boolean {
+	const counted = outcomes.filter((o) => o?.code === undefined);
+	return counted.filter((o) => o !== null && (o.result === 'rejected' || o.result === 'stale')).length * 2 > counted.length;
+}
+
 /** Phase 1 samt Schwelle: ALLE Aktionen validieren, bevor irgendetwas geschrieben wird. */
-async function checkActions(actions: Action[], ctx: ExecutorContext, vault: VaultPort): Promise<{ validated: ValidatedAction[]; taskFailed: boolean }> {
+async function checkActions(actions: Action[], ctx: ExecutorContext, vault: VaultPort): Promise<{ validated: ValidatedAction[]; taskFailed: boolean; checked: Map<string, CheckedState> }> {
+	const checked = new Map<string, CheckedState>();
 	let taskFailed = false;
 
 	// Phase 1: ALLE Aktionen validieren, bevor irgendetwas geschrieben wird.
@@ -506,7 +566,7 @@ async function checkActions(actions: Action[], ctx: ExecutorContext, vault: Vaul
 	const plannedMoveSources = new Set<string>();
 	const alreadyWritten = new Set([...[...ctx.writtenPaths].map(foldCase), ...(ctx.planned?.written ?? [])]);
 	for (const action of actions) {
-		const v = await checkedAction(action, ctx, vault);
+		const v = await checkedAction(action, ctx, vault, checked);
 		if (v.outcome === null) {
 			const key = foldCase(v.path);
 			const targetKey = action.type === 'note.move' ? foldCase(v.to) : key;
@@ -547,11 +607,7 @@ async function checkActions(actions: Action[], ctx: ExecutorContext, vault: Vaul
 	// Ablehnungen mit `code` (Titel belegt oder doppelt, Verschieben am Stand des Vaults nicht möglich) zählen weder im Zähler noch im Nenner.
 	// Beim Anwenden (`expected`) entfällt die Schwelle: sie misst die Güte einer Modellantwort, hier hat der Nutzer jede Aktion einzeln freigegeben,
 	// und eine veraltete darf die frischen nicht mitreißen.
-	const counted = validated.filter((v) => v.outcome?.code === undefined);
-	const invalidCount = counted.filter(
-		(v) => v.outcome !== null && (v.outcome.result === 'rejected' || v.outcome.result === 'stale'),
-	).length;
-	if (ctx.expected === undefined && counted.length > 0 && invalidCount * 2 > counted.length) {
+	if (ctx.expected === undefined && mostlyInvalid(validated.map((v) => v.outcome))) {
 		taskFailed = true;
 		for (const v of validated) {
 			if (v.outcome === null) {
@@ -559,7 +615,7 @@ async function checkActions(actions: Action[], ctx: ExecutorContext, vault: Vaul
 			}
 		}
 	}
-	return { validated, taskFailed };
+	return { validated, taskFailed, checked };
 }
 
 /** Phase 1 ohne Phase 2: was bestanden hat, ist `planned`; im Vault wird nichts verändert. */
@@ -598,6 +654,7 @@ export async function executeActions(
 	const outcomes: ActionOutcome[] = [];
 	const writes: string[] = [];
 	const moves: { from: string; to: string }[] = [];
+	let staleAtWrite = false;
 	for (const v of validated) {
 		if (v.outcome !== null) {
 			outcomes.push(v.outcome);
@@ -607,13 +664,23 @@ export async function executeActions(
 			// Pre-Image sichern, BEVOR geschrieben wird; eine Verschiebung hat ihren eigenen Haken (altes und neues Ziel).
 			if (v.action.type === 'note.move') await ctx.preMove?.(v.path, v.to);
 			else await ctx.preWrite?.(v.path);
-			const written = await applyAction(v, ctx, vault);
+			const written = await applyAction(v, ctx, vault, checked.checked.get(v.path));
+			// Unter dem neuen Pfad liegt jetzt die verschobene Notiz: Ihr gesehener Stand wandert mit.
+			if (v.action.type === 'note.move') {
+				const moved = checked.checked.get(v.path);
+				if (moved === undefined) checked.checked.delete(v.to); else checked.checked.set(v.to, { ...moved });
+			}
 			if (v.action.type === 'note.move') await ctx.postMove?.(v.path, v.to);
 			else await ctx.postWrite?.(v.path, written);
 			if (!writes.includes(v.path)) writes.push(v.path);
 			if (v.action.type === 'note.move') moves.push({ from: v.path, to: v.to });
 			outcomes.push({ action: v.action, result: 'applied', reason: null });
 		} catch (e) {
+			if (e instanceof StaleNoteError) {
+				staleAtWrite = true;
+				outcomes.push({ action: v.action, result: 'stale', reason: t('why.stale', v.path) });
+				continue;
+			}
 			taskFailed = true;
 			if (e instanceof WriteUnsavedError) {
 				await ctx.postWrite?.(v.path, e.text);
@@ -622,5 +689,7 @@ export async function executeActions(
 			outcomes.push(outcomeOf(v.action, 'failed', `io: ${errorMessage(e)}`));
 		}
 	}
+	// Wie bei der Prüfung: Ist der Schritt überwiegend veraltet, gilt er als gescheitert; was geschrieben ist, bleibt.
+	if (staleAtWrite && ctx.expected === undefined && mostlyInvalid(outcomes)) taskFailed = true;
 	return { outcomes, writes, moves, taskFailed };
 }

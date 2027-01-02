@@ -1,4 +1,4 @@
-// vendored from obsidian-kit@0.178.0, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
+// vendored from obsidian-kit@0.178.1, src/apps/vault-crews/core/ports.ts — do not hand-edit; re-vendor via tools/sync-kit.sh
 /** Port-Interfaces (Dependency-Inversion): der pure-Layer kennt nur diese Verträge;
  *  Obsidian-/Node-Implementierungen leben in src/obsidian/. Quelle: Interface-Skelett (bindend). */
 import type { ActionOutcome, FmValue, RunResult } from './types';
@@ -17,8 +17,13 @@ export interface VaultPort {
 	exists(path: string): Promise<boolean>;
 	mkdir(path: string): Promise<void>;
 	/** `add` vereinigt die Werte mit der vorhandenen Liste des Feldes (ein Einzelwert gilt als einelementige Liste, ein fehlendes Feld als leere);
-	 *  die Vereinigung geschieht beim Schreiben, aus dem Stand der Datei in diesem Augenblick. Vergleich exakt, ohne Normalisierung. */
-	patchFrontmatter(path: string, set: Record<string, FmValue>, remove: string[], add?: Record<string, (string | number)[]>): Promise<void>;
+	 *  die Vereinigung geschieht beim Schreiben, aus dem Stand der Datei in diesem Augenblick. Vergleich exakt, ohne Normalisierung.
+	 *  `expected`: was die Felder aus `set` und `remove` in diesem Augenblick noch tragen müssen (ein Feld, das darin fehlt, darf nicht da sein). Weicht eines ab, wirft es `StaleNoteError` und schreibt nichts.
+	 *  Trägt ein Feld aus `set` oder `remove` schon das, was dort stehen soll, weicht es nicht ab. Andere Felder, der Text und die Vereinigung aus `add` bleiben davon frei.
+	 *  Liefert den Text vor und nach diesem Schreibzug. */
+	patchFrontmatter(path: string, set: Record<string, FmValue>, remove: string[], add?: Record<string, (string | number)[]>, expected?: Readonly<Record<string, unknown>>): Promise<{ before: string; after: string }>;
+	/** Die Eigenschaften im gelesenen Text, so gelesen wie beim Schreiben durch `patchFrontmatter`; ohne lesbaren Kopf leer. */
+	fieldsIn(text: string): Record<string, unknown>;
 	/** Verschiebt oder benennt eine Datei um (`fileManager.renameFile`: Obsidian zieht Links nach). Wirft, wenn die Quelle fehlt oder der Zielpfad belegt ist;
 	 *  der Zielordner muss existieren (er wird nicht angelegt). */
 	rename(from: string, to: string): Promise<void>;
@@ -47,6 +52,14 @@ export class WriteUnsavedError extends Error {
 	constructor(message: string, readonly text: string | null) {
 		super(message);
 		this.name = 'WriteUnsavedError';
+	}
+}
+
+/** Was der Schritt überschriebe, hat sich seit der Prüfung geändert; nichts geschrieben. */
+export class StaleNoteError extends Error {
+	constructor(readonly path: string) {
+		super(`changed since checked: ${path}`);
+		this.name = 'StaleNoteError';
 	}
 }
 
